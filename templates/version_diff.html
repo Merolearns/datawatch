@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}{{ dataset.name }} contract v{{ version.version_no }}{% endblock %}
+
+{% block content %}
+<p><a href="/datasets/{{ dataset.id }}">&larr; Back to {{ dataset.name }}</a></p>
+<h1>Contract version {{ version.version_no }}</h1>
+<p class="muted">
+  Created {{ version.created_at[:16]|replace('T', ' ') }} UTC.
+  {% if version.change_summary %}Change summary: {{ version.change_summary }}{% endif %}
+</p>
+
+{% if not previous %}
+<p>This is the initial version of the contract, so there is nothing to compare it with.</p>
+{% elif not diff.added and not diff.removed and not diff.changed %}
+<p>No column rules changed between version {{ previous.version_no }} and version {{ version.version_no }}.</p>
+{% else %}
+<p>Changes from version {{ previous.version_no }} to version {{ version.version_no }}:</p>
+
+{% if diff.added %}
+<h2>Columns added</h2>
+<ul>
+  {% for name in diff.added %}
+  <li><code>{{ name }}</code></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if diff.removed %}
+<h2>Columns removed</h2>
+<ul>
+  {% for name in diff.removed %}
+  <li><code>{{ name }}</code></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if diff.changed %}
+<h2>Rules changed</h2>
+<table class="table">
+  <thead>
+    <tr>
+      <th scope="col">Column</th>
+      <th scope="col">Change</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for entry in diff.changed %}
+    {% for change in entry.changes %}
+    <tr>
+      <td><code>{{ entry.column }}</code></td>
+      <td>{{ change }}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
+{% endblock %}

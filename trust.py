@@ -15,6 +15,7 @@ from collections import deque
 from flask import Response, abort, redirect, render_template, request, session, url_for
 
 import auth
+import contract_diff
 import engine
 import mailer
 import recurring
@@ -168,6 +169,31 @@ def register_routes(
         if new_no is None:
             abort(404)
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+    @app.route("/datasets/<int:dataset_id>/versions/<int:version_no>")
+    @login_required
+    def dataset_version_diff(dataset_id, version_no):
+        dataset = owned(dataset_id)
+        versions = store.list_contract_versions(
+            db_path, dataset_id, session["user_id"]
+        )
+        by_no = {v["version_no"]: v for v in versions or []}
+        version = by_no.get(version_no)
+        if version is None:
+            abort(404)
+        previous = by_no.get(version_no - 1)
+        diff = (
+            contract_diff.contract_diff(previous["contract"], version["contract"])
+            if previous
+            else None
+        )
+        return render_template(
+            "version_diff.html",
+            dataset=dataset,
+            version=version,
+            previous=previous,
+            diff=diff,
+        )
 
     @app.route("/datasets/<int:dataset_id>/clone", methods=["POST"])
     @login_required

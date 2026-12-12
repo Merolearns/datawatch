@@ -263,7 +263,13 @@ stripped on a redirect to a different host.
   workers. The queue holds 100 alerts and drops new deliveries when full,
   while the in-app alert stays available. The two delivery attempts share
   a five-second budget. Delivery is best effort and queued items are lost
-  on restart.
+  on restart. Every attempt outcome is recorded in a per-dataset delivery
+  log (newest 50 attempts, up to 90 days, outcome and HTTP status or error
+  type only, never the URL or message body) shown on the dataset page,
+  and "Send test webhook" posts a clearly labeled test message through
+  the same path, at most 5 tests per dataset per hour. Contract version
+  history entries link to a plain-language diff of column rules against
+  the previous version.
 - **Freshness and size alerts.** A saved upload, API ingest, or URL fetch
   with rows counts if it arrives after the previous local deadline and
   at or before the current one. A delivery at 08:55 satisfies a 09:00
@@ -411,7 +417,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 671 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 682 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

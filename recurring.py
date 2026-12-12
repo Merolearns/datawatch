@@ -149,6 +149,15 @@ def _partials():
             "offset": settings["freshness_utc_offset_minutes"],
             "row_pct": settings["row_count_change_pct"],
             "error": g.get("recurring_error"),
+            "webhook_deliveries": store.list_webhook_deliveries(
+                _db(), dataset_id, limit=10
+            ),
+            "webhook_test": (
+                request.args.get("webhook_test")
+                if request.args.get("webhook_test")
+                in ("ok", "failed", "none", "limited")
+                else None
+            ),
         }
 
     def share_view(run_id):
@@ -641,6 +650,32 @@ def fetch_now(dataset_id):
                 dataset_id, f"Could not parse the fetched file: {exc}"
             )
         return redirect(url_for("run_detail", run_id=run_id))
+
+
+# Test sends are owner-triggered network calls: cap them per dataset.
+webhook_test_limiter = KeyRateLimiter(limit=5, window=3600)
+
+
+@bp.route("/datasets/<int:dataset_id>/webhook-test", methods=["POST"])
+@_login_required
+def webhook_test(dataset_id):
+    dataset = _owned_dataset(dataset_id)
+    if webhook_test_limiter.hit(dataset_id):
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "?webhook_test=limited#recurring"
+        )
+    result = monitor.send_test_webhook(_db(), dataset)
+    if result is None:
+        outcome = "none"
+    elif result["ok"]:
+        outcome = "ok"
+    else:
+        outcome = "failed"
+    return redirect(
+        url_for("dataset_detail", dataset_id=dataset_id)
+        + f"?webhook_test={outcome}#recurring"
+    )
 
 
 # --- Share links ---

@@ -97,6 +97,51 @@
 
   <p><button type="submit" class="btn btn-primary">Save recurring settings</button></p>
 </form>
+{% if rv.webhook_host %}
+<form method="post" action="/datasets/{{ dataset.id }}/webhook-test">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <button type="submit" class="btn">Send test webhook</button>
+    <span class="muted">Posts a clearly labeled test message to the saved webhook URL.</span>
+  </p>
+</form>
+{% endif %}
+{% if rv.webhook_test == "ok" %}
+<p role="status">Test webhook delivered. The receiving service accepted it.</p>
+{% elif rv.webhook_test == "failed" %}
+<p class="error" role="alert">Test webhook failed. See the delivery log below for the outcome.</p>
+{% elif rv.webhook_test == "none" %}
+<p class="error" role="alert">Save a webhook URL first, then send a test.</p>
+{% elif rv.webhook_test == "limited" %}
+<p class="error" role="alert">Too many test webhooks for this dataset. Try again later.</p>
+{% endif %}
+{% if rv.webhook_deliveries %}
+<h3>Webhook delivery log</h3>
+<p class="muted small">Recent delivery attempts, newest first. The log keeps the newest 50 attempts per dataset for up to 90 days and never stores the webhook URL or message body.</p>
+<table class="table">
+  <thead>
+    <tr>
+      <th scope="col">When (UTC)</th>
+      <th scope="col">Kind</th>
+      <th scope="col">Outcome</th>
+      <th scope="col">Detail</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for d in rv.webhook_deliveries %}
+    <tr>
+      <td>{{ d.created_at[:16]|replace('T', ' ') }}</td>
+      <td>{{ "Test" if d.is_test else "Alert" }}</td>
+      <td>{{ "Delivered" if d.outcome == "delivered" else "Failed" }}</td>
+      <td>
+        {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Delivery queue was full{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
+        {% if d.attempts > 1 %} after {{ d.attempts }} attempts{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% if rv.source_host %}
 <form method="post" action="/datasets/{{ dataset.id }}/fetch-now">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

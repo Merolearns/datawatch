@@ -1000,7 +1000,9 @@ def test_webhook_retry_shares_delivery_deadline(monkeypatch):
 
     monkeypatch.setattr(monitor.time, "monotonic", lambda: now)
     monkeypatch.setattr(netguard, "post_https_json", post)
-    assert monitor._deliver_webhook("https://hooks.example.com/x", {}) is False
+    result = monitor._deliver_webhook("https://hooks.example.com/x", {})
+    assert result["ok"] is False and result["http_status"] == 503
+    assert result["attempts"] == 2
     assert timeouts == [5, 1]
 
 

@@ -332,31 +332,60 @@ def webhook_payload(dataset, alert, run=None):
 
 
 def _deliver_webhook(url, payload):
-    """Two attempts at most. Logs only the error type or status, never the URL."""
+    """Two attempts at most. Returns the outcome dict for the delivery
+    log: ok, http_status, error_type, attempts. Logs only the error
+    type or status, never the URL."""
     deadline = time.monotonic() + 5
+    result = {"ok": False, "http_status": None, "error_type": None, "attempts": 0}
     for attempt in (1, 2):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
+        result["attempts"] = attempt
         try:
             status = netguard.post_https_json(url, payload, timeout=remaining)
+            result["http_status"] = status
+            result["error_type"] = None
             if 200 <= status < 300:
-                return True
+                result["ok"] = True
+                return result
             logger.warning("event=webhook_failed attempt=%s status=%s", attempt, status)
         except Exception as exc:
+            result["http_status"] = None
+            result["error_type"] = type(exc).__name__
             logger.warning(
                 "event=webhook_failed attempt=%s error_type=%s",
                 attempt,
                 type(exc).__name__,
             )
-    return False
+    return result
+
+
+def _record_delivery(db_path, dataset_id, alert_id, is_test, result):
+    """Best-effort delivery log write; never breaks the alert path."""
+    try:
+        store.record_webhook_delivery(
+            db_path,
+            dataset_id,
+            alert_id,
+            is_test,
+            "delivered" if result["ok"] else "failed",
+            http_status=result["http_status"],
+            error_type=result["error_type"],
+            attempts=result["attempts"],
+        )
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_log_failed error_type=%s", type(exc).__name__
+        )
 
 
 def _webhook_worker():
     while True:
-        url, payload = _webhook_queue.get()
+        db_path, dataset_id, alert_id, url, payload = _webhook_queue.get()
         try:
-            _deliver_webhook(url, payload)
+            result = _deliver_webhook(url, payload)
+            _record_delivery(db_path, dataset_id, alert_id, False, result)
         finally:
             _webhook_queue.task_done()
 
@@ -373,19 +402,63 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             return None
         payload = webhook_payload(dataset, alert, run)
         if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
-            return _deliver_webhook(url, payload)
+            result = _deliver_webhook(url, payload)
+            _record_delivery(db_path, dataset["id"], alert["id"], False, result)
+            return result
         with _webhook_lock:
             while len(_webhook_workers) < 2:
                 worker = threading.Thread(target=_webhook_worker, daemon=True)
                 worker.start()
                 _webhook_workers.append(worker)
-        _webhook_queue.put_nowait((url, payload))
+        _webhook_queue.put_nowait(
+            (db_path, dataset["id"], alert["id"], url, payload)
+        )
     except queue.Full:
         logger.warning("event=webhook_queue_full")
+        _record_delivery(
+            db_path,
+            dataset["id"],
+            alert["id"],
+            False,
+            {"ok": False, "http_status": None,
+             "error_type": "queue_full", "attempts": 0},
+        )
     except Exception as exc:
         logger.warning("event=webhook_dispatch_error error_type=%s", type(exc).__name__)
         return None
 
+
+
+def webhook_test_payload(dataset):
+    """Clearly labeled test payload, same shape family as alert posts."""
+    return {
+        "text": (
+            f"DataWatch test alert for {_slack_text(dataset['name'])}: "
+            "webhook delivery is working. This is a test, not a real alert."
+        ),
+        "mrkdwn": False,
+        "parse": "none",
+        "link_names": 0,
+        "unfurl_links": False,
+        "unfurl_media": False,
+        "event": "webhook.test",
+        "dataset": {"id": dataset["id"], "name": dataset["name"]},
+        "alert": None,
+        "run": None,
+        "created_at": store._utc_now(),
+    }
+
+
+def send_test_webhook(db_path, dataset):
+    """Synchronous test delivery so the owner sees the outcome at once.
+    Returns the outcome dict, or None when no webhook URL is set.
+    The attempt is recorded in the delivery log either way."""
+    url = store.get_dataset_settings(db_path, dataset["id"])["webhook_url"]
+    if not url:
+        return None
+    result = _deliver_webhook(url, webhook_test_payload(dataset))
+    _record_delivery(db_path, dataset["id"], None, True, result)
+    return result
 
 
 def dispatch_email_alert(db_path, dataset, alert, run=None):

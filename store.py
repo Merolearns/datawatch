@@ -163,6 +163,7 @@ def init_db(db_path) -> None:
         _init_recurring(conn)
         _init_email(conn)
         _init_fetch_auth(conn)
+        _init_webhook_log(conn)
         events.init_schema(conn)
 
 
@@ -1357,6 +1358,7 @@ def _delete_dataset_rows(conn, dataset_id):
         "runs",
         "contract_versions",
         "dataset_settings",
+        "webhook_deliveries",
         "ingest_idempotency",
     ):
         conn.execute(f"DELETE FROM {table} WHERE dataset_id = ?", (dataset_id,))
@@ -1802,6 +1804,17 @@ def export_account(db_path, user_id):
                     "schedule": dict(schedule) if schedule else None,
                     "alert_rules": dict(rules) if rules else None,
                     "recurring_settings": dict(settings) if settings else None,
+                    # Delivery outcomes only; the log stores no URL or payload.
+                    "webhook_deliveries": [
+                        dict(row)
+                        for row in conn.execute(
+                            "SELECT alert_id, is_test, outcome, http_status,"
+                            " error_type, attempts, created_at"
+                            " FROM webhook_deliveries WHERE dataset_id = ?"
+                            " ORDER BY id DESC LIMIT ?",
+                            (dataset_id, WEBHOOK_LOG_KEEP_PER_DATASET),
+                        )
+                    ],
                     "runs": runs,
                     "runs_total": runs_total,
                     "runs_truncated": runs_total > len(runs),
@@ -2222,6 +2235,90 @@ SOURCE_HEADER_VALUE_MAX = 4096
 def _init_fetch_auth(conn):
     _add_column_if_missing(conn, "dataset_settings", "source_header_name", "TEXT")
     _add_column_if_missing(conn, "dataset_settings", "source_header_value", "TEXT")
+
+
+# --- Webhook delivery log (track J) ---
+#
+# One row per webhook delivery attempt outcome so the owner can see
+# whether alerts actually arrived. The log never stores the webhook
+# URL or the payload body: dataset, alert id (or test flag), outcome,
+# HTTP status or error class, attempt count, timestamp. Bounded:
+# newest WEBHOOK_LOG_KEEP_PER_DATASET rows per dataset and nothing
+# older than WEBHOOK_LOG_MAX_AGE_DAYS, pruned on every insert.
+
+WEBHOOK_LOG_KEEP_PER_DATASET = 50
+WEBHOOK_LOG_MAX_AGE_DAYS = 90
+
+
+def _init_webhook_log(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS webhook_deliveries (
+            id INTEGER PRIMARY KEY,
+            dataset_id INTEGER NOT NULL,
+            alert_id INTEGER,
+            is_test INTEGER NOT NULL DEFAULT 0,
+            outcome TEXT NOT NULL,
+            http_status INTEGER,
+            error_type TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_dataset
+            ON webhook_deliveries (dataset_id, id);
+        """
+    )
+
+
+def record_webhook_delivery(
+    db_path, dataset_id, alert_id, is_test, outcome,
+    http_status=None, error_type=None, attempts=0,
+):
+    """Append one delivery outcome and prune the log. Never raises into
+    the alert path: callers treat logging as best-effort."""
+    now = _utc_now()
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=WEBHOOK_LOG_MAX_AGE_DAYS)
+    ).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO webhook_deliveries (dataset_id, alert_id, is_test,"
+            " outcome, http_status, error_type, attempts, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                dataset_id,
+                alert_id,
+                1 if is_test else 0,
+                outcome,
+                http_status,
+                error_type,
+                attempts,
+                now,
+            ),
+        )
+        conn.execute(
+            "DELETE FROM webhook_deliveries WHERE dataset_id = ?"
+            " AND created_at < ?",
+            (dataset_id, cutoff),
+        )
+        conn.execute(
+            "DELETE FROM webhook_deliveries WHERE dataset_id = ? AND id NOT IN"
+            " (SELECT id FROM webhook_deliveries WHERE dataset_id = ?"
+            "  ORDER BY id DESC LIMIT ?)",
+            (dataset_id, dataset_id, WEBHOOK_LOG_KEEP_PER_DATASET),
+        )
+
+
+def list_webhook_deliveries(db_path, dataset_id, limit=10):
+    """Newest first delivery outcomes for the dataset page."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, alert_id, is_test, outcome, http_status, error_type,"
+            " attempts, created_at FROM webhook_deliveries"
+            " WHERE dataset_id = ? ORDER BY id DESC LIMIT ?",
+            (dataset_id, limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def get_user_by_email(db_path, email):

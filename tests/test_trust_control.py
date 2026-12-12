@@ -230,7 +230,7 @@ def test_edit_routes(app, tmp_path):
     assert ok.status_code == 302
     detail = client.get(f"/datasets/{dataset_id}").get_data(as_text=True)
     assert "current contract version 2" in detail and "rename" in detail
-    assert "v1" in detail and "v2 (current)" in detail
+    assert ">v1</a>" in detail and ">v2</a> (current)" in detail
     # Create still works with the generalized template.
     assert b"Create dataset" in client.get("/datasets/new").data
 
@@ -249,7 +249,7 @@ def test_run_pages_show_contract_version(app):
     dataset_id = make_orders_dataset(client)
     resp = client.post(f"/datasets/{dataset_id}/run", data={"sample": "clean"})
     assert b"contract v1" in client.get(resp.location).data
-    assert b"<td>v1</td>" in client.get(f"/datasets/{dataset_id}").data
+    assert b">v1</a>" in client.get(f"/datasets/{dataset_id}").data
     api = client.get(f"/api/datasets/{dataset_id}/runs").get_json()
     assert api[0]["contract_version_no"] == 1
 

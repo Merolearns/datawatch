@@ -77,7 +77,7 @@
   <tbody>
     {% for v in versions %}
     <tr>
-      <td>v{{ v.version_no }}{% if v.id == dataset.current_contract_version_id %} (current){% endif %}</td>
+      <td><a href="/datasets/{{ dataset.id }}/versions/{{ v.version_no }}">v{{ v.version_no }}</a>{% if v.id == dataset.current_contract_version_id %} (current){% endif %}</td>
       <td>{{ v.created_at[:16]|replace('T', ' ') }}</td>
       <td>{{ v.change_summary or "" }}</td>
     </tr>
