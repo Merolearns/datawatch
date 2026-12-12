@@ -1706,6 +1706,13 @@ def read_paste(text):
 # ---- contracts and checks -----------------------------------------------------
 
 
+def _identity_column(name):
+    # Token match, not substring: order_id and customer email count,
+    # valid, paid, and grid do not.
+    tokens = re.split(r"[^a-z0-9]+", name.casefold())
+    return any(t in ("id", "email", "sku", "code") for t in tokens)
+
+
 def infer_contract(name, header, rows):
     columns = []
     for idx, col in enumerate(header):
@@ -1719,7 +1726,7 @@ def infer_contract(name, header, rows):
             ),
             "string",
         )
-        identity = any(h in col.casefold() for h in ("id", "email", "sku", "code"))
+        identity = _identity_column(col)
         columns.append(
             _col(
                 col,
@@ -1777,7 +1784,7 @@ def suggest_checks(header, rows, contract):
                         ),
                     }
                 )
-        identity = any(h in name.casefold() for h in ("id", "email", "sku", "code"))
+        identity = _identity_column(name)
         if identity and not col["unique"] and filled:
             dupes = len(filled) - len(set(filled))
             if dupes:

@@ -245,6 +245,13 @@ def test_suggest_checks_matrix():
     ]
 
 
+def test_identity_column_matches_tokens_not_substrings():
+    for name in ("order_id", "customer email", "sku", "promo-code", "id"):
+        assert checker._identity_column(name), name
+    for name in ("valid", "paid", "grid", "amount", "identity"):
+        assert not checker._identity_column(name), name
+
+
 def test_suggest_checks_skips_rules_already_set():
     header = ["amount"]
     rows = [["-1"], [""]]
