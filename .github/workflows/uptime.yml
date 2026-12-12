@@ -1,0 +1,27 @@
+# Scheduled workflows run only from the default branch, so this activates once merged to main.
+name: uptime
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check DataWatch health
+        shell: bash
+        run: |
+          body=$(curl -fsS --max-time 20 --retry 2 https://datawatch.40.160.149.104.nip.io/healthz)
+          case "$body" in
+            *'"status": "ok"'*|*'"status":"ok"'*) ;;
+            *)
+              echo "DataWatch health response did not contain an OK status." >&2
+              exit 1
+              ;;
+          esac
