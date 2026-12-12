@@ -170,6 +170,21 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             raise ValueError("The JSON file has no data rows.")
         raise ValueError("The CSV has no data rows.")
     filename = engine.shorten(filename, engine.MAX_FILENAME)
+    # Duplicate-delivery detection: hash the normalized content and
+    # compare with the previous delivery (manual, API, or URL fetch).
+    # Scheduled re-checks are never flagged and never become the
+    # comparison point. A duplicate is a warning, not an error: the
+    # score and violations are exactly what validation produced.
+    content_hash = engine.content_hash(text)
+    duplicate_of_run_id = None
+    if source in ("manual", "api", "url"):
+        previous = store.previous_delivery(db_path, dataset["id"])
+        if (
+            previous is not None
+            and previous.get("content_hash")
+            and previous["content_hash"] == content_hash
+        ):
+            duplicate_of_run_id = previous["id"]
     try:
         result = engine.validate(rows, dataset["contract"])
     except redos.PatternUnsafeError as exc:
@@ -201,20 +216,27 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             "summary": {"errors": 1, "warnings": 0},
         }
         result.update(engine.violation_metadata(result))
+        result["column_sources"] = {}
+        result["duplicate_of_run_id"] = duplicate_of_run_id
         run_id = store.save_run(
             db_path, dataset["id"], filename, result, profile=None,
             source=source, contract_version_id=version_id,
             source_csv_text=text, on_save=on_save,
+            content_hash=content_hash,
+            duplicate_of_run_id=duplicate_of_run_id,
         )
         store.set_last_csv(db_path, dataset["id"], text, filename)
         _purge_run_sources(db_path, dataset["user_id"])
         evaluate_alerts(db_path, dataset, result, run_id)
         return run_id, result
+    result["duplicate_of_run_id"] = duplicate_of_run_id
     columns = profile.profile_columns(rows, dataset["contract"])
     run_id = store.save_run(
         db_path, dataset["id"], filename, result, profile=columns,
         source=source, contract_version_id=version_id,
         source_csv_text=text, on_save=on_save,
+        content_hash=content_hash,
+        duplicate_of_run_id=duplicate_of_run_id,
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
     if result["passed"]:

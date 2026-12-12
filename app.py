@@ -104,6 +104,7 @@ def _parse_contract_form(form):
     maxs = form.getlist("col_max")
     patterns = form.getlist("col_pattern")
     alloweds = form.getlist("col_allowed")
+    aliases_list = form.getlist("col_aliases")
 
     if len(names) > engine.MAX_COLUMNS:
         return None, f"A contract can have up to {engine.MAX_COLUMNS} columns."
@@ -140,7 +141,22 @@ def _parse_contract_form(form):
             "max": maxv,
             "pattern": pattern,
             "allowed": None,
+            "aliases": None,
         }
+
+        if i < len(aliases_list):
+            raw_aliases = aliases_list[i]
+            if len(raw_aliases) > engine.MAX_ALIASES * (
+                engine.MAX_COLUMN_NAME + 1
+            ):
+                return None, f"Header aliases for {name!r} exceed the text limit."
+            aliases = []
+            for alias in raw_aliases.split(","):
+                alias = alias.strip()
+                if alias and alias not in aliases:
+                    aliases.append(alias)
+            if aliases:
+                col["aliases"] = aliases
 
         if i < len(alloweds):
             raw_allowed = alloweds[i]
@@ -168,6 +184,7 @@ CONTRACT_EXPORT_FORMAT = "datawatch-contract"
 CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
 _CONTRACT_COLUMN_KEYS = (
     "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
+    "aliases",
 )
 
 
@@ -233,6 +250,7 @@ def _builder_prefill(form):
     maxs = form.getlist("col_max")
     patterns = form.getlist("col_pattern")
     alloweds = form.getlist("col_allowed")
+    aliases_list = form.getlist("col_aliases")
     columns = []
     for i, name in enumerate(names):
         col_type = types[i].strip() if i < len(types) else "string"
@@ -255,6 +273,18 @@ def _builder_prefill(form):
                 "max": maxs[i][:engine.MAX_LIMIT] if i < len(maxs) else "",
                 "pattern": patterns[i][:500] if i < len(patterns) else "",
                 "allowed": allowed or None,
+                "aliases": (
+                    [
+                        alias.strip()
+                        for alias in aliases_list[i][
+                            : engine.MAX_ALIASES * (engine.MAX_COLUMN_NAME + 1)
+                        ].split(",")
+                        if alias.strip()
+                    ][: engine.MAX_ALIASES]
+                    if i < len(aliases_list)
+                    else []
+                )
+                or None,
             }
         )
     return columns or [
@@ -267,6 +297,7 @@ def _builder_prefill(form):
             "max": "",
             "pattern": "",
             "allowed": None,
+            "aliases": None,
         }
     ]
 
@@ -1668,6 +1699,7 @@ def create_app(db_path=None):
                 "created_at": summary["created_at"],
                 "contract_version_id": summary["contract_version_id"],
                 "contract_version_no": summary["contract_version_no"],
+                "duplicate_of_run_id": summary.get("duplicate_of_run_id"),
                 "diff": engine.run_diff(summary, previous),
             })
         return jsonify(runs)

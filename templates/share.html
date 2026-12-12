@@ -25,6 +25,21 @@
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
 
+    {% if run.duplicate_of_run_id %}
+    <p class="note" role="status">
+      <strong>Duplicate delivery.</strong> This file has exactly the same
+      content as the previous delivery. It was checked as usual. If this
+      was not a resend, check whether the new file was actually sent.
+    </p>
+    {% endif %}
+
+    {% if run.column_sources %}
+    <p class="muted small">
+      Header aliases used:
+      {% for column, arrived in run.column_sources.items() %}{{ column }} arrived as &ldquo;{{ arrived }}&rdquo;{% if not loop.last %}; {% endif %}{% endfor %}.
+    </p>
+    {% endif %}
+
     {% include "_run_diff.html" %}
 
     <h2>Downloads</h2>

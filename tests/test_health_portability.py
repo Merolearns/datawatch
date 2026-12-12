@@ -23,6 +23,7 @@ CONTRACT = {
             "max": None,
             "pattern": None,
             "allowed": None,
+            "aliases": None,
         },
         {
             "name": "status",
@@ -33,6 +34,7 @@ CONTRACT = {
             "max": None,
             "pattern": "^[a-z]+$",
             "allowed": ["open", "paid"],
+            "aliases": None,
         },
     ],
 }

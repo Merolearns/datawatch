@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Duplicate delivery detection: a delivery with exactly "
+            "the same content as the previous one is flagged on the "
+            "run, share page, and dashboard, without changing the "
+            "score.",
+            "Header aliases: a contract column can accept alternate "
+            "header names, for clients who rename a column, and the "
+            "report says which name arrived.",
             "Dataset tags: label datasets (for example one tag per "
             "client) and filter the dashboard by tag, combined with "
             "search and status.",

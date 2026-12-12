@@ -275,7 +275,7 @@
   <tbody>
     {% for run in runs %}
     <tr>
-      <td>{{ run.filename }}</td>
+      <td>{{ run.filename }}{% if run.duplicate_of_run_id %} <span class="badge" title="Same content as the previous delivery">Duplicate</span>{% endif %}</td>
       <td><a href="/runs/{{ run.id }}">{{ "%.1f"|format(run.score) }}</a></td>
       <td>{{ run.errors }}</td>
       <td>{{ run.total_rows }}</td>

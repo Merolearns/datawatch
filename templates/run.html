@@ -43,6 +43,24 @@
     <span class="stat">Warnings: {{ run.warnings }}</span>
   </div>
 
+  {% if run.duplicate_of_run_id %}
+  <section class="note" role="status">
+    <p>
+      <strong>Duplicate delivery.</strong> This file has exactly the same
+      content as the previous delivery (run #{{ run.duplicate_of_run_id }}).
+      It was checked as usual; the score is unchanged. If this was not a
+      resend, check whether the new file was actually sent.
+    </p>
+  </section>
+  {% endif %}
+
+  {% if run.column_sources %}
+  <p class="muted">
+    Header aliases used:
+    {% for column, arrived in run.column_sources.items() %}{{ column }} arrived as &ldquo;{{ arrived }}&rdquo;{% if not loop.last %}; {% endif %}{% endfor %}.
+  </p>
+  {% endif %}
+
   <p>
     <a href="/runs/{{ run.id }}/export" class="btn">Download violations (CSV)</a>
   </p>

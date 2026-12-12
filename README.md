@@ -23,8 +23,34 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   flow.
 - **Contract builder** — define columns with a type (`string`, `integer`,
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
-  regex pattern, and allowed values. Duplicate column names, bad numbers,
-  and invalid regexes are rejected in the form.
+  regex pattern, allowed values, and optional header aliases. Duplicate
+  column names, bad numbers, and invalid regexes are rejected in the form.
+- **Header aliases** - a contract column may list up to 5 alternate header
+  names (for example, the `email` column may arrive as `Email Address`).
+  Matching is exact and case-sensitive, like column names; parsers strip
+  header whitespace first. Validation accepts the canonical name or any
+  alias, reports which name arrived on the run and share pages and in the
+  ingest response (`column_sources`), and errors when the canonical name
+  and an alias (or two aliases) appear in one file; values are then
+  checked under the canonical name, or the first alias in contract
+  order when the canonical name is absent. An alias cannot repeat
+  the column name or collide with another column's name or aliases; the
+  builder, contract import, and version diff all handle aliases.
+  Template and inferred contracts start with no aliases.
+- **Duplicate delivery detection** - each run stores the SHA-256 of its
+  normalized content: the canonical CSV serialization of the stored
+  source text (header names stripped, blank rows dropped, minimal
+  quoting, LF line endings), so the same table sent as CSV, XLSX, or
+  JSON hashes identically while row order, column order, and exact cell
+  text matter. When a manual, API, or URL-fetch delivery matches the
+  immediately previous delivery of the same dataset (rejected
+  files create no run and are never the comparison point), the run page, share page,
+  dashboard, dataset run history, ingest response (`duplicate`,
+  `duplicate_of_run_id`), and runs API flag it as a duplicate. It is a
+  warning, not an error: the score is unchanged. Scheduled re-checks
+  are never flagged and never become the comparison point, idempotent
+  API replays create no run, and runs from before this feature carry no
+  hash and are never flagged.
 - **Template contracts** - dataset creation offers all 14 vendor templates;
   picking one prefills the builder for review, and nothing is saved until
   the user confirms. Both the template page and the builder offer the full
@@ -444,7 +470,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 754 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 788 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

@@ -68,12 +68,17 @@ X-API-Key: dw_your_key_here</code></pre>
   "violations_truncated": false,
   "violations_storage_truncated": false,
   "diff": { ... },
+  "duplicate": false,
+  "duplicate_of_run_id": null,
+  "column_sources": {},
   "report_url": "https://your-datawatch-host/runs/123"
 }</code></pre>
 <ul>
   <li><code>score</code> is 0 to 100 across every check. <code>passed</code> is true only when <code>errors</code> is 0.</li>
   <li><code>violations</code> lists at most 100 entries in the response. <code>violations_total</code> is always the exact count; <code>violations_truncated</code> tells you the response omitted some, and <code>violations_storage_truncated</code> tells you stored detail was capped (totals stay exact).</li>
   <li><code>diff</code> compares this run with the previous completed run of the same dataset: score, row count, and violation deltas, new and resolved violation types, and the columns whose error counts moved most. It is <code>null</code> on the first run.</li>
+  <li><code>duplicate</code> is true when this delivery's normalized content is identical to the previous delivery of the same dataset; <code>duplicate_of_run_id</code> names that run. It is a warning, not an error, and the score is unchanged. The same table sent as CSV, XLSX, or JSON counts as identical; row order, column order, and exact cell text matter.</li>
+  <li><code>column_sources</code> lists contract columns that arrived under a header alias, as <code>{"email": "Email Address"}</code>. Aliases are set per column in the contract builder; matching is exact, including capitalization, and sending both the contract name and an alias in one file is an error.</li>
   <li><code>report_url</code> opens the run page for a logged-in owner. To share a report with someone without an account, create a share link from the run page (see below).</li>
 </ul>
 

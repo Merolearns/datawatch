@@ -227,6 +227,10 @@
         <label>Allowed values</label>
         <input type="text" name="col_allowed" aria-label="Allowed values" placeholder="comma-separated, optional" value="{{ col.allowed | join(', ') if col.allowed else '' }}">
       </div>
+      <div class="field">
+        <label>Header aliases</label>
+        <input type="text" name="col_aliases" aria-label="Header aliases" placeholder="comma-separated, optional" value="{{ col.aliases | join(', ') if col.aliases else '' }}">
+      </div>
     </div>
     {% endfor %}
   </div>
@@ -241,7 +245,7 @@
   <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
 </form>
 
-<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness.</p>
+<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error.</p>
 
 <script nonce="{{ csp_nonce() }}">
 document.getElementById('add-col').addEventListener('click', function () {

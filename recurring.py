@@ -535,6 +535,15 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         # Change versus the previous completed run of this dataset, from
         # exact aggregates; null on the first run.
         "diff": engine.run_diff(result, previous),
+        # Duplicate delivery: normalized content identical to the
+        # previous delivery. A warning, not an error; score unchanged.
+        # Idempotent replays return the stored response and never set
+        # this on a fresh run.
+        "duplicate": bool(result.get("duplicate_of_run_id")),
+        "duplicate_of_run_id": result.get("duplicate_of_run_id"),
+        # Contract columns that arrived under a header alias:
+        # {contract column: header name in the file}.
+        "column_sources": result.get("column_sources", {}),
         "report_url": monitor.public_origin() + report_path,
     }
 

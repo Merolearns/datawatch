@@ -1,5 +1,6 @@
 import csv
 import datetime
+import hashlib
 import io
 import json
 import math
@@ -29,6 +30,12 @@ MAX_COLUMN_NAME = 100
 MAX_ALLOWED = 100
 MAX_ALLOWED_VALUE = 200
 MAX_ALLOWED_TEXT = 100_000
+# Header aliases: alternate names a client may send for one contract
+# column (Email Address becomes email). Matching is exact and
+# case-sensitive, like contract column names themselves; headers are
+# stripped of surrounding whitespace at parse time on every path.
+MAX_ALIASES = 5
+MAX_ALIAS_TEXT = 10_000
 MAX_LIMIT = 100
 MAX_FILENAME = 255
 # XLSX decompression budget, shared by the free checker and every
@@ -86,7 +93,9 @@ def validate_contract(contract, *, name=None, check_patterns=False):
     if not isinstance(columns, list) or len(columns) > MAX_COLUMNS:
         raise ValueError(f"A contract can have up to {MAX_COLUMNS} columns.")
     seen = set()
+    claimed = {}  # header name -> contract column that claims it
     allowed_text = 0
+    alias_text = 0
     for column in columns:
         if not isinstance(column, dict):
             raise ValueError("Invalid contract column.")
@@ -96,6 +105,45 @@ def validate_contract(contract, *, name=None, check_patterns=False):
         if label in seen:
             raise ValueError(f"Column {label!r} is listed twice.")
         seen.add(label)
+        if label in claimed:
+            raise ValueError(
+                f"Column {label!r} is already an alias of "
+                f"{claimed[label]!r}; one header cannot feed two columns."
+            )
+        claimed[label] = label
+        aliases = column.get("aliases")
+        if aliases is not None:
+            if not isinstance(aliases, list) or len(aliases) > MAX_ALIASES:
+                raise ValueError(
+                    f"A column can have up to {MAX_ALIASES} header aliases."
+                )
+            for alias in aliases:
+                if (
+                    not isinstance(alias, str)
+                    or not 1 <= len(alias) <= MAX_COLUMN_NAME
+                    or alias != alias.strip()
+                ):
+                    raise ValueError(
+                        f"Header aliases must be 1 to {MAX_COLUMN_NAME} "
+                        "characters with no surrounding whitespace."
+                    )
+                alias_text += len(alias)
+                if alias_text > MAX_ALIAS_TEXT:
+                    raise ValueError(
+                        f"Header aliases can have up to "
+                        f"{MAX_ALIAS_TEXT:,} characters per contract."
+                    )
+                if alias == label:
+                    raise ValueError(
+                        f"Alias {alias!r} repeats the column name."
+                    )
+                if alias in claimed:
+                    raise ValueError(
+                        f"Alias {alias!r} for {label!r} is already "
+                        f"claimed by {claimed[alias]!r}; one header "
+                        "cannot feed two columns."
+                    )
+                claimed[alias] = label
         kind = column.get("type", "string")
         if not isinstance(kind, str) or kind not in TYPES:
             raise ValueError(f"Invalid column type for {label!r}.")
@@ -619,6 +667,51 @@ def table_to_csv_text(header, rows) -> str:
     return output.getvalue()
 
 
+def resolve_columns(header, contract):
+    """Map each contract column to the header name it arrived under.
+
+    Returns (resolved, conflicts): resolved is {column name: arrived
+    header name or None when absent}; conflicts is [(column name,
+    [present names])] when the canonical name and an alias (or two
+    aliases) are all present, which is ambiguous and reported as an
+    error by validate(). Matching is exact and case-sensitive, the
+    same rule contract column names have always used; parsers strip
+    header whitespace before this point. The canonical name wins for
+    value checks when a conflict exists, so results stay deterministic.
+    """
+    present = set(header or ())
+    resolved = {}
+    conflicts = []
+    for col in (contract or {}).get("columns", []):
+        name = col.get("name")
+        if not name:
+            continue
+        candidates = [name, *(col.get("aliases") or [])]
+        arrived = [candidate for candidate in candidates if candidate in present]
+        if len(arrived) > 1:
+            conflicts.append((name, arrived))
+        resolved[name] = arrived[0] if arrived else None
+    return resolved, conflicts
+
+
+def content_hash(text) -> str:
+    """SHA-256 of a delivery's normalized content, for duplicate flags.
+
+    The hashed form is the canonical CSV serialization of the stored
+    source text: header names stripped, blank rows dropped, minimal
+    quoting, LF line endings, one trailing newline per row. XLSX and
+    JSON deliveries are stored as normalized CSV text already, so the
+    same table sent as CSV, XLSX, or JSON hashes identically. Row and
+    column order and exact cell text matter; filename, format, quoting
+    style, and line-ending style do not.
+    """
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    for record in csv_records(text or ""):
+        writer.writerow(record)
+    return hashlib.sha256(output.getvalue().encode("utf-8")).hexdigest()
+
+
 def _summary_groups(run):
     return {
         (group.get("column"), group.get("rule")): group.get("count", 0)
@@ -685,8 +778,9 @@ def run_diff(current, previous):
     }
 
 
-def validate_rows(rows, contract):
-    present = sum(col["name"] in rows[0] for col in contract.get("columns", [])) if rows else 0
+def validate_rows(rows, contract, present=None):
+    if present is None:
+        present = sum(col["name"] in rows[0] for col in contract.get("columns", [])) if rows else 0
     if len(rows) > MAX_ROWS or len(rows) * present > MAX_CELLS:
         raise ValueError(f"Data exceeds the {MAX_ROWS:,} row or {MAX_CELLS:,} checked cell limit.")
     cells = chars = 0
@@ -817,12 +911,33 @@ def _violation(row, column, rule, message, value):
 
 def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict:
     validate_contract(contract)
-    validate_rows(rows, contract)
+    header = [key for key in rows[0] if key is not None] if rows else []
+    resolved, conflicts = resolve_columns(header, contract)
+    validate_rows(
+        rows, contract, present=sum(1 for arrived in resolved.values() if arrived)
+    )
     violations = counts if counts is not None else ViolationCounts()
     checks_run = 0
     column_stats = {}
 
     columns = contract.get("columns", [])
+
+    # A canonical name and its alias (or two aliases) in one file is
+    # ambiguous: which column feeds the contract? Report it as an
+    # error and check values under the canonical name (resolve_columns
+    # already picked it), so the rest of the run stays meaningful.
+    for name, arrived_names in conflicts:
+        checks_run += 1
+        violations.append(
+            _violation(
+                None,
+                name,
+                "alias_conflict",
+                f"{name} arrived under more than one header "
+                f"({', '.join(arrived_names)}); send only one of them",
+                None,
+            )
+        )
 
     for col in columns:
         name = col.get("name")
@@ -839,8 +954,9 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         examples = ", ".join(repr(shorten(v, 40)) for v in allowed_values[:3])
         allowed_message = f"{name} must match one of {len(allowed_values)} allowed values ({examples})"
 
-        # Missing column check.
-        if not rows or name not in rows[0]:
+        # Missing column check. The column may arrive under an alias.
+        arrived = resolved.get(name)
+        if not rows or arrived is None:
             checks_run += 1
             violations.append(
                 _violation(
@@ -876,7 +992,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                 raise
 
         for row_idx, row in enumerate(rows):
-            value = row.get(name, "")
+            value = row.get(arrived, "")
             row_num = row_idx + 1
 
             # Presence / required check.
@@ -1020,6 +1136,13 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         "passed": errors == 0,
         "total_rows": total_rows,
         "checks_run": checks_run,
+        # Columns that arrived under an alias: {contract name: header
+        # name in the file}. Canonical arrivals are not listed.
+        "column_sources": {
+            name: arrived
+            for name, arrived in resolved.items()
+            if arrived and arrived != name
+        },
         **violations.result(),
         "column_stats": column_stats,
         "summary": {"errors": errors, "warnings": 0},

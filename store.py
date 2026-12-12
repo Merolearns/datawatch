@@ -152,6 +152,16 @@ def init_db(db_path) -> None:
         # Migrate databases created before Phase 2: add the new columns
         # when they are missing. Existing data is left untouched.
         _add_column_if_missing(conn, "runs", "profile_json", "TEXT")
+        # Duplicate-delivery detection and header-alias arrivals.
+        # content_hash is the SHA-256 of the normalized delivery (see
+        # engine.content_hash); duplicate_of_run_id points at the
+        # previous delivery with identical normalized content;
+        # column_sources_json records {contract column: header name it
+        # arrived under} for alias arrivals only. Legacy runs have
+        # NULLs and are never flagged as duplicates.
+        _add_column_if_missing(conn, "runs", "content_hash", "TEXT")
+        _add_column_if_missing(conn, "runs", "duplicate_of_run_id", "INTEGER")
+        _add_column_if_missing(conn, "runs", "column_sources_json", "TEXT")
         _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
         _add_column_if_missing(conn, "datasets", "last_csv_text", "TEXT")
         _add_column_if_missing(conn, "datasets", "last_filename", "TEXT")
@@ -702,6 +712,11 @@ def dataset_health(db_path, user_id):
                  WHERE r5.dataset_id = d.id
                    AND r5.source IN ('manual', 'api', 'url')
                    AND r5.total_rows > 0) AS last_delivery_at,
+                (SELECT r6.duplicate_of_run_id FROM runs r6
+                 WHERE r6.dataset_id = d.id
+                   AND r6.source IN ('manual', 'api', 'url')
+                 ORDER BY r6.created_at DESC, r6.id DESC LIMIT 1)
+                    AS last_duplicate_of_run_id,
                 (SELECT COUNT(*) FROM alerts a
                  WHERE a.dataset_id = d.id AND a.acknowledged = 0)
                     AS open_alerts,
@@ -811,6 +826,8 @@ def save_run(
     contract_version_id=None,
     source_csv_text=None,
     on_save=None,
+    content_hash=None,
+    duplicate_of_run_id=None,
 ) -> int:
     """contract_version_id pins the contract the run validated; when it is
     not given, the dataset's current version at save time is pinned."""
@@ -835,8 +852,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -853,6 +870,11 @@ def save_run(
                 contract_version_id,
                 source_csv_text,
                 json.dumps(metadata),
+                content_hash,
+                duplicate_of_run_id,
+                json.dumps(result["column_sources"])
+                if result.get("column_sources")
+                else None,
             ),
         )
         run_id = cur.lastrowid
@@ -891,7 +913,7 @@ def list_runs(db_path, dataset_id, limit=20):
         rows = conn.execute(
             """
             SELECT r.id, r.filename, r.score, r.errors, r.warnings, r.total_rows,
-                   r.created_at, r.contract_version_id,
+                   r.created_at, r.contract_version_id, r.duplicate_of_run_id,
                    v.version_no AS contract_version_no
             FROM runs r
             LEFT JOIN contract_versions v ON v.id = r.contract_version_id
@@ -911,6 +933,7 @@ def get_run(db_path, run_id):
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
+                   r.content_hash, r.duplicate_of_run_id, r.column_sources_json,
                    v.version_no AS contract_version_no
             FROM runs r
             LEFT JOIN contract_versions v ON v.id = r.contract_version_id
@@ -922,6 +945,8 @@ def get_run(db_path, run_id):
             return None
 
         result = dict(row)
+        sources_json = result.pop("column_sources_json")
+        result["column_sources"] = json.loads(sources_json) if sources_json else {}
         result["column_stats"] = json.loads(result.pop("column_stats_json"))
         profile_json = result.pop("profile_json")
         result["profile"] = json.loads(profile_json) if profile_json else None
@@ -1607,6 +1632,24 @@ def previous_run(db_path, dataset_id, run_id):
         return dict(row) if row else None
 
 
+def previous_delivery(db_path, dataset_id):
+    """Latest delivery run (manual, API, or URL fetch) of a dataset.
+
+    Scheduled re-checks are not deliveries and never count here, so a
+    re-check of the stored file cannot mask or manufacture a duplicate.
+    Returns {id, content_hash, created_at} or None; legacy runs carry
+    a NULL hash and can never match.
+    """
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, content_hash, created_at FROM runs"
+            " WHERE dataset_id = ? AND source IN ('manual', 'api', 'url')"
+            " ORDER BY id DESC LIMIT 1",
+            (dataset_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def _run_summary(conn, row):
     """Exact run aggregates for diffs, without loading the violation list.
     Legacy runs without metadata aggregate in SQLite, like get_run."""
@@ -1636,7 +1679,7 @@ def _run_summary(conn, row):
 _SUMMARY_COLUMNS = (
     "r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,"
     " r.total_rows, r.checks_run, r.source, r.created_at,"
-    " r.contract_version_id, r.violation_metadata_json,"
+    " r.contract_version_id, r.violation_metadata_json, r.duplicate_of_run_id,"
     " v.version_no AS contract_version_no"
 )
 _SUMMARY_FROM = (
@@ -1859,6 +1902,7 @@ def export_account(db_path, user_id):
                 for r in conn.execute(
                     "SELECT r.id, r.filename, r.score, r.errors, r.warnings,"
                     " r.total_rows, r.checks_run, r.source, r.created_at,"
+                    " r.duplicate_of_run_id,"
                     " v.version_no AS contract_version_no"
                     " FROM runs r"
                     " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"

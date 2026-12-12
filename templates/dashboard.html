@@ -142,6 +142,9 @@
               {% else %}
                 <span class="score-warn">{{ ds.status }}</span>
               {% endif %}
+              {% if ds.last_duplicate_of_run_id %}
+                <span class="badge" title="The latest delivery has exactly the same content as the previous delivery">Duplicate delivery</span>
+              {% endif %}
             </td>
             <td>
               {% if ds.last_score is not none %}

@@ -39,7 +39,11 @@ def profile_columns(rows, contract):
     """Return {column_name: stats} for each column in the contract."""
     contract = contract or {}
     engine.validate_contract(contract)
-    engine.validate_rows(rows, contract)
+    header = [key for key in rows[0] if key is not None] if rows else []
+    resolved, _conflicts = engine.resolve_columns(header, contract)
+    engine.validate_rows(
+        rows, contract, present=sum(1 for arrived in resolved.values() if arrived)
+    )
     result = {}
     columns = contract.get("columns", []) if contract else []
 
@@ -49,8 +53,10 @@ def profile_columns(rows, contract):
             continue
         col_type = col.get("type", "string")
 
-        # A column that never appears in the data gets a marker and nothing else.
-        if rows and name not in rows[0]:
+        # A column that never appears in the data (under its name or an
+        # alias) gets a marker and nothing else.
+        arrived = resolved.get(name)
+        if rows and arrived is None:
             result[name] = {"missing": True}
             continue
 
@@ -58,7 +64,7 @@ def profile_columns(rows, contract):
         nulls = 0
         values = []
         for row in rows:
-            value = row.get(name, "")
+            value = row.get(arrived or name, "")
             if value == "":
                 nulls += 1
             else:
