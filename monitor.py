@@ -664,14 +664,9 @@ def run_due_checks(db_path, now=None):
                 with fetch_slot() as admitted:
                     if not admitted:
                         continue
-                    header = None
-                    if settings.get("source_header_name") and settings.get(
-                        "source_header_value"
-                    ):
-                        header = (
-                            settings["source_header_name"],
-                            settings["source_header_value"],
-                        )
+                    # Host-bound: never send a header saved for a
+                    # different source host.
+                    header = store.bound_source_header(settings)
                     body, content_type = netguard.fetch_https_file(
                         source_url, extra_header=header
                     )

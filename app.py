@@ -208,7 +208,7 @@ def _parse_contract_import(text):
     """
     try:
         payload = json.loads(text)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None, "That is not valid JSON."
     if not isinstance(payload, dict):
         return None, "Contract JSON must be an object."
@@ -1110,11 +1110,24 @@ def create_app(db_path=None):
                     error="Too many failed login attempts. Try again later.",
                 ), 429
             user = store.get_user(db_path, username)
-            if user is None or not auth.verify_password(password, user["password_hash"]):
+            if user is None:
+                # Same PBKDF2 work as a wrong password, so timing
+                # does not reveal which usernames exist.
+                auth.verify_dummy(password)
+                password_ok = False
+            else:
+                password_ok = auth.verify_password(
+                    password, user["password_hash"]
+                )
+            if not password_ok:
                 login_limiter.record_failure(limiter_key)
                 app.logger.info("event=login_failed")
                 error = "Wrong username or password."
             else:
+                if auth.needs_rehash(user["password_hash"]):
+                    store.update_password_hash(
+                        db_path, user["id"], auth.hash_password(password)
+                    )
                 login_limiter.reset(limiter_key)
                 app.logger.info("event=login_success")
                 session["user_id"] = user["id"]

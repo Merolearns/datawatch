@@ -26,8 +26,8 @@
   <fieldset>
     <legend>Source auth header (optional)</legend>
     <p class="muted small">
-      {% if rv.has_source_header %}Saved: a <strong>{{ rv.source_header_name }}</strong> header is sent when the source URL is fetched. The value is never shown again.{% else %}Not set.{% endif %}
-      For source systems that need an API key. The header is sent only to the source host and is stripped if the source redirects elsewhere.
+      {% if rv.has_source_header and rv.source_header_host %}Saved: a <strong>{{ rv.source_header_name }}</strong> header bound to <strong>{{ rv.source_header_host }}</strong> is sent when the source URL is fetched. The value is never shown again.{% elif rv.has_source_header %}Saved: a <strong>{{ rv.source_header_name }}</strong> header is stored but not bound to a source host, so it is not sent. Set the source URL and re-enter the value to bind it.{% else %}Not set.{% endif %}
+      For source systems that need an API key. The header is bound to the source host it was saved with and is stripped if the source redirects elsewhere. Changing the source URL to a different host clears the saved header unless you re-enter the value in the same save.
       The value is stored on the server and is not encrypted at rest, like the source URL itself. Use a read-only key scoped to this file if your source supports one.
     </p>
     <label for="source_header_name">Header name</label>

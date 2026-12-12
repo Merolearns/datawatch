@@ -110,7 +110,10 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   count, and violations. The dataset page shows a score-trend chart and a
   run history table.
 - **Accounts** — sign up and log in; each user only sees their own datasets
-  and runs. Passwords are hashed with PBKDF2-HMAC-SHA256.
+  and runs. Passwords are hashed with PBKDF2-HMAC-SHA256 at 600,000
+  iterations (the count is stored in each hash; older hashes are upgraded
+  on the next successful login), and a login for a username that does not
+  exist runs the same hashing work as a wrong password.
 - **Upload, paste, or sample** - run a check from a CSV or XLSX file
   (first sheet; formula cells use their saved values, formulas are never
   calculated, macros never run), a JSON array of flat objects or NDJSON
@@ -265,8 +268,10 @@ server starts again.
 Public API documentation lives at `/api-docs`. A dataset source URL may
 carry one optional auth header (`Authorization` or `X-API-Key`) for source
 systems that need a key; the value is stored server-side like the source
-URL, never displayed or exported, sent only to the source host, and
-stripped on a redirect to a different host.
+URL, never displayed or exported, bound to the source host it was saved
+with (changing the source host clears it unless the value is re-entered
+in the same save), sent only to that host, and stripped on a redirect to
+a different host.
 
 - **API keys and ingest.** The Account page shows usage counts (datasets,
   contracts with monitoring on, runs this UTC month, active keys, active share
@@ -485,7 +490,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 793 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 822 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

@@ -102,12 +102,11 @@ def _now():
 
 
 def _source_header(settings):
-    """(name, value) auth header for source fetch, or None."""
-    name = settings.get("source_header_name")
-    value = settings.get("source_header_value")
-    if name and value:
-        return (name, value)
-    return None
+    """(name, value) auth header for source fetch, or None.
+
+    Host-bound: a header saved for one source host is never sent to
+    another (store.bound_source_header)."""
+    return store.bound_source_header(settings)
 
 
 def _host(url):
@@ -138,6 +137,7 @@ def _partials():
             if settings["source_url"]
             else None,
             "source_header_name": settings.get("source_header_name") or "",
+            "source_header_host": settings.get("source_header_host"),
             "has_source_header": bool(
                 settings.get("source_header_name")
                 and settings.get("source_header_value")
@@ -584,15 +584,25 @@ def recurring_settings(dataset_id):
     # Optional source auth header: name from an allowlist, value
     # write-only like the URLs (blank keeps, clear removes). Choosing
     # "none" removes both. The value is never rendered back.
+    #
+    # The header is bound to the source host it was saved with. A
+    # value entered in this save binds to the final source host. A
+    # kept value whose bound host no longer matches the final source
+    # host (host changed, URL cleared, or never bound) is cleared, so
+    # a key saved for one host is never sent to another; re-entering
+    # the value in the same save is how it moves to a new host.
     header_name = (form.get("source_header_name") or "").strip()
     header_value = form.get("source_header_value") or ""
+    header_reentered = False
     if form.get("source_header_clear") == "on" or header_name == "":
         if form.get("source_header_clear") == "on":
             settings["source_header_name"] = None
             settings["source_header_value"] = None
+            settings["source_header_host"] = None
         elif "source_header_name" in form and header_name == "":
             settings["source_header_name"] = None
             settings["source_header_value"] = None
+            settings["source_header_host"] = None
     elif header_name not in store.SOURCE_HEADER_NAMES:
         return _dataset_page_with_error(
             dataset_id, "Source header name is not allowed."
@@ -609,11 +619,20 @@ def recurring_settings(dataset_id):
                     "control characters.",
                 )
             settings["source_header_value"] = header_value
+            header_reentered = True
         elif not settings.get("source_header_value"):
             return _dataset_page_with_error(
                 dataset_id,
                 "Enter the source header value, or choose no header.",
             )
+    if settings.get("source_header_value"):
+        final_host = store.source_url_host(settings.get("source_url"))
+        if header_reentered:
+            settings["source_header_host"] = final_host
+        elif settings.get("source_header_host") != final_host:
+            settings["source_header_name"] = None
+            settings["source_header_value"] = None
+            settings["source_header_host"] = None
 
     freshness_time = (form.get("freshness_time") or "").strip()
     if freshness_time and not _TIME_RE.match(freshness_time):

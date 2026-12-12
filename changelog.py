@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Security hardening: oversize JSON objects are refused "
+            "before they are read into memory, a saved source auth "
+            "header is bound to its source host and cleared if the "
+            "host changes, and password hashing moved to 600,000 "
+            "PBKDF2 iterations with existing hashes upgraded on "
+            "login.",
             "Duplicate delivery detection: a delivery with exactly "
             "the same content as the previous one is flagged on the "
             "run, share page, and dashboard, without changing the "

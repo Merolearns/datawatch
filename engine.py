@@ -55,6 +55,16 @@ JSON_CONTENT_TYPES = frozenset(
 # Same wall-clock bound as XLSX: one delivery must not hold a validation
 # slot (or the scheduler thread) for minutes.
 JSON_PARSE_DEADLINE = 60  # seconds
+# Key-count bounds are enforced by a pre-scan before decoding: the C
+# scanner builds every key/value pair of an object before the
+# object_pairs_hook runs, so a single 400k-key object materialized
+# ~120 MB before the per-object cap could refuse it. Bodies at or
+# below this size cannot hold enough keys to matter and skip the scan.
+JSON_PRECHECK_MIN_BYTES = 65_536
+# A structural segment (between braces) longer than this with no row
+# boundary inside suggests one giant object; it only triggers the
+# exact scan, which is what actually refuses.
+JSON_SEGMENT_TRIGGER = 262_144
 TYPES = frozenset(("string", "integer", "number", "boolean", "date", "email"))
 
 # Shared by authenticated runs and the checker. Never wait while holding a
@@ -423,6 +433,11 @@ def sniff_json_kind(data):
         return "json"
     if stripped.startswith("{"):
         first = next((line for line in text.splitlines() if line.strip()), "")
+        if len(first) > JSON_PRECHECK_MIN_BYTES:
+            # Never materialize a huge first line just to sniff it; the
+            # parser's key pre-scan refuses oversize objects fast and
+            # validates the rest.
+            return "ndjson"
         try:
             value = json.loads(first)
         except (ValueError, RecursionError):
@@ -430,6 +445,90 @@ def sniff_json_kind(data):
         if isinstance(value, dict):
             return "ndjson"
     return None
+
+
+_JSON_TOKEN_RE = re.compile(rb'"(?:\\.|[^"\\])*"|[{}[\]:]')
+
+
+def _json_exact_key_scan(data, label, max_total_keys, max_scanned):
+    """Exact key/object counts over structural tokens, early exit.
+
+    String contents are skipped by the token pattern, so braces and
+    colons inside cell text never count. Colons are attributed to the
+    innermost enclosing object, which is where valid JSON puts them.
+    Malformed structure stops the scan without refusing; the decoder
+    produces the real error for those files."""
+    stack = []
+    total_keys = 0
+    objects = 0
+    for match in _JSON_TOKEN_RE.finditer(data):
+        token = match.group()[:1]
+        if token == b'"':
+            continue
+        if token == b"{":
+            objects += 1
+            if objects > max_scanned:
+                raise ValueError(
+                    f"{label} can have up to {max_scanned:,} scanned rows."
+                )
+            stack.append(0)
+        elif token == b"[":
+            stack.append(-1)
+        elif token == b"}" or token == b"]":
+            if not stack:
+                return
+            stack.pop()
+        else:  # colon: one key in the innermost object
+            total_keys += 1
+            if total_keys > max_total_keys:
+                raise ValueError(
+                    f"{label} can have up to {max_total_keys:,} keys."
+                )
+            if stack and stack[-1] >= 0:
+                stack[-1] += 1
+                if stack[-1] > MAX_RAW_WIDTH:
+                    raise ValueError(
+                        f"A JSON object can have up to "
+                        f"{MAX_RAW_WIDTH:,} keys."
+                    )
+
+
+def _json_key_precheck(data, label, max_total_keys, max_scanned):
+    """Refuse key-count abuse before the decoder materializes it.
+
+    Cheap C-speed counts decide whether the exact token scan is
+    needed at all, so ordinary files (including a cap-size grid)
+    never pay for it. The fast counts can overcount when cell text
+    contains key-like patterns; that only triggers the exact scan,
+    which is the sole refuser. They can undercount when colons are
+    spaced, so structural segment length is a trigger too: one giant
+    object has no row boundary for hundreds of kilobytes."""
+    if len(data) <= JSON_PRECHECK_MIN_BYTES:
+        return
+    trigger = data.count(b'":') > max_total_keys
+    if not trigger and data.count(b"{") > max_scanned:
+        trigger = True
+    if not trigger:
+        for chunk in data.split(b"}"):
+            if len(chunk) > 4096 and chunk.count(b'":') > MAX_RAW_WIDTH:
+                trigger = True
+                break
+            if (
+                len(chunk) > JSON_SEGMENT_TRIGGER
+                and chunk.count(b":") > MAX_RAW_WIDTH
+            ):
+                trigger = True
+                break
+    if not trigger:
+        for segment in data.split(b"{"):
+            if (
+                len(segment) > JSON_SEGMENT_TRIGGER
+                and segment.count(b":") > MAX_RAW_WIDTH
+            ):
+                trigger = True
+                break
+    if trigger:
+        _json_exact_key_scan(data, label, max_total_keys, max_scanned)
 
 
 def _json_object(pairs):
@@ -510,6 +609,12 @@ def parse_json_bytes(
         # Cell text is capped below; this only bounds decode work. The
         # 5 MB body cap at every entry point is the real bound.
         raise ValueError(f"{label} file is too large to check.")
+    # Total keys in an accepted file cannot exceed its cell budget;
+    # the slack keeps a cap-size grid from triggering the exact scan.
+    key_budget = max_cells if max_cells is not None else max_rows * max_header
+    _json_key_precheck(
+        data, label, key_budget + MAX_RAW_WIDTH, max_scanned
+    )
     decoder = json.JSONDecoder(
         object_pairs_hook=_json_object, parse_constant=_json_constant
     )

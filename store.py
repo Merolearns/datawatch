@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import engine
 import events
@@ -1813,6 +1814,17 @@ def list_retention_dataset_ids(db_path):
         ]
 
 
+def update_password_hash(db_path, user_id, new_hash) -> None:
+    """Replace the stored hash without touching sessions. Used for
+    transparent rehash-on-login when the PBKDF2 iteration count has
+    been raised since the hash was made."""
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (new_hash, user_id),
+        )
+
+
 def change_password(db_path, user_id, new_hash) -> int:
     """Store the new hash and bump session_version so every other session
     is rejected. Returns the new session_version."""
@@ -1889,7 +1901,8 @@ def export_account(db_path, user_id):
                 (dataset_id,),
             ).fetchone()
             settings = conn.execute(
-                "SELECT source_url, source_header_name, webhook_url, freshness_time,"
+                "SELECT source_url, source_header_name, source_header_host,"
+                " webhook_url, freshness_time,"
                 " freshness_utc_offset_minutes, row_count_change_pct, email_alerts"
                 " FROM dataset_settings WHERE dataset_id = ?",
                 (dataset_id,),
@@ -2161,6 +2174,7 @@ SETTINGS_FIELDS = (
     "source_url",
     "source_header_name",
     "source_header_value",
+    "source_header_host",
     "webhook_url",
     "freshness_time",
     "freshness_utc_offset_minutes",
@@ -2355,7 +2369,7 @@ def _init_email(conn):
 
 
 
-# --- Authenticated source fetch (track G) ---
+# --- Authenticated source fetch (track G, host binding track R) ---
 #
 # A dataset may carry one optional request header (Authorization or
 # X-API-Key) sent when the source URL is fetched, for source systems
@@ -2363,14 +2377,63 @@ def _init_email(conn):
 # itself: never rendered, never exported, never logged, deleted with
 # the dataset. It is not encrypted at rest; the UI and privacy page
 # say so plainly.
+#
+# The header is bound to the source host it was saved with
+# (source_header_host). Changing the source URL to a different host
+# clears the saved header unless the value is re-entered in the same
+# save, and fetch paths re-check the binding, so a key saved for one
+# host is never sent to another.
 
 SOURCE_HEADER_NAMES = ("Authorization", "X-API-Key")
 SOURCE_HEADER_VALUE_MAX = 4096
 
 
+def source_url_host(url):
+    """Lowercased hostname of a source URL, or None."""
+    if not url:
+        return None
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return None
+    return host.lower() if host else None
+
+
+def bound_source_header(settings):
+    """(name, value) to send for settings, or None.
+
+    The header is sent only when it is bound to the host of the
+    current source URL. An unbound header (saved before any source
+    URL, or left over from a host change) is never sent."""
+    name = settings.get("source_header_name")
+    value = settings.get("source_header_value")
+    bound_host = settings.get("source_header_host")
+    if not name or not value or not bound_host:
+        return None
+    if bound_host != source_url_host(settings.get("source_url")):
+        return None
+    return (name, value)
+
+
 def _init_fetch_auth(conn):
     _add_column_if_missing(conn, "dataset_settings", "source_header_name", "TEXT")
     _add_column_if_missing(conn, "dataset_settings", "source_header_value", "TEXT")
+    _add_column_if_missing(conn, "dataset_settings", "source_header_host", "TEXT")
+    # Migration: headers saved before host binding existed bind to
+    # the source host they were saved alongside.
+    rows = conn.execute(
+        "SELECT dataset_id, source_url FROM dataset_settings"
+        " WHERE source_header_value IS NOT NULL"
+        " AND source_header_host IS NULL"
+    ).fetchall()
+    for row in rows:
+        host = source_url_host(row["source_url"])
+        if host:
+            conn.execute(
+                "UPDATE dataset_settings SET source_header_host = ?"
+                " WHERE dataset_id = ?",
+                (host, row["dataset_id"]),
+            )
 
 
 # --- Webhook delivery log (track J) ---
