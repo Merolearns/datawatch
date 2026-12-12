@@ -134,6 +134,8 @@
   </p>
 </form>
 
+{% include "_recurring_settings.html" %}
+
 <h2>Alert rules</h2>
 <p class="muted">When a run breaks a rule, an alert appears on the Alerts page. Leave a field blank to turn that rule off.</p>
 <form method="post" action="/datasets/{{ dataset.id }}/alert-rules">

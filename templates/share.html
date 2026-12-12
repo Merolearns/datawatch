@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{{ dataset_name }} data quality report</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="share-body">
+  <main class="share-wrap">
+    <p class="share-brand">DataWatch report</p>
+    <h1>{{ dataset_name }}</h1>
+    <p class="muted">{{ run.filename }} &middot; checked {{ run.created_at[:16]|replace('T', ' ') }} UTC</p>
+
+    <div class="share-result {% if run.errors == 0 %}is-pass{% else %}is-fail{% endif %}">
+      <span class="share-score">{{ "%.1f"|format(run.score) }}<span class="share-out-of">/100</span></span>
+      <span class="share-verdict">{% if run.errors == 0 %}Passed{% else %}Failed{% endif %}</span>
+    </div>
+
+    <dl class="share-stats">
+      <div><dt>Rows</dt><dd>{{ run.total_rows }}</dd></div>
+      <div><dt>Errors</dt><dd>{{ run.errors }}</dd></div>
+      <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
+    </dl>
+
+    <h2>Downloads</h2>
+    <ul class="share-downloads">
+      {% if has_source %}
+      <li><a class="btn" href="{{ url_for('recurring.share_download', token=token, kind='clean') }}" rel="nofollow">Clean rows (CSV)</a></li>
+      <li><a class="btn" href="{{ url_for('recurring.share_download', token=token, kind='bad') }}" rel="nofollow">Rows with problems (CSV)</a></li>
+      {% endif %}
+      <li><a class="btn" href="{{ url_for('recurring.share_download', token=token, kind='violations') }}" rel="nofollow">Violations (CSV)</a></li>
+    </ul>
+    {% if not has_source %}
+    <p class="muted small">Clean and problem row files are not available for this run.</p>
+    {% endif %}
+
+    <h2>Problems by column</h2>
+    {% if grouped %}
+    <table class="table">
+      <caption class="sr-only">Violation counts by column and rule</caption>
+      <thead>
+        <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Count</th></tr>
+      </thead>
+      <tbody>
+        {% for (column, rule), count in grouped %}
+        <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <h2>Violations</h2>
+    <table class="table">
+      <caption class="sr-only">Individual violations</caption>
+      <thead>
+        <tr><th scope="col">Row</th><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Value</th></tr>
+      </thead>
+      <tbody>
+        {% for v in violations %}
+        <tr>
+          <td>{{ v.row if v.row is not none else "–" }}</td>
+          <td>{{ v.column or "Whole file" }}</td>
+          <td>{{ v.rule }}</td>
+          <td>{{ v.value if v.value not in (none, "") else "(empty)" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if run.violations|length > limit %}
+    <p class="muted small">Showing the first {{ limit }} of {{ run.violations|length }} violations. Download the violations CSV for the full list.</p>
+    {% endif %}
+    {% else %}
+    <p>No problems found. Every row matched the data contract.</p>
+    {% endif %}
+
+    <p class="share-foot muted small">Shared from DataWatch. This link is read-only and expires {{ link.expires_at[:16]|replace('T', ' ') }} UTC.</p>
+  </main>
+</body>
+</html>

@@ -28,6 +28,7 @@ import charts
 import checker
 import engine
 import monitor
+import recurring
 import redos
 import store
 import trust
@@ -156,13 +157,6 @@ def login_required(view):
     return wrapped
 
 
-def _csv_safe(value):
-    """Neutralize spreadsheet formula injection in exported values."""
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + value
-    return value
-
-
 class LoginRateLimiter:
     # In-memory and username-keyed by design: state resets on restart and
     # is per-process, which is sound only because the Dockerfile runs a
@@ -221,6 +215,7 @@ def create_app(db_path=None):
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
+    monitor.public_origin()
     app = Flask(__name__)
     secret = os.environ.get("DATAWATCH_SECRET")
     if not secret:
@@ -237,14 +232,21 @@ def create_app(db_path=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
-    CSRFProtect(app)
+    csrf = CSRFProtect(app)
     login_limiter = LoginRateLimiter()
     app.register_blueprint(checker.bp)
+    app.register_blueprint(recurring.bp)
+    # The ingest API authenticates with API keys, not cookies, so CSRF
+    # tokens do not apply there.
+    csrf.exempt(recurring.api_bp)
+    app.register_blueprint(recurring.api_bp)
 
     # Create tables on first request, not at import time, so importing the
     # app (e.g. during test collection) leaves no database file behind.
     @app.before_request
     def _ensure_db():
+        if "new_share_url" in session:
+            session.pop("new_share_url")
         if not app.config.get("_DB_READY"):
             store.init_db(db_path)
             app.config["_DB_READY"] = True
@@ -548,7 +550,7 @@ def create_app(db_path=None):
 
     @app.route("/runs/<int:run_id>")
     @login_required
-    def run_detail(run_id):
+    def run_detail(run_id, new_share_url=None):
         run = store.get_run(db_path, run_id)
         if run is None:
             abort(404)
@@ -560,6 +562,7 @@ def create_app(db_path=None):
             run=run,
             dataset_name=dataset["name"],
             show_truncated=(len(run["violations"]) > 200),
+            new_share_url=new_share_url,
         )
 
     @app.route("/runs/<int:run_id>/export")
@@ -574,17 +577,10 @@ def create_app(db_path=None):
 
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["row", "rule", "severity", "message", "value"])
+        fields = ("row", "rule", "severity", "message", "value")
+        writer.writerow([recurring._csv_safe(field) for field in fields])
         for v in run["violations"]:
-            writer.writerow(
-                [
-                    v.get("row", ""),
-                    v.get("rule", ""),
-                    v.get("severity", ""),
-                    v.get("message", ""),
-                    _csv_safe(v.get("value", "")),
-                ]
-            )
+            writer.writerow([recurring._csv_safe(v.get(field, "")) for field in fields])
 
         return Response(
             output.getvalue(),

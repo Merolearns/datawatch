@@ -12,6 +12,7 @@ import time
 from flask import Response, abort, redirect, render_template, request, session, url_for
 
 import auth
+import recurring
 import store
 
 SESSION_USER_KEYS = ("user_id", "username", "session_version", "user_created_at", "session_epoch")
@@ -142,19 +143,14 @@ def register_routes(
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     def account_page(error=None, message=None, status=200):
-        user = store.get_user_by_id(db_path, session["user_id"])
-        return render_template(
-            "account.html",
-            user=user,
-            workspace=store.get_personal_workspace(db_path, session["user_id"]),
-            error=error,
-            message=message,
-        ), status
+        # One account page for both tracks: recurring.render_account_page
+        # supplies identity, usage, API keys, and no-store headers.
+        return recurring.render_account_page(
+            error=error, message=message, status=status
+        )
 
-    @app.route("/account")
-    @login_required
-    def account():
-        return account_page()
+    # GET /account itself is recurring.account; the POST routes below
+    # render the same page through account_page.
 
     def confirm_password(user, password, wrong_message):
         """Check the current password under the per-user limiter. Returns an

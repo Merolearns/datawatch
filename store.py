@@ -4,7 +4,7 @@ import logging
 import secrets
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 def _utc_now() -> str:
@@ -103,6 +103,7 @@ def init_db(db_path) -> None:
         )
         _normalize_existing_usernames(conn)
         _migrate_trust(conn)
+        _init_recurring(conn)
 
 
 log = logging.getLogger(__name__)
@@ -555,6 +556,8 @@ def save_run(
     profile=None,
     source="manual",
     contract_version_id=None,
+    source_csv_text=None,
+    on_save=None,
 ) -> int:
     """contract_version_id pins the contract the run validated; when it is
     not given, the dataset's current version at save time is pinned."""
@@ -572,8 +575,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -588,6 +591,7 @@ def save_run(
                 source,
                 _utc_now(),
                 contract_version_id,
+                source_csv_text,
             ),
         )
         run_id = cur.lastrowid
@@ -610,6 +614,8 @@ def save_run(
                 ),
             )
 
+        if on_save is not None:
+            on_save(conn, run_id, result)
         return run_id
 
 
@@ -812,16 +818,22 @@ def get_alert_rules(db_path, dataset_id):
         return {"score_below": row["score_below"], "errors_above": row["errors_above"]}
 
 
-def create_alert(db_path, dataset_id, run_id, rule, message) -> int:
+def create_alert(db_path, dataset_id, run_id, rule, message, dedupe_key=None):
+    """Returns the new alert id, or None when dedupe_key already exists."""
     with _connect(db_path) as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO alerts
-            (dataset_id, run_id, rule, message, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (dataset_id, run_id, rule, message, _utc_now()),
-        )
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO alerts
+                (dataset_id, run_id, rule, message, created_at, dedupe_key)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (dataset_id, run_id, rule, message, _utc_now(), dedupe_key),
+            )
+        except sqlite3.IntegrityError:
+            if dedupe_key is None:
+                raise
+            return None
         return cur.lastrowid
 
 
@@ -1011,7 +1023,16 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
 def _delete_dataset_rows(conn, dataset_id):
     run_ids = "SELECT id FROM runs WHERE dataset_id = ?"
     conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
-    for table in ("alerts", "alert_rules", "schedules", "runs", "contract_versions"):
+    conn.execute(f"DELETE FROM share_links WHERE run_id IN ({run_ids})", (dataset_id,))
+    for table in (
+        "alerts",
+        "alert_rules",
+        "schedules",
+        "runs",
+        "contract_versions",
+        "dataset_settings",
+        "ingest_idempotency",
+    ):
         conn.execute(f"DELETE FROM {table} WHERE dataset_id = ?", (dataset_id,))
     conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
 
@@ -1076,9 +1097,140 @@ def set_retention(db_path, dataset_id, user_id, max_runs=None, days=None) -> boo
         return cur.rowcount > 0
 
 
+# --- Recurring value: API keys, share links, dataset settings (T3) ---
+
+
+def _init_recurring(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ingest_idempotency (
+            user_id INTEGER NOT NULL,
+            dataset_id INTEGER NOT NULL,
+            request_key TEXT NOT NULL,
+            run_id INTEGER NOT NULL,
+            response_json TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, dataset_id, request_key)
+        );
+
+        CREATE INDEX IF NOT EXISTS ingest_idempotency_expiry
+            ON ingest_idempotency(expires_at);
+
+        CREATE TABLE IF NOT EXISTS api_keys (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            key_hash TEXT UNIQUE NOT NULL,
+            key_prefix TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT,
+            revoked_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS share_links (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            last_opened_at TEXT,
+            open_count INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS dataset_settings (
+            dataset_id INTEGER PRIMARY KEY,
+            source_url TEXT,
+            webhook_url TEXT,
+            freshness_time TEXT,
+            freshness_utc_offset_minutes INTEGER,
+            row_count_change_pct REAL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    _add_column_if_missing(conn, "alerts", "dedupe_key", "TEXT")
+    _add_column_if_missing(conn, "runs", "source_csv_text", "TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS alerts_dedupe_key"
+        " ON alerts(dedupe_key) WHERE dedupe_key IS NOT NULL"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS share_links_run_id ON share_links(run_id)"
+    )
+
+
+def get_run_source_text(db_path, run_id):
+    """The original CSV text of a run, or None (older runs did not keep it).
+    Separate from get_run so normal pages never load up to 5 MB."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT source_csv_text FROM runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        return row["source_csv_text"] if row else None
+
+
+def run_has_source_text(db_path, run_id) -> bool:
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT source_csv_text IS NOT NULL AS has FROM runs WHERE id = ?",
+            (run_id,),
+        ).fetchone()
+        return bool(row and row["has"])
+
+
+def previous_run(db_path, dataset_id, run_id):
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, total_rows, created_at FROM runs"
+            " WHERE dataset_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+            (dataset_id, run_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_api_key(db_path, user_id, name, raw_key, max_active=10):
+    """Store only the key's hash. Returns the id, or None at the active cap."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            "SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL",
+            (user_id,),
+        ).fetchone()[0]
+        if active >= max_active:
+            return None
+        cur = conn.execute(
+            "INSERT INTO api_keys (user_id, name, key_hash, key_prefix, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (user_id, name, _token_key(raw_key), raw_key[:12], _utc_now()),
+        )
+        return cur.lastrowid
+
+
+def list_api_keys(db_path, user_id):
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, name, key_prefix, created_at, last_used_at, revoked_at"
+            " FROM api_keys WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def revoke_api_key(db_path, key_id, user_id) -> bool:
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE api_keys SET revoked_at = COALESCE(revoked_at, ?)"
+            " WHERE id = ? AND user_id = ?",
+            (_utc_now(), key_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
 def prune_runs(db_path, dataset_id, now=None) -> int:
-    """Delete runs beyond the dataset's retention rule, with their violations
-    and alerts. Newest runs (created_at, then id) are kept. Returns the count."""
+    """Delete runs beyond the dataset's retention rule, with their violations,
+    alerts, and share links. Newest runs (created_at, then id) are kept.
+    Returns the count."""
     from datetime import timedelta
 
     with _connect(db_path) as conn:
@@ -1111,6 +1263,7 @@ def prune_runs(db_path, dataset_id, now=None) -> int:
             for table, column in (
                 ("violations", "run_id"),
                 ("alerts", "run_id"),
+                ("share_links", "run_id"),
                 ("runs", "id"),
             ):
                 conn.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", chunk)
@@ -1198,6 +1351,12 @@ def export_account(db_path, user_id):
                 "SELECT score_below, errors_above FROM alert_rules WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()
+            settings = conn.execute(
+                "SELECT source_url, webhook_url, freshness_time,"
+                " freshness_utc_offset_minutes, row_count_change_pct"
+                " FROM dataset_settings WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()
             runs = [
                 dict(r)
                 for r in conn.execute(
@@ -1227,13 +1386,24 @@ def export_account(db_path, user_id):
                     "last_filename": d["last_filename"],
                     "schedule": dict(schedule) if schedule else None,
                     "alert_rules": dict(rules) if rules else None,
+                    "recurring_settings": dict(settings) if settings else None,
                     "runs": runs,
                 }
             )
+        # Key metadata only: hashes never leave the database.
+        api_keys = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT name, key_prefix, created_at, last_used_at, revoked_at"
+                " FROM api_keys WHERE user_id = ? ORDER BY id",
+                (user_id,),
+            )
+        ]
     return {
         "exported_at": _utc_now(),
         "account": dict(user),
         "workspace": dict(workspace) if workspace else None,
+        "api_keys": api_keys,
         "datasets": datasets,
     }
 
@@ -1254,6 +1424,11 @@ def delete_account(db_path, user_id) -> bool:
         ]
         for dataset_id in dataset_ids:
             _delete_dataset_rows(conn, dataset_id)
+        # API keys and ingest replays are account-scoped: a deleted
+        # account's keys must never authenticate again, even if the
+        # numeric user id is later reused.
+        conn.execute("DELETE FROM api_keys WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM ingest_idempotency WHERE user_id = ?", (user_id,))
         conn.execute(
             "DELETE FROM workspace_members WHERE user_id = ? OR workspace_id IN"
             " (SELECT id FROM workspaces WHERE owner_user_id = ?)",
@@ -1282,3 +1457,220 @@ def get_personal_workspace(db_path, user_id):
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
+def authenticate_api_key(db_path, raw_key):
+    """Returns {id, user_id} for a live key, else None. Revoked never match."""
+    if not raw_key:
+        return None
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, user_id FROM api_keys"
+            " WHERE key_hash = ? AND revoked_at IS NULL",
+            (_token_key(raw_key),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def touch_api_key(db_path, key_id):
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE api_keys SET last_used_at = ? WHERE id = ?", (_utc_now(), key_id)
+        )
+
+
+def create_share_link(db_path, run_id, raw_token, expires_at) -> int:
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO share_links (run_id, token_hash, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?)",
+            (run_id, _token_key(raw_token), _utc_now(), expires_at),
+        )
+        return cur.lastrowid
+
+
+def list_share_links(db_path, run_id):
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, run_id, created_at, expires_at, revoked_at, last_opened_at,"
+            " open_count FROM share_links WHERE run_id = ? ORDER BY id DESC",
+            (run_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def revoke_share_link(db_path, link_id, run_id, user_id) -> bool:
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?)
+            WHERE id = ? AND run_id = ? AND run_id IN (
+                SELECT r.id FROM runs r JOIN datasets d ON d.id = r.dataset_id
+                WHERE d.user_id = ?
+            )
+            """,
+            (_utc_now(), link_id, run_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def get_active_share_link(db_path, raw_token, now_iso=None):
+    """The link for a token if it is neither revoked nor expired, else None."""
+    if not raw_token:
+        return None
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, run_id, expires_at FROM share_links"
+            " WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
+            (_token_key(raw_token), now_iso or _utc_now()),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def record_share_open(db_path, link_id):
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE share_links SET open_count = open_count + 1, last_opened_at = ?"
+            " WHERE id = ?",
+            (_utc_now(), link_id),
+        )
+
+
+SETTINGS_FIELDS = (
+    "source_url",
+    "webhook_url",
+    "freshness_time",
+    "freshness_utc_offset_minutes",
+    "row_count_change_pct",
+)
+
+
+def get_dataset_settings(db_path, dataset_id):
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM dataset_settings WHERE dataset_id = ?", (dataset_id,)
+        ).fetchone()
+    result = {field: None for field in SETTINGS_FIELDS}
+    if row:
+        result.update({field: row[field] for field in SETTINGS_FIELDS})
+    return result
+
+
+def upsert_dataset_settings(db_path, dataset_id, settings):
+    values = [settings.get(field) for field in SETTINGS_FIELDS]
+    with _connect(db_path) as conn:
+        conn.execute(
+            f"""
+            INSERT INTO dataset_settings (dataset_id, {", ".join(SETTINGS_FIELDS)}, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id) DO UPDATE SET
+                {", ".join(f"{f} = excluded.{f}" for f in SETTINGS_FIELDS)},
+                updated_at = excluded.updated_at
+            """,
+            (dataset_id, *values, _utc_now()),
+        )
+
+
+def list_freshness_settings(db_path):
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT s.dataset_id, s.freshness_time, s.freshness_utc_offset_minutes,
+                   d.name, d.created_at
+            FROM dataset_settings s JOIN datasets d ON d.id = s.dataset_id
+            WHERE s.freshness_time IS NOT NULL
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def latest_delivery_run(db_path, dataset_id, after_iso, through_iso):
+    """Newest real delivery (manual, API, or URL fetch with rows) in the deadline window.
+    Scheduled re-checks of a stored file are not deliveries."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, source, total_rows, created_at FROM runs
+            WHERE dataset_id = ? AND source IN ('manual', 'api', 'url')
+              AND total_rows > 0 AND created_at > ? AND created_at <= ?
+            ORDER BY created_at DESC, id DESC LIMIT 1
+            """,
+            (dataset_id, after_iso, through_iso),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def usage_counts(db_path, user_id, now=None):
+    now = now or datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    with _connect(db_path) as conn:
+
+        def count(sql, *params):
+            return conn.execute(sql, (user_id, *params)).fetchone()[0]
+
+        return {
+            "datasets": count("SELECT COUNT(*) FROM datasets WHERE user_id = ?"),
+            "recurring_contracts": count(
+                "SELECT COUNT(*) FROM datasets d JOIN schedules s"
+                " ON s.dataset_id = d.id WHERE d.user_id = ? AND s.enabled = 1"
+            ),
+            "runs_this_month": count(
+                "SELECT COUNT(*) FROM runs r JOIN datasets d ON d.id = r.dataset_id"
+                " WHERE d.user_id = ? AND r.created_at >= ?",
+                month_start.isoformat(),
+            ),
+            "active_api_keys": count(
+                "SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL"
+            ),
+            "active_share_links": count(
+                "SELECT COUNT(*) FROM share_links l JOIN runs r ON r.id = l.run_id"
+                " JOIN datasets d ON d.id = r.dataset_id WHERE d.user_id = ?"
+                " AND l.revoked_at IS NULL AND l.expires_at > ?",
+                now.isoformat(),
+            ),
+        }
+
+
+def get_ingest_replay(db_path, scope):
+    now = _utc_now()
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM ingest_idempotency WHERE expires_at <= ?", (now,))
+        row = conn.execute(
+            "SELECT response_json FROM ingest_idempotency"
+            " WHERE user_id = ? AND dataset_id = ? AND request_key = ?",
+            scope,
+        ).fetchone()
+    return json.loads(row["response_json"]) if row else None
+
+
+def save_ingest_replay(conn, scope, run_id, response):
+    expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    conn.execute(
+        "INSERT INTO ingest_idempotency"
+        " (user_id, dataset_id, request_key, run_id, response_json, expires_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (*scope, run_id, json.dumps(response), expires),
+    )
+
+
+def purge_run_sources(db_path, user_id, *, now=None, max_bytes=100_000_000):
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=90)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE runs SET source_csv_text = NULL"
+            " WHERE source_csv_text IS NOT NULL AND created_at < ?",
+            (cutoff,),
+        )
+        conn.execute(
+            """
+            WITH retained AS (
+                SELECT r.id, SUM(LENGTH(CAST(r.source_csv_text AS BLOB))) OVER (
+                    ORDER BY r.created_at DESC, r.id DESC ROWS UNBOUNDED PRECEDING
+                ) AS retained_bytes
+                FROM runs r JOIN datasets d ON r.dataset_id = d.id
+                WHERE d.user_id = ? AND r.source_csv_text IS NOT NULL
+            )
+            UPDATE runs SET source_csv_text = NULL
+            WHERE id IN (SELECT id FROM retained WHERE retained_bytes > ?)
+            """,
+            (user_id, max_bytes),
+        )

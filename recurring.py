@@ -1,0 +1,643 @@
+"""Recurring value: account and API keys, the ingest API, per-dataset
+source/webhook/freshness settings, and public share links for runs.
+
+API keys and share tokens are shown once and stored only as SHA-256 hashes.
+Source and webhook URLs may carry secrets, so they are never logged and
+never rendered back; pages show the host only.
+"""
+
+import collections
+import csv
+import datetime
+import functools
+import io
+import math
+import re
+import secrets
+import threading
+import time
+import unicodedata
+from urllib.parse import urlsplit
+
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    current_app,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+
+import engine
+import monitor
+import netguard
+import store
+
+bp = Blueprint("recurring", __name__)
+api_bp = Blueprint("recurring_api", __name__, url_prefix="/api")
+
+MAX_ACTIVE_KEYS = 10
+MAX_INGEST_BYTES = 5 * 1024 * 1024
+API_VIOLATION_LIMIT = 100
+SHARE_VIOLATION_LIMIT = 200
+SHARE_EXPIRY_DAYS = (1, 7, 30, 90)
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _db():
+    return current_app.config["DB_PATH"]
+
+
+def _login_required(view):
+    # Same behavior as app.login_required; app.py imports this module, so
+    # importing it back would be circular.
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"):
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def _owned_dataset(dataset_id):
+    dataset = store.get_dataset(_db(), dataset_id)
+    if dataset is None or dataset["user_id"] != session["user_id"]:
+        abort(404)
+    return dataset
+
+
+def _owned_run(run_id):
+    run = store.get_run(_db(), run_id)
+    if run is None:
+        abort(404)
+    _owned_dataset(run["dataset_id"])
+    return run
+
+
+def _csv_safe(value):
+    if isinstance(value, str):
+        normalized = unicodedata.normalize("NFKC", value).lstrip(" ")
+        if normalized.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
+            return "'" + value
+    return value
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _host(url):
+    try:
+        return urlsplit(url).hostname or "unknown host"
+    except ValueError:
+        return "unknown host"
+
+
+# --- Templates helpers: the dataset and run pages include partials that
+# read their data through these, so app.py's views stay unchanged. ---
+
+
+@bp.app_context_processor
+def _partials():
+    def recurring_view(dataset_id):
+        settings = store.get_dataset_settings(_db(), dataset_id)
+        return {
+            "source_host": _host(settings["source_url"])
+            if settings["source_url"]
+            else None,
+            "webhook_host": _host(settings["webhook_url"])
+            if settings["webhook_url"]
+            else None,
+            "freshness_time": settings["freshness_time"] or "",
+            "offset": settings["freshness_utc_offset_minutes"],
+            "row_pct": settings["row_count_change_pct"],
+            "error": g.get("recurring_error"),
+        }
+
+    def share_view(run_id):
+        now = _now().isoformat()
+        links = store.list_share_links(_db(), run_id)
+        for link in links:
+            if link["revoked_at"]:
+                link["status"] = "Revoked"
+            elif link["expires_at"] <= now:
+                link["status"] = "Expired"
+            else:
+                link["status"] = "Active"
+        return {
+            "links": links,
+            "error": g.get("share_error"),
+            "expiry_days": SHARE_EXPIRY_DAYS,
+        }
+
+    return {"recurring_view": recurring_view, "share_view": share_view}
+
+
+def _no_store(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+# --- Account and API keys ---
+
+
+def render_account_page(new_key=None, error=None, message=None, status=200):
+    """The one account page: identity, usage, API keys, password, export,
+    delete. trust.py renders through here too, so every path supplies the
+    full template context and the no-store headers."""
+    user_id = session["user_id"]
+    resp = Response(
+        render_template(
+            "account.html",
+            user=store.get_user_by_id(_db(), user_id),
+            workspace=store.get_personal_workspace(_db(), user_id),
+            usage=store.usage_counts(_db(), user_id),
+            keys=store.list_api_keys(_db(), user_id),
+            new_key=new_key,
+            error=error,
+            message=message,
+            max_keys=MAX_ACTIVE_KEYS,
+        ),
+        status=status,
+    )
+    return _no_store(resp)
+
+
+_account_page = render_account_page
+
+
+@bp.route("/account")
+@_login_required
+def account():
+    return _account_page()
+
+
+@bp.route("/account/api-keys", methods=["POST"])
+@_login_required
+def create_api_key():
+    name = (request.form.get("name") or "").strip()
+    if not name or len(name) > 60:
+        return _account_page(
+            error="Give the key a name of 1 to 60 characters.", status=400
+        )
+    raw_key = "dw_live_" + secrets.token_urlsafe(32)
+    if (
+        store.create_api_key(_db(), session["user_id"], name, raw_key, MAX_ACTIVE_KEYS)
+        is None
+    ):
+        return _account_page(
+            error=f"You already have {MAX_ACTIVE_KEYS} active keys. Revoke one first.",
+            status=400,
+        )
+    return _account_page(new_key={"name": name, "value": raw_key})
+
+
+@bp.route("/account/api-keys/<int:key_id>/revoke", methods=["POST"])
+@_login_required
+def revoke_api_key(key_id):
+    if not store.revoke_api_key(_db(), key_id, session["user_id"]):
+        abort(404)
+    return redirect(url_for("recurring.account"))
+
+
+# --- Ingest API ---
+
+
+class KeyRateLimiter:
+    """Sliding one-hour window per API key, in memory.
+
+    shortcut: per-process state, sound only with the single gunicorn worker
+    the Dockerfile runs; move to a shared store if workers are added.
+    """
+
+    def __init__(self, limit=60, window=3600, max_tracked=10000):
+        self.limit, self.window, self.max_tracked = limit, window, max_tracked
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def hit(self, key_id, now=None):
+        """Record a request. Returns None if allowed, else seconds to wait."""
+        with self._lock:
+            now = time.monotonic() if now is None else now
+            hits = self._hits.get(key_id)
+            if hits is None:
+                if len(self._hits) >= self.max_tracked:
+                    oldest_expiry = min(
+                        tracked[-1] + self.window for tracked in self._hits.values()
+                    )
+                    if oldest_expiry > now:
+                        return max(1, math.ceil(oldest_expiry - now))
+                    self._hits = {
+                        ident: tracked for ident, tracked in self._hits.items()
+                        if tracked[-1] > now - self.window
+                    }
+                hits = self._hits[key_id] = collections.deque()
+            while hits and hits[0] <= now - self.window:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                return max(1, math.ceil(hits[0] + self.window - now))
+            hits.append(now)
+            return None
+
+
+ingest_limiter = KeyRateLimiter()
+account_ingest_limiter = KeyRateLimiter(limit=120)
+_ingest_slots = threading.BoundedSemaphore(2)
+_ingest_in_flight = set()
+_ingest_lock = threading.Lock()
+
+
+def _json_error(message, status, **headers):
+    resp = jsonify({"error": message})
+    resp.status_code = status
+    resp.headers.update(headers)
+    return resp
+
+
+@api_bp.errorhandler(413)
+def _api_too_large(_error):
+    return _json_error("Body is larger than the 5 MB limit.", 413)
+
+
+def _api_key_from_request():
+    header = request.headers.get("Authorization", "")
+    if header[:7].lower() == "bearer ":
+        return header[7:].strip()
+    return request.headers.get("X-API-Key", "").strip()
+
+
+def _safe_filename(name):
+    name = re.split(r"[\\/]", name or "")[-1]
+    name = re.sub(r"[^A-Za-z0-9._ -]", "", name).strip(" .")[:100]
+    return name or "api-upload.csv"
+
+
+@api_bp.route("/datasets/<int:dataset_id>/ingest", methods=["POST"])
+def ingest(dataset_id):
+    unauthorized = {"WWW-Authenticate": "Bearer"}
+    raw_key = _api_key_from_request()
+    if not raw_key:
+        return _json_error("Missing API key.", 401, **unauthorized)
+    key = store.authenticate_api_key(_db(), raw_key)
+    if key is None:
+        return _json_error("Invalid or revoked API key.", 401, **unauthorized)
+    retry_after = ingest_limiter.hit(key["id"])
+    if retry_after:
+        return _json_error(
+            "Rate limit reached (60 requests per hour per key).",
+            429,
+            **{"Retry-After": str(retry_after)},
+        )
+    retry_after = account_ingest_limiter.hit(key["user_id"])
+    if retry_after:
+        return _json_error(
+            "Rate limit reached (120 requests per hour per account).",
+            429,
+            **{"Retry-After": str(retry_after)},
+        )
+    dataset = store.get_dataset(_db(), dataset_id)
+    if dataset is None or dataset["user_id"] != key["user_id"]:
+        return _json_error("Dataset not found.", 404)
+
+    request_key = request.headers.get("Idempotency-Key")
+    if request_key is not None and not 1 <= len(request_key) <= 200:
+        return _json_error("Idempotency-Key must be 1 to 200 characters.", 400)
+    scope = None
+    if request_key is not None:
+        scope = (_db(), key["user_id"], dataset_id, request_key)
+        with _ingest_lock:
+            if scope in _ingest_in_flight:
+                return _json_error("An ingest with this Idempotency-Key is in progress.", 409)
+            _ingest_in_flight.add(scope)
+    try:
+        if scope is not None:
+            replay = store.get_ingest_replay(_db(), scope[1:])
+            if replay is not None:
+                store.touch_api_key(_db(), key["id"])
+                return jsonify(replay), 201, {"Idempotency-Replayed": "true"}
+        if not _ingest_slots.acquire(blocking=False):
+            return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
+        try:
+            return _validate_ingest(dataset, key["id"], scope[1:] if scope else None)
+        finally:
+            _ingest_slots.release()
+    finally:
+        if scope is not None:
+            with _ingest_lock:
+                _ingest_in_flight.remove(scope)
+
+
+def _validate_ingest(dataset, key_id, scope):
+    # Only multipart bodies are parsed as forms; anything else (including
+    # curl's default form content type) is read as raw CSV.
+    upload = None
+    if request.mimetype == "multipart/form-data":
+        upload = request.files.get("file") or request.files.get("csv_file")
+        if upload is None:
+            return _json_error("Send the CSV as a 'file' or 'csv_file' part.", 400)
+    if upload is not None:
+        data = upload.read(MAX_INGEST_BYTES + 1)
+        filename = _safe_filename(upload.filename)
+    else:
+        data = request.get_data(cache=False)
+        filename = _safe_filename(request.headers.get("X-Filename"))
+    if len(data) > MAX_INGEST_BYTES:
+        return _json_error("Body is larger than the 5 MB limit.", 413)
+    try:
+        text = data.decode("utf-8-sig")
+        rows = engine.parse_csv_text(text)
+    except UnicodeDecodeError:
+        return _json_error("CSV must be UTF-8 text.", 400)
+    except (ValueError, csv.Error) as exc:
+        return _json_error(f"Could not parse the CSV: {exc}", 400)
+    if not rows:
+        return _json_error("The CSV has no data rows.", 400)
+
+    response = None
+
+    def on_save(conn, run_id, result):
+        nonlocal response
+        response = _ingest_response(dataset["id"], run_id, result)
+        if scope is not None:
+            store.save_ingest_replay(conn, scope, run_id, response)
+
+    monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
+    store.touch_api_key(_db(), key_id)
+    return jsonify(response), 201
+
+
+def _ingest_response(dataset_id, run_id, result):
+    violations = result["violations"]
+    grouped = collections.Counter((v.get("column"), v["rule"]) for v in violations)
+    report_path = url_for("run_detail", run_id=run_id)
+    return {
+        "run_id": run_id,
+        "dataset_id": dataset_id,
+        "score": result["score"],
+        "passed": result["summary"]["errors"] == 0,
+        "errors": result["summary"]["errors"],
+        "warnings": result["summary"]["warnings"],
+        "total_rows": result["total_rows"],
+        "checks_run": result["checks_run"],
+        "violations_summary": [
+            {"column": column, "rule": rule, "count": count}
+            for (column, rule), count in grouped.most_common()
+        ],
+        "violations": violations[:API_VIOLATION_LIMIT],
+        "violations_truncated": len(violations) > API_VIOLATION_LIMIT,
+        "report_url": monitor.public_origin() + report_path,
+    }
+
+
+# --- Dataset recurring settings ---
+
+
+def _dataset_page_with_error(dataset_id, message, status=400):
+    g.recurring_error = message
+    return current_app.view_functions["dataset_detail"](dataset_id=dataset_id), status
+
+
+def _check_public_url(url):
+    host, _target = netguard.validate_https_url(url)
+    netguard.resolve_public_ips(host)
+
+
+@bp.route("/datasets/<int:dataset_id>/recurring-settings", methods=["POST"])
+@_login_required
+def recurring_settings(dataset_id):
+    _owned_dataset(dataset_id)
+    form = request.form
+    settings = store.get_dataset_settings(_db(), dataset_id)
+
+    # URL fields are write-only: blank keeps the saved value, a new value
+    # replaces it, and the clear box removes it.
+    for field, label in (("source_url", "Source URL"), ("webhook_url", "Webhook URL")):
+        new_value = (form.get(field) or "").strip()
+        if form.get(f"{field}_clear") == "on":
+            settings[field] = None
+        elif new_value:
+            try:
+                _check_public_url(new_value)
+            except netguard.NetGuardError as exc:
+                return _dataset_page_with_error(dataset_id, f"{label}: {exc}")
+            settings[field] = new_value
+
+    freshness_time = (form.get("freshness_time") or "").strip()
+    if freshness_time and not _TIME_RE.match(freshness_time):
+        return _dataset_page_with_error(
+            dataset_id, "Delivery deadline must be HH:MM (24-hour)."
+        )
+    settings["freshness_time"] = freshness_time or None
+
+    offset_raw = (form.get("freshness_utc_offset_minutes") or "").strip()
+    settings["freshness_utc_offset_minutes"] = None
+    if offset_raw:
+        try:
+            offset = int(offset_raw)
+        except ValueError:
+            offset = None
+        if offset is None or not -720 <= offset <= 840:
+            return _dataset_page_with_error(
+                dataset_id, "UTC offset must be whole minutes from -720 to 840."
+            )
+        settings["freshness_utc_offset_minutes"] = offset
+
+    pct_raw = (form.get("row_count_change_pct") or "").strip()
+    settings["row_count_change_pct"] = None
+    if pct_raw:
+        try:
+            pct = float(pct_raw)
+        except ValueError:
+            pct = math.nan
+        if not 0 <= pct <= 1000:
+            return _dataset_page_with_error(
+                dataset_id, "Row count change must be a number from 0 to 1000."
+            )
+        settings["row_count_change_pct"] = pct
+
+    store.upsert_dataset_settings(_db(), dataset_id, settings)
+    return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+
+@bp.route("/datasets/<int:dataset_id>/fetch-now", methods=["POST"])
+@_login_required
+def fetch_now(dataset_id):
+    dataset = _owned_dataset(dataset_id)
+    source_url = store.get_dataset_settings(_db(), dataset_id)["source_url"]
+    if not source_url:
+        return _dataset_page_with_error(dataset_id, "Set a source URL first.")
+    with monitor.fetch_slot(dataset["user_id"]) as admitted:
+        if not admitted:
+            return _dataset_page_with_error(
+                dataset_id, "Too many fetches are in progress. Try again shortly.", 429
+            )
+        try:
+            text = netguard.fetch_https_csv(source_url)
+            if not engine.parse_csv_text(text):
+                return _dataset_page_with_error(
+                    dataset_id, "The fetched CSV has no data rows."
+                )
+            run_id, _result = monitor.execute_run(
+                _db(), dataset, text, monitor.URL_FILENAME, source="url"
+            )
+        except netguard.NetGuardError as exc:
+            return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")
+        except (ValueError, csv.Error) as exc:
+            return _dataset_page_with_error(
+                dataset_id, f"Could not parse the fetched CSV: {exc}"
+            )
+        return redirect(url_for("run_detail", run_id=run_id))
+
+
+# --- Share links ---
+
+
+@bp.route("/runs/<int:run_id>/share", methods=["POST"])
+@_login_required
+def create_share(run_id):
+    _owned_run(run_id)
+    try:
+        days = int(request.form.get("expires_days", ""))
+    except ValueError:
+        days = None
+    if days not in SHARE_EXPIRY_DAYS:
+        g.share_error = "Pick an expiry of 1, 7, 30, or 90 days."
+        return current_app.view_functions["run_detail"](run_id=run_id), 400
+    origin = monitor.public_origin()
+    if not origin:
+        local = urlsplit(request.host_url).hostname in {"localhost", "127.0.0.1", "::1"}
+        origin = (request.scheme if local else "https") + "://" + request.host
+    token = secrets.token_urlsafe(32)
+    expires_at = (_now() + datetime.timedelta(days=days)).isoformat()
+    store.create_share_link(_db(), run_id, token, expires_at)
+    share_url = origin + url_for("recurring.share_page", token=token)
+    page = current_app.view_functions["run_detail"](run_id=run_id, new_share_url=share_url)
+    return _no_store(Response(page))
+
+
+@bp.route("/runs/<int:run_id>/share/<int:link_id>/revoke", methods=["POST"])
+@_login_required
+def revoke_share(run_id, link_id):
+    if not store.revoke_share_link(_db(), link_id, run_id, session["user_id"]):
+        abort(404)
+    return redirect(url_for("run_detail", run_id=run_id))
+
+
+def _public(resp, status=200):
+    resp = Response(resp, status=status) if isinstance(resp, str) else resp
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return _no_store(resp)
+
+
+def _shared_run(token):
+    link = store.get_active_share_link(_db(), token)
+    if link is None:
+        return None, None
+    return link, store.get_run(_db(), link["run_id"])
+
+
+def _unavailable():
+    return _public(render_template("share_unavailable.html"), 404)
+
+
+@bp.route("/share/<token>")
+def share_page(token):
+    link, run = _shared_run(token)
+    if run is None:
+        return _unavailable()
+    store.record_share_open(_db(), link["id"])
+    dataset = store.get_dataset(_db(), run["dataset_id"])
+    grouped = collections.Counter(
+        (v["column"] or "", v["rule"]) for v in run["violations"]
+    )
+    return _public(
+        render_template(
+            "share.html",
+            token=token,
+            link=link,
+            run=run,
+            dataset_name=dataset["name"] if dataset else "Dataset",
+            grouped=grouped.most_common(),
+            violations=run["violations"][:SHARE_VIOLATION_LIMIT],
+            limit=SHARE_VIOLATION_LIMIT,
+            has_source=store.run_has_source_text(_db(), run["id"]),
+        )
+    )
+
+
+def _csv_download(rows, filename):
+    output = io.StringIO()
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    for row in rows:
+        writer.writerow([_csv_safe(cell) for cell in row])
+    return _public(
+        Response(
+            output.getvalue(),
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    )
+
+
+def split_rows(text, bad_row_numbers):
+    """Split CSV text into (header, clean rows, bad rows).
+
+    Row numbers are 1-based data rows, counted the way engine.parse_csv_text
+    counts them (blank lines skipped), so they match violation rows.
+    """
+    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
+    header = next(reader, [])
+    clean, bad = [], []
+    row_no = 0
+    for row in reader:
+        if not row:
+            continue
+        row_no += 1
+        (bad if row_no in bad_row_numbers else clean).append(row)
+    return header, clean, bad
+
+
+@bp.route("/share/<token>/<kind>.csv")
+def share_download(token, kind):
+    if kind not in ("clean", "bad", "violations"):
+        return _unavailable()
+    link, run = _shared_run(token)
+    if run is None:
+        return _unavailable()
+    if kind == "violations":
+        rows = [["row", "column", "rule", "severity", "value"]]
+        rows += [
+            [
+                v["row"] if v["row"] is not None else "",
+                v["column"] or "",
+                v["rule"],
+                v["severity"],
+                v["value"] if v["value"] is not None else "",
+            ]
+            for v in run["violations"]
+        ]
+        return _csv_download(rows, f"run-{run['id']}-violations.csv")
+    text = store.get_run_source_text(_db(), run["id"])
+    if text is None:
+        return _public(
+            Response(
+                "The source file for this run is no longer available. "
+                "Clean and problem row files cannot be downloaded.",
+                status=410,
+                mimetype="text/plain",
+            )
+        )
+    bad_numbers = {v["row"] for v in run["violations"] if v["row"] is not None}
+    header, clean, bad = split_rows(text, bad_numbers)
+    return _csv_download(
+        [header, *(clean if kind == "clean" else bad)],
+        f"run-{run['id']}-{kind}-rows.csv",
+    )

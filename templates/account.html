@@ -18,6 +18,74 @@
   Workspace: {{ workspace.name if workspace else "Personal" }}
 </p>
 
+<h2>Usage</h2>
+<div class="usage-grid">
+  <div class="usage-card"><span class="usage-num">{{ usage.datasets }}</span><span class="usage-label">Datasets</span></div>
+  <div class="usage-card"><span class="usage-num">{{ usage.recurring_contracts }}</span><span class="usage-label">Contracts with monitoring on</span></div>
+  <div class="usage-card"><span class="usage-num">{{ usage.runs_this_month }}</span><span class="usage-label">Runs this month (UTC)</span></div>
+  <div class="usage-card"><span class="usage-num">{{ usage.active_api_keys }}</span><span class="usage-label">Active API keys</span></div>
+  <div class="usage-card"><span class="usage-num">{{ usage.active_share_links }}</span><span class="usage-label">Active share links</span></div>
+</div>
+
+<h2>API keys</h2>
+<p class="muted">
+  Send a CSV to <code>POST /api/datasets/&lt;id&gt;/ingest</code> with
+  <code>Authorization: Bearer &lt;key&gt;</code>. Each key allows 60 requests per hour.
+  Up to {{ max_keys }} active keys.
+</p>
+
+{% if new_key %}
+<div class="new-secret" role="status">
+  <p><strong>Copy your new key "{{ new_key.name }}" now.</strong> It is shown only once. DataWatch stores only a hash and cannot show it again.</p>
+  <label for="new-api-key" class="sr-only">New API key</label>
+  <input type="text" id="new-api-key" value="{{ new_key.value }}" readonly>
+</div>
+{% endif %}
+
+<form method="post" action="/account/api-keys" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="key-name">Key name</label>
+  <input type="text" name="name" id="key-name" maxlength="60" required placeholder="e.g. nightly export">
+  <button type="submit" class="btn btn-primary">Create key</button>
+</form>
+
+{% if keys %}
+<table class="table">
+  <caption class="sr-only">Your API keys</caption>
+  <thead>
+    <tr>
+      <th scope="col">Name</th>
+      <th scope="col">Key</th>
+      <th scope="col">Created</th>
+      <th scope="col">Last used</th>
+      <th scope="col">Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for key in keys %}
+    <tr>
+      <td>{{ key.name }}</td>
+      <td><code>{{ key.key_prefix }}…</code></td>
+      <td>{{ key.created_at[:16]|replace('T', ' ') }}</td>
+      <td>{{ key.last_used_at[:16]|replace('T', ' ') if key.last_used_at else "Never" }}</td>
+      <td>
+        {% if key.revoked_at %}
+          Revoked
+        {% else %}
+          <form method="post" action="/account/api-keys/{{ key.id }}/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-small">Revoke</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No API keys yet.</p>
+{% endif %}
+
 <h2>Change password</h2>
 <form method="post" action="/account/password">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -39,11 +107,11 @@
 </form>
 
 <h2>Export your data</h2>
-<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, and run summaries as JSON. Stored CSV files and password data are not included.</p>
+<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, and run summaries as JSON. Stored CSV files, API key secrets, and password data are not included.</p>
 <p><a href="/account/export" class="btn">Download export (JSON)</a></p>
 
 <h2>Delete account</h2>
-<p>This permanently deletes your account and every dataset, contract version, run, violation, alert, alert rule, schedule, and stored file it owns. Backups may keep copies until they are overwritten or expire. See the <a href="/privacy">Privacy notice</a>.</p>
+<p>This permanently deletes your account and every dataset, contract version, run, violation, alert, alert rule, schedule, API key, share link, and stored file it owns. Backups may keep copies until they are overwritten or expire. See the <a href="/privacy">Privacy notice</a>.</p>
 <form method="post" action="/account/delete">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>

@@ -1,3 +1,4 @@
+import csv
 import datetime
 import hashlib
 import html
@@ -637,14 +638,20 @@ process.stdout.write(out);
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_downloads_neutralize_formulas(client, tmp_path):
-    resp = check(client, '=cmd,name\n"=HYPERLINK(""x"")",@SUM(A1)\n+1,-2\n')
+    resp = check(
+        client,
+        '=cmd,＠header\n"=HYPERLINK(""x"")",@SUM(A1)\n+1,-2\n',
+    )
     body = resp.get_data(as_text=True)
     data_json = body.split('id="check-payload">')[1].split("</script>")[0]
     script = (
         body.split('id="check-payload">')[1].split("<script>")[1].split("</script>")[0]
     )
     (tmp_path / "dl.js").write_text(script)
-    (tmp_path / "payload.json").write_text(data_json)
+    download_payload = json.loads(data_json)
+    # Exercise prefixes directly because the checker strips whitespace during parsing.
+    download_payload["rows"].append(["\nvalue", "  ＝value"])
+    (tmp_path / "payload.json").write_text(json.dumps(download_payload))
     (tmp_path / "harness.js").write_text(DOWNLOAD_HARNESS)
     out = subprocess.run(
         [
@@ -658,5 +665,10 @@ def test_downloads_neutralize_formulas(client, tmp_path):
         text=True,
         check=True,
     ).stdout
-    lines = out.lstrip("﻿").splitlines()  # text=True already folded \r\n
-    assert lines[:3] == ["'=cmd,name", '"\'=HYPERLINK(""x"")",\'@SUM(A1)', "'+1,'-2"]
+    rows = list(csv.reader(io.StringIO(out.lstrip("﻿"))))
+    assert rows == [
+        ["'=cmd", "'＠header"],
+        ["'=HYPERLINK(\"x\")", "'@SUM(A1)"],
+        ["'+1", "'-2"],
+        ["'\nvalue", "'  ＝value"],
+    ]

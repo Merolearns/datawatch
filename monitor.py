@@ -5,19 +5,80 @@ re-check behaves exactly like a manual run.
 """
 
 import datetime
+import ipaddress
 import logging
+import os
 import profile
+import queue
+import re
 import threading
 import time
+from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 import engine
+import netguard
 import redos
 import store
 
 logger = logging.getLogger(__name__)
 
+# Fixed name for URL-fetched runs: path segments of a source URL can carry
+# secrets, so the URL never becomes a visible filename.
+URL_FILENAME = "url-fetch.csv"
 
-def execute_run(db_path, dataset, text, filename, source="manual"):
+
+_fetch_slots = threading.BoundedSemaphore(2)
+_fetch_accounts = set()
+_fetch_lock = threading.Lock()
+_webhook_queue = queue.Queue(maxsize=100)
+_webhook_workers = []
+_webhook_lock = threading.Lock()
+
+
+@contextmanager
+def fetch_slot(account_id=None):
+    with _fetch_lock:
+        admitted = account_id not in _fetch_accounts and _fetch_slots.acquire(False)
+        if admitted and account_id is not None:
+            _fetch_accounts.add(account_id)
+    try:
+        yield admitted
+    finally:
+        if admitted:
+            with _fetch_lock:
+                if account_id is not None:
+                    _fetch_accounts.remove(account_id)
+                _fetch_slots.release()
+
+
+def public_origin():
+    origin = os.environ.get("DATAWATCH_PUBLIC_ORIGIN")
+    if not origin:
+        return ""
+    try:
+        parts = urlsplit(origin)
+        host = parts.hostname
+        if (
+            not origin.startswith("https://") or not host
+            or parts.username is not None or parts.password is not None
+            or any(ch in origin[8:] for ch in "/?#\\")
+            or any(ch.isspace() or ord(ch) <= 32 or ord(ch) >= 127 for ch in origin)
+            or parts.port == 0 or origin.endswith(":")
+        ):
+            raise ValueError
+        if parts.netloc.startswith("["):
+            ipaddress.IPv6Address(host)
+            if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc):
+                raise ValueError
+        elif not all(netguard._LABEL.fullmatch(label) for label in host.split(".")):
+            raise ValueError
+    except ValueError:
+        raise ValueError("DATAWATCH_PUBLIC_ORIGIN must be an HTTPS origin without a path, query or fragment.") from None
+    return origin
+
+
+def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None):
     """Run the contract against CSV text and save everything.
 
     Returns (run_id, validate result). A ValueError from parsing propagates
@@ -69,23 +130,35 @@ def execute_run(db_path, dataset, text, filename, source="manual"):
         run_id = store.save_run(
             db_path, dataset["id"], filename, result, profile=None,
             source=source, contract_version_id=version_id,
+            source_csv_text=text, on_save=on_save,
         )
         store.set_last_csv(db_path, dataset["id"], text, filename)
+        _purge_run_sources(db_path, dataset["user_id"])
         evaluate_alerts(db_path, dataset, result, run_id)
         return run_id, result
     columns = profile.profile_columns(rows, dataset["contract"])
     run_id = store.save_run(
         db_path, dataset["id"], filename, result, profile=columns,
         source=source, contract_version_id=version_id,
+        source_csv_text=text, on_save=on_save,
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
     if result["passed"]:
-        # Unblock only when this snapshot is still the current contract.
+        # Unblock only when this snapshot is still the current contract:
+        # a fresh passing run is the unblock path (Nov 15 EDIT decision).
         store.set_pattern_blocked(
             db_path, dataset["id"], False, contract_version_id=version_id
         )
+    _purge_run_sources(db_path, dataset["user_id"])
     evaluate_alerts(db_path, dataset, result, run_id)
     return run_id, result
+
+
+def _purge_run_sources(db_path, user_id):
+    try:
+        store.purge_run_sources(db_path, user_id)
+    except Exception as exc:
+        logger.warning("event=source_purge_error error_type=%s", type(exc).__name__)
 
 
 def evaluate_alerts(db_path, dataset, result, run_id):
@@ -134,6 +207,187 @@ def evaluate_alerts(db_path, dataset, result, run_id):
             }
         )
 
+    created.extend(_row_count_alert(db_path, dataset, result, run_id))
+    for alert in created:
+        dispatch_webhook(db_path, dataset, alert, run)
+    return created
+
+
+def _row_count_alert(db_path, dataset, result, run_id):
+    pct = store.get_dataset_settings(db_path, dataset["id"])["row_count_change_pct"]
+    previous = store.previous_run(db_path, dataset["id"], run_id)
+    if pct is None or previous is None:
+        return []
+    before, now_rows = previous["total_rows"], result["total_rows"]
+    if before > 0:
+        change = (now_rows - before) / before * 100
+        if abs(change) <= pct:
+            return []
+        message = (
+            f"Row count changed {change:+.1f}% from {before} to {now_rows}"
+            f" (limit {pct:g}%)"
+        )
+    elif now_rows > 0:
+        message = f"Row count changed from 0 to {now_rows} (limit {pct:g}%)"
+    else:
+        return []
+    alert_id = store.create_alert(
+        db_path, dataset["id"], run_id, "row_count_change", message
+    )
+    return [
+        {
+            "id": alert_id,
+            "dataset_id": dataset["id"],
+            "run_id": run_id,
+            "rule": "row_count_change",
+            "message": message,
+            "acknowledged": 0,
+        }
+    ]
+
+
+def webhook_payload(dataset, alert, run=None):
+    payload = {
+        "text": f"DataWatch alert for {dataset['name']}: {alert['message']}",
+        "event": "alert.created",
+        "dataset": {"id": dataset["id"], "name": dataset["name"]},
+        "alert": {
+            "id": alert["id"],
+            "rule": alert["rule"],
+            "message": alert["message"],
+        },
+        "run": None,
+        "created_at": store._utc_now(),
+    }
+    if run:
+        payload["run"] = {
+            "id": run["id"],
+            "score": run["score"],
+            "errors": run["errors"],
+            "total_rows": run["total_rows"],
+            "report_path": f"/runs/{run['id']}",
+        }
+        origin = public_origin()
+        if origin:
+            payload["run"]["report_url"] = origin + payload["run"]["report_path"]
+    return payload
+
+
+def _deliver_webhook(url, payload):
+    """Two attempts at most. Logs only the error type or status, never the URL."""
+    deadline = time.monotonic() + 5
+    for attempt in (1, 2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            status = netguard.post_https_json(url, payload, timeout=remaining)
+            if 200 <= status < 300:
+                return True
+            logger.warning("event=webhook_failed attempt=%s status=%s", attempt, status)
+        except Exception as exc:
+            logger.warning(
+                "event=webhook_failed attempt=%s error_type=%s",
+                attempt,
+                type(exc).__name__,
+            )
+    return False
+
+
+def _webhook_worker():
+    while True:
+        url, payload = _webhook_queue.get()
+        try:
+            _deliver_webhook(url, payload)
+        finally:
+            _webhook_queue.task_done()
+
+
+def dispatch_webhook(db_path, dataset, alert, run=None):
+    """Send a new alert to the dataset's webhook, if one is set. Never raises.
+
+    Workers deliver alerts from a bounded queue.
+    DATAWATCH_WEBHOOK_SYNC=1 delivers inline instead (tests use it).
+    """
+    try:
+        url = store.get_dataset_settings(db_path, dataset["id"])["webhook_url"]
+        if not url:
+            return None
+        payload = webhook_payload(dataset, alert, run)
+        if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
+            return _deliver_webhook(url, payload)
+        with _webhook_lock:
+            while len(_webhook_workers) < 2:
+                worker = threading.Thread(target=_webhook_worker, daemon=True)
+                worker.start()
+                _webhook_workers.append(worker)
+        _webhook_queue.put_nowait((url, payload))
+    except queue.Full:
+        logger.warning("event=webhook_queue_full")
+    except Exception as exc:
+        logger.warning("event=webhook_dispatch_error error_type=%s", type(exc).__name__)
+        return None
+
+
+def evaluate_freshness(db_path, now=None):
+    """Alert once per local day for datasets with no delivery by their deadline."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    created = []
+    for setting in store.list_freshness_settings(db_path):
+        dataset_id = setting["dataset_id"]
+        try:
+            offset_min = setting["freshness_utc_offset_minutes"] or 0
+            offset = datetime.timedelta(minutes=offset_min)
+            local_now = now + offset
+            hour, minute = (int(part) for part in setting["freshness_time"].split(":"))
+            deadline_local = local_now.replace(
+                hour=hour, minute=minute, second=0, microsecond=0
+            )
+            if local_now < deadline_local:
+                continue
+            deadline_utc = deadline_local - offset
+            if datetime.datetime.fromisoformat(setting["created_at"]) > deadline_utc:
+                continue
+            previous_deadline = deadline_utc - datetime.timedelta(days=1)
+            if store.latest_delivery_run(
+                db_path, dataset_id, previous_deadline.isoformat(), deadline_utc.isoformat()
+            ):
+                continue
+            local_date = deadline_local.date().isoformat()
+            sign = "+" if offset_min >= 0 else "-"
+            utc_label = f"UTC{sign}{abs(offset_min) // 60:02d}:{abs(offset_min) % 60:02d}"
+            message = (
+                f"No new data arrived by {setting['freshness_time']} {utc_label}"
+                f" on {local_date}."
+            )
+            alert_id = store.create_alert(
+                db_path,
+                dataset_id,
+                None,
+                "freshness_missed",
+                message,
+                dedupe_key=f"freshness:{dataset_id}:{local_date}",
+            )
+            if alert_id is None:
+                continue
+            alert = {
+                "id": alert_id,
+                "dataset_id": dataset_id,
+                "run_id": None,
+                "rule": "freshness_missed",
+                "message": message,
+                "acknowledged": 0,
+            }
+            created.append(alert)
+            dispatch_webhook(
+                db_path, {"id": dataset_id, "name": setting["name"]}, alert
+            )
+        except Exception as exc:  # one dataset must not stop the others
+            logger.warning(
+                "event=freshness_error dataset_id=%s error_type=%s",
+                dataset_id,
+                type(exc).__name__,
+            )
     return created
 
 
@@ -164,7 +418,21 @@ def run_due_checks(db_path, now=None):
                     next_run_at,
                 )
                 continue
-            stored = store.get_last_csv(db_path, dataset_id)
+            source_url = store.get_dataset_settings(db_path, dataset_id)["source_url"]
+            if source_url:
+                # A failed fetch raises into the except below: no run is
+                # made and the schedule still moves forward.
+                with fetch_slot() as admitted:
+                    if not admitted:
+                        continue
+                    text = netguard.fetch_https_csv(source_url)
+                if not engine.parse_csv_text(text):
+                    raise ValueError("fetched CSV has no data rows")
+                stored = {"text": text, "filename": URL_FILENAME}
+                source = "url"
+            else:
+                stored = store.get_last_csv(db_path, dataset_id)
+                source = "scheduled"
             if stored is None:
                 # Nothing to re-check yet; move the next run forward so the
                 # schedule does not spin every tick.
@@ -178,7 +446,7 @@ def run_due_checks(db_path, now=None):
             dataset = store.get_dataset(db_path, dataset_id)
             run_id, _result = execute_run(
                 db_path, dataset, stored["text"], stored["filename"],
-                source="scheduled",
+                source=source,
             )
             store.touch_schedule(
                 db_path, schedule["id"], now, next_run_at
@@ -235,6 +503,10 @@ def start_scheduler(db_path, interval_seconds=60):
 
     def _loop():
         while True:
+            try:
+                evaluate_freshness(db_path)
+            except Exception as exc:
+                logger.warning("event=freshness_tick_error error_type=%s", type(exc).__name__)
             try:
                 run_due_checks(db_path)
             except Exception as exc:

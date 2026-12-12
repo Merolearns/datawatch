@@ -1,0 +1,74 @@
+{% set rv = recurring_view(dataset.id) %}
+<h2 id="recurring">Recurring delivery</h2>
+<p class="muted">
+  Pull the file from a URL, send alerts to a webhook, and get an alert when data is late
+  or its size jumps. Saved URLs are never shown again: only the host is displayed.
+</p>
+{% if rv.error %}
+<p class="error" role="alert">{{ rv.error }}</p>
+{% endif %}
+<form method="post" action="/datasets/{{ dataset.id }}/recurring-settings" class="settings-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <fieldset>
+    <legend>Source URL</legend>
+    <p class="muted small">
+      {% if rv.source_host %}Saved: a URL on <strong>{{ rv.source_host }}</strong>. Type a new URL to replace it, or tick clear.{% else %}Not set.{% endif %}
+      HTTPS on port 443 only. Scheduled runs fetch this URL instead of re-checking the stored file.
+    </p>
+    <label for="source_url">{% if rv.source_host %}Replace source URL{% else %}Source URL{% endif %}</label>
+    <input type="password" name="source_url" id="source_url" autocomplete="off" spellcheck="false" placeholder="https://example.com/export.csv">
+    {% if rv.source_host %}
+    <label class="inline"><input type="checkbox" name="source_url_clear"> Clear saved source URL</label>
+    {% endif %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Webhook URL</legend>
+    <p class="muted small">
+      {% if rv.webhook_host %}Saved: a URL on <strong>{{ rv.webhook_host }}</strong>. Type a new URL to replace it, or tick clear.{% else %}Not set.{% endif %}
+      Each new alert is posted as JSON with a Slack-compatible <code>text</code> field.
+    </p>
+    <label for="webhook_url">{% if rv.webhook_host %}Replace webhook URL{% else %}Webhook URL{% endif %}</label>
+    <input type="password" name="webhook_url" id="webhook_url" autocomplete="off" spellcheck="false" placeholder="https://hooks.example.com/...">
+    {% if rv.webhook_host %}
+    <label class="inline"><input type="checkbox" name="webhook_url_clear"> Clear saved webhook URL</label>
+    {% endif %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Freshness and size</legend>
+    <p class="muted small">Leave a field blank to turn it off.</p>
+    <div class="settings-grid">
+      <p>
+        <label for="freshness_time">Data expected by (HH:MM)</label>
+        <input type="text" name="freshness_time" id="freshness_time" value="{{ rv.freshness_time }}" placeholder="09:00" inputmode="numeric">
+      </p>
+      <p>
+        <label for="freshness_utc_offset_minutes">UTC offset in minutes</label>
+        <input type="text" name="freshness_utc_offset_minutes" id="freshness_utc_offset_minutes" value="{{ rv.offset if rv.offset is not none else '' }}" placeholder="-300 for UTC-05:00" inputmode="numeric">
+      </p>
+      <p>
+        <label for="row_count_change_pct">Alert when row count changes by more than (%)</label>
+        <input type="text" name="row_count_change_pct" id="row_count_change_pct" value="{{ '%g'|format(rv.row_pct) if rv.row_pct is not none else '' }}" placeholder="e.g. 20" inputmode="decimal">
+      </p>
+    </div>
+    <p class="muted small">
+      A delivery is an upload, an API call, or a URL fetch with at least one row.
+      A delivery counts if it arrives after the previous daily deadline and by the current one.
+      Scheduled re-checks of the stored file do not count.
+      The UTC offset is fixed and does not change automatically for daylight saving time.
+    </p>
+  </fieldset>
+
+  <p><button type="submit" class="btn btn-primary">Save recurring settings</button></p>
+</form>
+{% if rv.source_host %}
+<form method="post" action="/datasets/{{ dataset.id }}/fetch-now">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <button type="submit" class="btn">Fetch now</button>
+    <span class="muted">Downloads the source URL and runs the contract on it.</span>
+  </p>
+</form>
+{% endif %}

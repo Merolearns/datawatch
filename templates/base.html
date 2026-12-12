@@ -19,6 +19,7 @@
       {% if session.username %}
         <a href="/account" class="user">{{ session.username }}</a>
         <a href="/alerts">Alerts{% if g.unread_alerts %} ({{ g.unread_alerts }}){% endif %}</a>
+        <a href="/account">Account</a>
         <a href="/logout">Log out</a>
       {% else %}
         <a href="/login">Log in</a>

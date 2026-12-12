@@ -389,3 +389,263 @@ a.card:hover {
     transition: border-color 150ms ease;
   }
 }
+
+/* Recurring value: account, settings, share links, public share page */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.btn-small {
+  min-height: 36px;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.usage-card {
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+  background: #171e28;
+  border: 1px solid #26303d;
+  border-radius: 0.5rem;
+}
+
+.usage-num {
+  font-size: 1.75rem;
+  font-weight: bold;
+  color: #e6edf3;
+}
+
+.usage-label {
+  color: #93a1b3;
+  font-size: 0.9rem;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 1rem 0;
+}
+
+.inline-form input[type="text"],
+.inline-form select,
+.settings-form input[type="text"],
+.settings-form input[type="password"],
+.new-secret input {
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0.4rem 0.6rem;
+  background: #0f141b;
+  color: #e6edf3;
+  border: 1px solid #26303d;
+  border-radius: 0.375rem;
+  font: inherit;
+}
+
+.settings-form fieldset {
+  border: 1px solid #26303d;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.settings-form legend {
+  font-weight: bold;
+  padding: 0 0.35rem;
+}
+
+.settings-form label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.settings-form label.inline {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.settings-form input[type="text"],
+.settings-form input[type="password"] {
+  width: 100%;
+  max-width: 32rem;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 1rem;
+}
+
+.new-secret {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #e8a33d;
+  border-radius: 0.5rem;
+  background: #1d1810;
+}
+
+.new-secret input {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.share-panel {
+  margin: 1.5rem 0;
+}
+
+.share-body {
+  background: #f6f7f9;
+  color: #1c2430;
+}
+
+.share-body .muted {
+  color: #5b6676;
+}
+
+.share-body a {
+  color: #0f766e;
+}
+
+.share-wrap {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 3rem;
+}
+
+.share-brand {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: bold;
+  color: #8a5a12;
+}
+
+.share-wrap h1 {
+  margin: 0 0 0.25rem;
+}
+
+.share-result {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  margin: 1.5rem 0 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: 0.5rem;
+  background: #fff;
+  border: 1px solid #dfe3e8;
+  border-left-width: 6px;
+}
+
+.share-result.is-pass {
+  border-left-color: #0f766e;
+}
+
+.share-result.is-fail {
+  border-left-color: #c2262d;
+}
+
+.share-score {
+  font-size: 2.25rem;
+  font-weight: bold;
+}
+
+.share-out-of {
+  font-size: 1rem;
+  color: #5b6676;
+}
+
+.share-verdict {
+  font-size: 1.25rem;
+  font-weight: bold;
+}
+
+.is-pass .share-verdict {
+  color: #0f766e;
+}
+
+.is-fail .share-verdict {
+  color: #c2262d;
+}
+
+.share-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+}
+
+.share-stats div {
+  background: #fff;
+  border: 1px solid #dfe3e8;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.share-stats dt {
+  color: #5b6676;
+  font-size: 0.85rem;
+}
+
+.share-stats dd {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: bold;
+}
+
+.share-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+}
+
+.share-body .btn {
+  background: #fff;
+  color: #1c2430;
+  border-color: #c9d0d8;
+}
+
+.share-body .table {
+  background: #fff;
+}
+
+.share-body .table th,
+.share-body .table td {
+  border-color: #dfe3e8;
+}
+
+.share-foot {
+  margin-top: 2rem;
+}
+
+@media (max-width: 600px) {
+  .share-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .share-body .table,
+  .share-panel .table {
+    display: block;
+    overflow-x: auto;
+  }
+}

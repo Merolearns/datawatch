@@ -108,7 +108,7 @@
       var data = JSON.parse(document.getElementById("check-payload").textContent);
       function safe(v) {
         v = String(v);
-        return /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
+        return /^ *[=+\-@\t\r\n]/.test(v.normalize("NFKC")) ? "'" + v : v;
       }
       function line(values) {
         return values.map(function (v) {

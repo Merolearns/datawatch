@@ -45,6 +45,8 @@ services:
     # deploy/caddy-snippet, never directly.
     ports:
       - "127.0.0.1:5002:5001"
+    environment:
+      DATAWATCH_PUBLIC_ORIGIN: https://datawatch.40.160.149.104.nip.io
     env_file:
       - /srv/datawatch/.env
     volumes:
