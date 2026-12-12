@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "The free checker now accepts pasted CSV, TSV, JSON, or "
+            "NDJSON text as well as a file upload, with the same caps "
+            "and nothing stored.",
+            "Checker results from an inferred contract now say so "
+            "plainly and suggest stricter checks the file hints at "
+            "(required columns with blanks, minimums where values go "
+            "negative, uniqueness for id-like columns), applied only "
+            "if you choose to re-run with them.",
             "Security hardening: oversize JSON objects are refused "
             "before they are read into memory, a saved source auth "
             "header is bound to its source host and cleared if the "

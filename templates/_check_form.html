@@ -2,7 +2,11 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="field">
     <label for="file">CSV, XLSX, JSON, or NDJSON file</label>
-    <input type="file" id="file" name="file" accept=".csv,.xlsx,.json,.ndjson" required>
+    <input type="file" id="file" name="file" accept=".csv,.xlsx,.json,.ndjson">
+  </div>
+  <div class="field">
+    <label for="paste_text">Or paste CSV, TSV, JSON, or NDJSON text</label>
+    <textarea id="paste_text" name="paste_text" rows="4" placeholder="order_id,amount&#10;1,10&#10;2,5"></textarea>
   </div>
   {% if tpl %}
     <input type="hidden" name="template" value="{{ slug }}">
@@ -20,7 +24,8 @@
   {% endif %}
   <button type="submit" class="btn btn-primary btn-large">Check file</button>
   <p class="muted small">
-    Up to 5 MB and {{ max_rows }} data rows. No account needed. Your file is
-    checked in memory and its rows are not stored.
+    Choose a file or paste text, not both. Up to 5 MB and {{ max_rows }}
+    data rows. No account needed. Your file or pasted text is checked in
+    memory and its rows are not stored.
   </p>
 </form>

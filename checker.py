@@ -1582,7 +1582,7 @@ def _table(raw_rows, authenticated=False):
     return header, rows
 
 
-def read_csv(data, authenticated=False):
+def read_csv(data, authenticated=False, delimiter=None):
     if b"\x00" in data[:4096]:
         raise CheckError("That file does not look like a text CSV.")
     try:
@@ -1595,14 +1595,15 @@ def read_csv(data, authenticated=False):
                 "Could not read the file's text encoding. "
                 "Save it as UTF-8 CSV and try again."
             ) from None
-    sample = text[:8192]
-    try:
-        delimiter = (
-            csv.Sniffer().sniff(sample, delimiters="".join(DELIMITERS)).delimiter
-        )
-    except csv.Error:
-        first = sample.splitlines()[0] if sample.strip() else ""
-        delimiter = max(DELIMITERS, key=first.count) if first else ","
+    if delimiter is None:
+        sample = text[:8192]
+        try:
+            delimiter = (
+                csv.Sniffer().sniff(sample, delimiters="".join(DELIMITERS)).delimiter
+            )
+        except csv.Error:
+            first = sample.splitlines()[0] if sample.strip() else ""
+            delimiter = max(DELIMITERS, key=first.count) if first else ","
     try:
         header, rows = _table(
             csv.reader(io.StringIO(text), delimiter=delimiter),
@@ -1681,6 +1682,27 @@ def read_upload(filename, data):
     )
 
 
+def read_paste(text):
+    """Pasted checker text: same parsers and caps as an upload.
+
+    JSON and NDJSON are sniffed from the content, like the authenticated
+    paste path; anything else goes through the CSV reader, whose delimiter
+    sniffing covers TSV. Returns (header, rows, source_info, filename).
+    """
+    if len(text) > MAX_TEXT_CHARS:
+        raise CheckError(
+            f"Pasted text can have up to {MAX_TEXT_CHARS:,} characters. "
+            "Upload it as a file or split it into smaller pieces."
+        )
+    data = text.encode("utf-8")
+    kind = engine.sniff_json_kind(data)
+    if kind is not None:
+        header, rows, source_info = read_json(data)
+        return header, rows, source_info, f"pasted.{kind}"
+    header, rows, source_info = read_csv(data)
+    return header, rows, source_info, "pasted.csv"
+
+
 # ---- contracts and checks -----------------------------------------------------
 
 
@@ -1709,7 +1731,91 @@ def infer_contract(name, header, rows):
     return {"name": name, "columns": columns}
 
 
-def run_check(template_slug, filename, header, rows):
+def suggest_checks(header, rows, contract):
+    """Stricter checks worth offering on an inferred contract.
+
+    Inference only asserts what this one file already satisfies, so a
+    dirty first file can pass clean: blanks make a column not required,
+    a negative amount sets no minimum. These heuristics name the checks
+    a person would probably want, with the counts behind each one. They
+    are suggestions only, never applied unless the visitor picks them.
+    Order is deterministic (contract column order, then required,
+    minimum, unique) so a re-run form can reference them by index.
+    """
+    by_name = {c["name"]: c for c in contract["columns"]}
+    suggestions = []
+    for idx, name in enumerate(header):
+        col = by_name.get(name)
+        if col is None:
+            continue
+        values = [r[idx] for r in rows]
+        filled = [v for v in values if v]
+        blanks = len(values) - len(filled)
+        if not col["required"] and blanks and len(filled) > blanks:
+            suggestions.append(
+                {
+                    "column": name,
+                    "rule": "required",
+                    "label": f"Require {name} on every row",
+                    "reason": (
+                        f"{len(filled)} of {len(values)} rows have a value; "
+                        f"{blanks} {'is' if blanks == 1 else 'are'} blank."
+                    ),
+                }
+            )
+        if col["type"] in ("integer", "number") and col["min"] is None:
+            negatives = sum(1 for v in filled if _num(v) is not None and _num(v) < 0)
+            if negatives:
+                suggestions.append(
+                    {
+                        "column": name,
+                        "rule": "min",
+                        "label": f"Require {name} to be at least 0",
+                        "reason": (
+                            f"{negatives} of {len(filled)} values "
+                            f"{'is' if negatives == 1 else 'are'} negative."
+                        ),
+                    }
+                )
+        identity = any(h in name.casefold() for h in ("id", "email", "sku", "code"))
+        if identity and not col["unique"] and filled:
+            dupes = len(filled) - len(set(filled))
+            if dupes:
+                suggestions.append(
+                    {
+                        "column": name,
+                        "rule": "unique",
+                        "label": f"Require {name} to be unique",
+                        "reason": (
+                            f"{dupes} value{'s repeat' if dupes != 1 else ' repeats'} "
+                            f"across {len(filled)} filled rows."
+                        ),
+                    }
+                )
+    return suggestions
+
+
+def apply_suggestions(contract, suggestions, indexes):
+    """Copy of contract with the picked suggestions applied, plus labels."""
+    picked = [
+        suggestions[i] for i in dict.fromkeys(indexes) if 0 <= i < len(suggestions)
+    ]
+    columns = [dict(c) for c in contract["columns"]]
+    by_name = {c["name"]: c for c in columns}
+    for s in picked:
+        col = by_name.get(s["column"])
+        if col is None:
+            continue
+        if s["rule"] == "required":
+            col["required"] = True
+        elif s["rule"] == "min":
+            col["min"] = 0
+        elif s["rule"] == "unique":
+            col["unique"] = True
+    return {"name": contract["name"], "columns": columns}, [s["label"] for s in picked]
+
+
+def run_check(template_slug, filename, header, rows, contract=None):
     info = []
     if template_slug in TEMPLATES:
         tpl = TEMPLATES[template_slug]
@@ -1739,8 +1845,9 @@ def run_check(template_slug, filename, header, rows):
         if limit and len(rows) > limit:
             info.append(note)
     else:
-        stem = os.path.splitext(os.path.basename(filename or ""))[0][:100]
-        contract = infer_contract(stem or "Inferred contract", header, rows)
+        if contract is None:
+            stem = os.path.splitext(os.path.basename(filename or ""))[0][:100]
+            contract = infer_contract(stem or "Inferred contract", header, rows)
         keyed = [dict(zip(header, r)) for r in rows]
 
     counts = engine.ViolationCounts()
@@ -1767,10 +1874,12 @@ def run_check(template_slug, filename, header, rows):
 
 def _compact(contract):
     # Keep only set keys so the save form's hidden field stays small.
+    # Identity checks, not `in`: a minimum of 0 is a real rule and
+    # 0 == False would silently drop it.
     return {
         "name": contract["name"],
         "columns": [
-            {k: v for k, v in c.items() if v not in (None, False)}
+            {k: v for k, v in c.items() if v is not None and v is not False}
             for c in contract["columns"]
         ],
     }
@@ -1971,16 +2080,77 @@ def check():
 @engine.validation_job
 def _check_upload(page, slug):
     upload = request.files.get("file")
-    if not upload or not upload.filename:
-        return _form_page(page, slug, "Choose a CSV, XLSX, JSON, or NDJSON file to check.", 400)
+    has_upload = bool(upload and upload.filename)
+    paste_text = request.form.get("paste_text", "")
+    has_paste = bool(paste_text.strip())
+    if has_upload and has_paste:
+        return _form_page(
+            page, slug, "Choose a file or paste text, not both.", 400
+        )
+    if not has_upload and not has_paste:
+        return _form_page(
+            page,
+            slug,
+            "Choose a CSV, XLSX, JSON, or NDJSON file, or paste CSV, "
+            "TSV, JSON, or NDJSON text to check.",
+            400,
+        )
+    # A re-run with suggested checks posts the inferred contract back
+    # with the rows serialized as CSV. The contract is untrusted input
+    # and goes through the same whitelist as a saved contract; it only
+    # ever checks the visitor's own rows, which are still not stored.
+    contract = None
+    applied = []
+    raw_contract = request.form.get("contract_json", "") if slug is None else ""
     try:
-        header, rows, source_info = read_upload(upload.filename, upload.read())
+        if has_upload:
+            header, rows, source_info = read_upload(upload.filename, upload.read())
+            filename = engine.shorten(upload.filename, engine.MAX_FILENAME)
+        elif raw_contract:
+            # Re-run rows were serialized as comma CSV by the result
+            # page; force that dialect so semicolons or tabs inside
+            # values cannot split columns on the way back in.
+            header, rows, source_info = read_csv(
+                paste_text.encode("utf-8"), delimiter=","
+            )
+            filename = engine.shorten(
+                request.form.get("filename", "") or "pasted.csv",
+                engine.MAX_FILENAME,
+            )
+        else:
+            header, rows, source_info, filename = read_paste(paste_text)
     except CheckError as e:
         return _form_page(page, slug, str(e), 400)
-
-    filename = engine.shorten(upload.filename, engine.MAX_FILENAME)
+    if raw_contract:
+        try:
+            parsed = (
+                json.loads(raw_contract)
+                if len(raw_contract) <= SAVE_FIELD_MAX
+                else None
+            )
+        except (ValueError, RecursionError):
+            parsed = None
+        contract = sanitize_contract(parsed)
+        if contract is None:
+            return _form_page(
+                page,
+                slug,
+                "That contract could not be read. Check the file again.",
+                400,
+            )
+        indexes = []
+        for value in request.form.getlist("apply_suggestion"):
+            try:
+                indexes.append(int(value))
+            except ValueError:
+                continue
+        contract, applied = apply_suggestions(
+            contract, suggest_checks(header, rows, contract), indexes
+        )
     try:
-        contract, result, info = run_check(slug, filename, header, rows)
+        contract, result, info = run_check(
+            slug, filename, header, rows, contract=contract
+        )
     except ValueError as exc:
         return _form_page(page, slug, str(exc), 400)
     suggestion = suggest_template(header) if slug is None else None
@@ -1996,6 +2166,17 @@ def _check_upload(page, slug):
     }
     if result["violations_truncated"]:
         payload["violations"].append(["", "", "truncated", engine.truncation_notice(result), ""])
+    inferred = slug is None
+    suggestions = suggest_checks(header, rows, contract) if inferred else []
+    rerun_csv = ""
+    if inferred and suggestions:
+        # Rows are never stored, so the re-run form carries them back
+        # as CSV text in the page, under the same caps on the way in.
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(header)
+        writer.writerows(rows)
+        rerun_csv = buf.getvalue()
     return render_template(
         "check_result.html",
         templates=TEMPLATES,
@@ -2014,6 +2195,11 @@ def _check_upload(page, slug):
         suggestion_tpl=TEMPLATES[suggestion[0]] if suggestion else None,
         suggestion_matched=suggestion[1] if suggestion else 0,
         suggestion_headers=suggestion[2] if suggestion else 0,
+        inferred=inferred,
+        check_suggestions=suggestions,
+        applied_suggestions=applied,
+        rerun_csv=rerun_csv,
+        contract_json=json.dumps(_compact(contract)),
     )
 
 

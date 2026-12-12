@@ -8,7 +8,7 @@
   <section class="hero">
     <h1>{% if tpl %}{{ tpl.name }} checker{% else %}Free file checker{% endif %}</h1>
     <p class="lede">
-      {% if tpl %}{{ tpl.summary }}{% else %}Upload a CSV, XLSX, JSON, or NDJSON file and get a row-level fix list in seconds.{% endif %}
+      {% if tpl %}{{ tpl.summary }}{% else %}Upload or paste a CSV, XLSX, JSON, or NDJSON file and get a row-level fix list in seconds.{% endif %}
     </p>
   </section>
 
@@ -109,6 +109,6 @@
 
   <section aria-labelledby="privacy">
     <h2 id="privacy">Privacy</h2>
-    <p class="muted">Your file is checked in memory and its rows are not stored on our server. No account is needed. Downloads are built in your browser from the result page. If you choose to save a contract, only the contract (column names and rules) is stored: held for up to 30 minutes until you create an account or log in, then kept with your account.</p>
+    <p class="muted">Your file or pasted text is checked in memory and its rows are not stored on our server. No account is needed. Downloads are built in your browser from the result page. If you choose to save a contract, only the contract (column names and rules) is stored: held for up to 30 minutes until you create an account or log in, then kept with your account.</p>
   </section>
 {% endblock %}

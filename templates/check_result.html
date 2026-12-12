@@ -25,6 +25,50 @@
     <p class="note">{{ note }}</p>
   {% endfor %}
 
+  {% if inferred %}
+  <section class="note" aria-labelledby="inferred">
+    <h2 id="inferred">This contract was inferred from this file alone</h2>
+    <p>
+      Inference only asserts what this file already satisfies, so problems
+      like blank values or negative amounts do not fail the check unless a
+      rule below covers them. Review the contract at the bottom of this
+      page before relying on the score.
+      {% if applied_suggestions %}You applied these suggested checks:
+      {{ applied_suggestions|join('; ') }}.{% endif %}
+    </p>
+    {% if check_suggestions %}
+    <p>
+      Suggested stricter checks, based on this file's values. Each one
+      flags rows in this file, so applying them will lower the score;
+      uncheck any you do not want.
+    </p>
+    <form method="post" action="{{ url_for('checker.check') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="template" value="infer">
+      <input type="hidden" name="contract_json" value="{{ contract_json }}">
+      <input type="hidden" name="filename" value="{{ filename }}">
+      <textarea name="paste_text" hidden>{{ rerun_csv }}</textarea>
+      {% for s in check_suggestions %}
+      <div class="field">
+        <label>
+          <input type="checkbox" name="apply_suggestion" value="{{ loop.index0 }}" checked>
+          {{ s.label }} <span class="muted">({{ s.reason }})</span>
+        </label>
+      </div>
+      {% endfor %}
+      <button type="submit" class="btn">Re-run with suggested checks</button>
+      <p class="muted small">
+        Suggestions are heuristics from this file, not rules anyone agreed
+        to. Nothing is applied until you re-run, and your rows are still
+        not stored: they travel back with this form.
+      </p>
+    </form>
+    {% else %}
+    <p class="muted small">No stricter checks are suggested from this file's values.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if suggestion_tpl %}
   <section class="note" aria-labelledby="suggestion">
     <h2 id="suggestion">This looks like a {{ suggestion_tpl.name }} file</h2>
