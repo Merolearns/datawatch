@@ -85,11 +85,12 @@ def public_origin():
 def fetched_file(body, content_type):
     """Decide what a fetched source file is, by content first and the
     declared content type second; the URL path and extension are never
-    trusted. Returns (text, table_bytes, filename, kind) with exactly
-    one of the first two set; kind is csv, xlsx, json, or ndjson.
+    trusted. Returns (text, table_bytes, filename, kind, encoding)
+    with exactly one of the first two set; kind is csv, xlsx, json,
+    or ndjson; encoding labels decoded text, else None.
     Raises ValueError with a user-facing message."""
     if engine.is_xlsx_bytes(body):
-        return None, body, URL_XLSX_FILENAME, "xlsx"
+        return None, body, URL_XLSX_FILENAME, "xlsx", None
     if content_type == engine.XLSX_CONTENT_TYPE:
         raise ValueError(
             "Source declared XLSX but did not return a valid workbook."
@@ -99,28 +100,27 @@ def fetched_file(body, content_type):
     # Ambiguous types (text/plain, octet-stream) still sniff.
     if content_type in ("text/csv", "application/csv",
                         "application/vnd.ms-excel"):
-        try:
-            return body.decode("utf-8-sig"), None, URL_FILENAME, "csv"
-        except UnicodeDecodeError:
-            raise ValueError("Source file is not UTF-8 text.") from None
+        # Declared CSV still decodes by content (UTF-16, Windows-1252)
+        # and the delimiter is sniffed from the header at run time;
+        # the declared type only wins over the JSON sniff.
+        text, encoding = engine.decode_text_bytes(body)
+        return text, None, URL_FILENAME, "csv", encoding
     kind = engine.sniff_json_kind(body)
     if kind == "json":
-        return None, body, URL_JSON_FILENAME, "json"
+        return None, body, URL_JSON_FILENAME, "json", None
     if kind == "ndjson":
-        return None, body, URL_NDJSON_FILENAME, "ndjson"
+        return None, body, URL_NDJSON_FILENAME, "ndjson", None
     if content_type in engine.JSON_CONTENT_TYPES:
         raise ValueError(
             "Source declared JSON but did not return a JSON array of "
             "objects or NDJSON."
         )
-    try:
-        return body.decode("utf-8-sig"), None, URL_FILENAME, "csv"
-    except UnicodeDecodeError:
-        raise ValueError("Source file is not UTF-8 text.") from None
+    text, encoding = engine.decode_text_bytes(body)
+    return text, None, URL_FILENAME, "csv", encoding
 
 
 @engine.validation_job
-def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None, require_data_rows=False, xlsx_bytes=None, json_bytes=None):
+def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None, require_data_rows=False, xlsx_bytes=None, json_bytes=None, source_encoding=None):
     """Run the contract against CSV text, XLSX bytes, or JSON/NDJSON
     bytes and save everything.
 
@@ -152,15 +152,31 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     if xlsx_bytes is not None:
         header, rows = engine.parse_xlsx_bytes(xlsx_bytes)
         text = engine.table_to_csv_text(header, rows)
+        source_info = "XLSX workbook (first sheet)"
     elif json_bytes is not None:
-        header, rows, _kind = engine.parse_json_bytes(json_bytes)
+        header, rows, kind = engine.parse_json_bytes(json_bytes)
         text = engine.table_to_csv_text(header, rows)
+        source_info = "JSON array of objects" if kind == "json" else "NDJSON"
     else:
         # Source quota before parsing, so an over-quota account wastes no
         # parse work. Binary-format quota counts the stored CSV text, so
         # it is checked after conversion below.
         store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
-        rows = engine.parse_csv_text(text)
+        # Delimiter sniffed from the header; semicolon, tab, and pipe
+        # deliveries (and decimal commas in semicolon files) are
+        # stored normalized as comma CSV, like XLSX and JSON.
+        numeric_columns = {
+            name
+            for col in dataset["contract"].get("columns", [])
+            if col.get("type") in ("integer", "number")
+            for name in (col.get("name"), *(col.get("aliases") or []))
+            if name
+        }
+        _header, rows, text, source_info = engine.parse_delimited_text(
+            text, numeric_columns=numeric_columns
+        )
+        if source_encoding:
+            source_info = f"Encoding {source_encoding}, {source_info}"
     if binary:
         store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
     if not rows and (require_data_rows or source in ("api", "url")):
@@ -217,6 +233,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         }
         result.update(engine.violation_metadata(result))
         result["column_sources"] = {}
+        result["source_info"] = source_info
         result["duplicate_of_run_id"] = duplicate_of_run_id
         run_id = store.save_run(
             db_path, dataset["id"], filename, result, profile=None,
@@ -230,6 +247,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         evaluate_alerts(db_path, dataset, result, run_id)
         return run_id, result
     result["duplicate_of_run_id"] = duplicate_of_run_id
+    result["source_info"] = source_info
     columns = profile.profile_columns(rows, dataset["contract"])
     run_id = store.save_run(
         db_path, dataset["id"], filename, result, profile=columns,
@@ -658,6 +676,7 @@ def run_due_checks(db_path, now=None):
             settings = store.get_dataset_settings(db_path, dataset_id)
             source_url = settings["source_url"]
             xlsx_bytes = json_bytes = None
+            source_encoding = None
             if source_url:
                 # A failed fetch raises into the except below: no run is
                 # made and the schedule still moves forward.
@@ -670,8 +689,8 @@ def run_due_checks(db_path, now=None):
                     body, content_type = netguard.fetch_https_file(
                         source_url, extra_header=header
                     )
-                text, table_bytes, filename, kind = fetched_file(
-                    body, content_type
+                text, table_bytes, filename, kind, source_encoding = (
+                    fetched_file(body, content_type)
                 )
                 if kind == "xlsx":
                     xlsx_bytes = table_bytes
@@ -696,6 +715,7 @@ def run_due_checks(db_path, now=None):
             run_id, _result = execute_run(
                 db_path, dataset, stored["text"], stored["filename"],
                 source=source, xlsx_bytes=xlsx_bytes, json_bytes=json_bytes,
+                source_encoding=source_encoding,
             )
             store.touch_schedule(
                 db_path, schedule["id"], now, next_run_at

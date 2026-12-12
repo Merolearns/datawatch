@@ -287,10 +287,10 @@ def test_ingest_declared_json_refusal_no_run(client, db):
 
 
 def test_fetched_file_json_decision():
-    text, table, name, kind = monitor.fetched_file(CLEAN_JSON, "text/plain")
+    text, table, name, kind, _enc = monitor.fetched_file(CLEAN_JSON, "text/plain")
     assert text is None and table == CLEAN_JSON
     assert name == monitor.URL_JSON_FILENAME and kind == "json"
-    text, table, name, kind = monitor.fetched_file(CLEAN_NDJSON, "application/json")
+    text, table, name, kind, _enc = monitor.fetched_file(CLEAN_NDJSON, "application/json")
     assert kind == "ndjson" and name == monitor.URL_NDJSON_FILENAME
     with pytest.raises(ValueError, match="declared JSON"):
         monitor.fetched_file(b"a,b\n1,2\n", "application/json")
@@ -371,7 +371,7 @@ def test_pretty_printed_json_array_and_declared_csv_wins(client, db):
     header, rows, kind = engine.parse_json_bytes(pretty)
     assert kind == "json" and len(rows) == 2
     # A CSV whose first line is a JSON object stays CSV when declared CSV.
-    text, table, name, kind = monitor.fetched_file(
+    text, table, name, kind, _enc = monitor.fetched_file(
         b'{"order_id": 1}\n', "text/csv"
     )
     assert kind == "csv" and table is None

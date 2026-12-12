@@ -55,7 +55,7 @@ PENDING_TTL = 30 * 60  # seconds an anonymous saved contract waits for sign-up
 PENDING_MAX_LIVE = 1000
 SAVE_FIELD_MAX = 200_000  # characters in the posted contract JSON
 TYPES = ("string", "integer", "number", "boolean", "date", "email")
-DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
+DELIMITERS = engine.DELIMITERS
 
 
 class CheckError(ValueError):
@@ -1583,27 +1583,14 @@ def _table(raw_rows, authenticated=False):
 
 
 def read_csv(data, authenticated=False, delimiter=None):
-    if b"\x00" in data[:4096]:
-        raise CheckError("That file does not look like a text CSV.")
+    # Shared decode with the authenticated paths: UTF-16 and UTF-8
+    # BOMs, strict UTF-8, Windows-1252 fallback, binary refused.
     try:
-        text, encoding = data.decode("utf-8-sig"), "UTF-8"
-    except UnicodeDecodeError:
-        try:
-            text, encoding = data.decode("cp1252"), "Windows-1252"
-        except UnicodeDecodeError:
-            raise CheckError(
-                "Could not read the file's text encoding. "
-                "Save it as UTF-8 CSV and try again."
-            ) from None
+        text, encoding = engine.decode_text_bytes(data)
+    except ValueError as exc:
+        raise CheckError(str(exc)) from None
     if delimiter is None:
-        sample = text[:8192]
-        try:
-            delimiter = (
-                csv.Sniffer().sniff(sample, delimiters="".join(DELIMITERS)).delimiter
-            )
-        except csv.Error:
-            first = sample.splitlines()[0] if sample.strip() else ""
-            delimiter = max(DELIMITERS, key=first.count) if first else ","
+        delimiter = engine.sniff_delimiter(text)
     try:
         header, rows = _table(
             csv.reader(io.StringIO(text), delimiter=delimiter),
@@ -1611,7 +1598,12 @@ def read_csv(data, authenticated=False, delimiter=None):
         )
     except csv.Error as e:  # e.g. a field over the csv module's size limit
         raise CheckError(f"Could not parse the CSV: {e}.") from None
-    return header, rows, f"Encoding {encoding}, {DELIMITERS[delimiter]}-delimited"
+    info = f"Encoding {encoding}, {DELIMITERS[delimiter]}-delimited"
+    if delimiter == ";" and engine.normalize_decimal_commas(
+        rows, engine.decimal_comma_columns(header, rows)
+    ):
+        info += ", decimal commas normalized to decimal points"
+    return header, rows, info
 
 
 def read_xlsx(data, authenticated=False):
@@ -1926,6 +1918,13 @@ def sanitize_contract(raw):
                 else None,
             }
         )
+    for column, raw_column in zip(columns, raw["columns"]):
+        if (
+            isinstance(raw_column, dict)
+            and raw_column.get("date_format") in engine.DATE_FORMATS
+            and column["type"] == "date"
+        ):
+            column["date_format"] = raw_column["date_format"]
     if not columns:
         return None
     contract = {

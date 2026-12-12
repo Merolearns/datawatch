@@ -163,6 +163,9 @@ def init_db(db_path) -> None:
         _add_column_if_missing(conn, "runs", "content_hash", "TEXT")
         _add_column_if_missing(conn, "runs", "duplicate_of_run_id", "INTEGER")
         _add_column_if_missing(conn, "runs", "column_sources_json", "TEXT")
+        # How the delivery arrived (encoding is checker-only; runs
+        # record delimiter/format and decimal-comma normalization).
+        _add_column_if_missing(conn, "runs", "source_info", "TEXT")
         _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
         _add_column_if_missing(conn, "datasets", "last_csv_text", "TEXT")
         _add_column_if_missing(conn, "datasets", "last_filename", "TEXT")
@@ -853,8 +856,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -876,6 +879,7 @@ def save_run(
                 json.dumps(result["column_sources"])
                 if result.get("column_sources")
                 else None,
+                result.get("source_info"),
             ),
         )
         run_id = cur.lastrowid
@@ -934,7 +938,7 @@ def get_run(db_path, run_id):
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
-                   r.content_hash, r.duplicate_of_run_id, r.column_sources_json,
+                   r.content_hash, r.duplicate_of_run_id, r.column_sources_json, r.source_info,
                    v.version_no AS contract_version_no
             FROM runs r
             LEFT JOIN contract_versions v ON v.id = r.contract_version_id

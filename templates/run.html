@@ -9,6 +9,7 @@
     &middot;
     {{ run.created_at[:16]|replace('T', ' ') }}
     {% if run.contract_version_no %}&middot; contract v{{ run.contract_version_no }}{% endif %}
+    {% if run.source_info %}&middot; {{ run.source_info }}{% endif %}
   </p>
 
   {% if is_sample %}

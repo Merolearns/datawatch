@@ -15,6 +15,7 @@ _RULE_LABELS = (
     ("pattern", "Pattern"),
     ("allowed", "Allowed values"),
     ("aliases", "Header aliases"),
+    ("date_format", "Date format"),
 )
 
 

@@ -231,6 +231,15 @@
         <label>Header aliases</label>
         <input type="text" name="col_aliases" aria-label="Header aliases" placeholder="comma-separated, optional" value="{{ col.aliases | join(', ') if col.aliases else '' }}">
       </div>
+      <div class="field">
+        <label>Date format</label>
+        <select name="col_date_format" aria-label="Date format">
+          <option value="" {% if not col.date_format %}selected{% endif %}>auto (unambiguous only)</option>
+          <option value="iso" {% if col.date_format == 'iso' %}selected{% endif %}>YYYY-MM-DD</option>
+          <option value="mdy" {% if col.date_format == 'mdy' %}selected{% endif %}>MM/DD/YYYY</option>
+          <option value="dmy" {% if col.date_format == 'dmy' %}selected{% endif %}>DD/MM/YYYY</option>
+        </select>
+      </div>
     </div>
     {% endfor %}
   </div>

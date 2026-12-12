@@ -385,15 +385,15 @@ def test_scheduler_fetches_xlsx_source(client, db, monkeypatch):
 
 
 def test_fetched_file_decision():
-    text, xlsx, name, kind = monitor.fetched_file(CLEAN_XLSX, "text/csv")
+    text, xlsx, name, kind, _enc = monitor.fetched_file(CLEAN_XLSX, "text/csv")
     assert text is None and xlsx == CLEAN_XLSX and name == monitor.URL_XLSX_FILENAME
     assert kind == "xlsx"
-    text, xlsx, name, kind = monitor.fetched_file(CLEAN_CSV.encode(), "text/csv")
+    text, xlsx, name, kind, _enc = monitor.fetched_file(CLEAN_CSV.encode(), "text/csv")
     assert text == CLEAN_CSV and xlsx is None and name == monitor.URL_FILENAME
     assert kind == "csv"
     with pytest.raises(ValueError, match="declared XLSX"):
         monitor.fetched_file(b"nope", XLSX_CTYPE)
-    with pytest.raises(ValueError, match="not UTF-8"):
+    with pytest.raises(ValueError, match="does not look like text"):
         monitor.fetched_file(b"\xff\xfe\x00", "text/csv")
 
 

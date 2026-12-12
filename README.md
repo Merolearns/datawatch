@@ -123,6 +123,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   and run history is available as JSON. XLSX and JSON runs store
   normalized CSV text, so re-checks and downloads behave exactly like a
   CSV run; the original file is not kept.
+- **Real-world file formats** - text deliveries decode as UTF-16 (with
+  BOM), UTF-8 (with or without BOM), or Windows-1252 when UTF-8 fails;
+  binary files are refused plainly. The delimiter is sniffed from the
+  header (comma, semicolon, tab, or pipe; a declared CSV content type
+  does not force comma) and non-comma deliveries are stored normalized
+  as comma CSV. In semicolon files, decimal-comma numbers such as
+  1.234,56 normalize to decimal points for checks and downloads, and
+  the run page and checker say so; comma files are never guessed at.
+  Date columns accept YYYY-MM-DD, plus MM/DD/YYYY or DD/MM/YYYY when
+  the contract declares the order (builder Date format, or
+  `date_format` in contract JSON) or when one part is over 12 so the
+  order is provable; an ambiguous slash date is flagged, never guessed.
 - **Run diff** - the run page, share page, ingest response, and runs API
   show what changed versus the previous completed run of the same
   dataset: score, row count, and exact error deltas, new and resolved
@@ -490,7 +502,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 856 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 916 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

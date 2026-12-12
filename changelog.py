@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Real-world client files just work: UTF-16 and "
+            "Windows-1252 encodings, semicolon, tab, and pipe "
+            "delimiters, and European decimal commas in semicolon "
+            "files are detected, disclosed on the result, and stored "
+            "normalized. Date columns accept MM/DD/YYYY or "
+            "DD/MM/YYYY when the contract declares the order or the "
+            "order is provable; ambiguous slash dates are flagged, "
+            "never guessed.",
             "The free checker now accepts pasted CSV, TSV, JSON, or "
             "NDJSON text as well as a file upload, with the same caps "
             "and nothing stored.",

@@ -66,6 +66,13 @@ JSON_PRECHECK_MIN_BYTES = 65_536
 # exact scan, which is what actually refuses.
 JSON_SEGMENT_TRIGGER = 262_144
 TYPES = frozenset(("string", "integer", "number", "boolean", "date", "email"))
+# Delimiters the shared text parser can sniff. Comma is the stored form;
+# semicolon, tab, and pipe deliveries are normalized to comma CSV.
+DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
+# Contract-declared date order for slash dates. Undeclared slash dates
+# are accepted only when one part is over 12, so the order is provable;
+# an ambiguous value such as 03/04/2026 is flagged, never guessed.
+DATE_FORMATS = frozenset(("iso", "mdy", "dmy"))
 
 # Shared by authenticated runs and the checker. Never wait while holding a
 # request or scheduler thread. Two admitted jobs fit the single worker budget.
@@ -157,6 +164,16 @@ def validate_contract(contract, *, name=None, check_patterns=False):
         kind = column.get("type", "string")
         if not isinstance(kind, str) or kind not in TYPES:
             raise ValueError(f"Invalid column type for {label!r}.")
+        date_format = column.get("date_format")
+        if date_format is not None:
+            if date_format not in DATE_FORMATS:
+                raise ValueError(
+                    f"Invalid date format for {label!r}; use iso, mdy, or dmy."
+                )
+            if kind != "date":
+                raise ValueError(
+                    f"Date format for {label!r} needs a date column."
+                )
         if any(type(column.get(key, False)) is not bool for key in ("required", "unique")):
             raise ValueError("Required and unique must be booleans.")
         allowed = column.get("allowed")
@@ -197,7 +214,7 @@ def validate_contract(contract, *, name=None, check_patterns=False):
                     raise ValueError(f"Pattern for {label!r} is not allowed: {exc}") from exc
 
 
-def csv_records(text):
+def csv_records(text, delimiter=","):
     """Yield the header and numbered data records using DictReader semantics."""
     if text is None:
         return
@@ -206,7 +223,7 @@ def csv_records(text):
     if not text.strip():
         return
     width = cells = chars = rows = 0
-    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=delimiter)
     for scanned, raw in enumerate(reader, 1):
         if scanned > MAX_SCANNED_ROWS:
             raise ValueError(f"CSV can have up to {MAX_SCANNED_ROWS:,} scanned rows, including the header and blank rows.")
@@ -225,6 +242,14 @@ def csv_records(text):
             header = [name.strip() for name in raw]
             if len(set(header)) != width:
                 raise ValueError("duplicate column names in CSV header")
+            if any(
+                re.search(r"[\u202a-\u202e\u2066-\u2069\ufeff]", name)
+                for name in header
+            ):
+                raise ValueError(
+                    "A CSV header contains invisible direction-control "
+                    "characters; remove them and try again."
+                )
             yield header
         elif raw:
             rows += 1
@@ -249,6 +274,189 @@ def parse_csv_text(text: str) -> list[dict]:
             row[None] = raw[width:]
         rows.append(row)
     return rows
+
+
+def decode_text_bytes(data):
+    """Decode a delivered text file. Returns (text, encoding label).
+
+    Excel and European client exports arrive as UTF-16 with a BOM,
+    UTF-8 with or without a BOM, or Windows-1252 (smart quotes and
+    accented names). UTF-8 is tried strictly first; Windows-1252 is
+    the fallback only when UTF-8 fails, and its undefined bytes still
+    refuse. Binary garbage is refused with a plain error instead of
+    being decoded into mojibake that would validate as data.
+    """
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            text = data.decode("utf-16")
+        except UnicodeDecodeError:
+            raise ValueError(
+                "That file does not look like text. Save it as UTF-8 "
+                "or UTF-16 CSV and try again."
+            ) from None
+        label = "UTF-16"
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+            label = "UTF-8"
+        except UnicodeDecodeError:
+            try:
+                text = data.decode("cp1252")
+                # A fallback guess: other single-byte encodings
+                # decode to plausible mojibake, so say assumed.
+                label = "Windows-1252 (assumed)"
+            except UnicodeDecodeError:
+                raise ValueError(
+                    "Could not read the file's text encoding. "
+                    "Save it as UTF-8 CSV and try again."
+                ) from None
+    # NUL and other controls (tab and line breaks aside) anywhere in
+    # the file mean this is not a text delivery, whatever it decoded
+    # as. The scan covers the full text; a clean header must not
+    # smuggle binary past it.
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", text):
+        raise ValueError(
+            "That file does not look like text. Save it as UTF-8 "
+            "or UTF-16 CSV and try again."
+        )
+    return text, label
+
+
+def sniff_delimiter(text):
+    """Pick the delimiter the header line actually uses.
+
+    Each candidate parses the first lines quote-aware; the winner has
+    more than one header field and consistent field counts across
+    rows. Comma wins ties and single-column files, so a comma file
+    whose values contain semicolons or tabs stays comma. A declared
+    CSV content type never forces comma: the header decides.
+    """
+    if not text.strip():
+        return ","
+    # Records, not physical lines: a quoted field with embedded
+    # newlines is one record. The sample is bounded; header evidence
+    # lives at the top of the file.
+    sample = text.lstrip("\ufeff")[:262_144]
+    best, best_score = ",", None
+    for delimiter in DELIMITERS:
+        try:
+            counts = []
+            for row in csv.reader(io.StringIO(sample), delimiter=delimiter):
+                if row:
+                    counts.append(len(row))
+                if len(counts) >= 20:
+                    break
+        except csv.Error:
+            continue
+        if not counts or counts[0] < 2:
+            continue
+        consistent = sum(1 for count in counts if count == counts[0])
+        # Header width first, then row consistency; comma is tried
+        # first and only a strictly better score replaces it.
+        score = (consistent, counts[0])
+        if best_score is None or score > best_score:
+            best, best_score = delimiter, score
+    return best
+
+
+# European decimal-comma numbers in semicolon files: 1234,56 and
+# 1.234.567,89 (dots group thousands). Plain integers and dot-decimal
+# values are left alone, and comma files never get this treatment:
+# there a comma is the delimiter, so guessing would corrupt data.
+_DECIMAL_COMMA = re.compile(r"^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+$")
+
+
+_PLAIN_NUMBER = re.compile(r"^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def decimal_comma_columns(header, records):
+    """Indexes of columns that are unambiguously numeric with decimal
+    commas: every filled cell is number-shaped and at least one uses
+    a decimal comma. Used when no contract declares column types, so
+    a text column that merely contains a value like 1,50 among words
+    is never rewritten."""
+    indexes = []
+    for index in range(len(header)):
+        filled = [r[index].strip() for r in records if index < len(r) and r[index].strip()]
+        if filled and any(_DECIMAL_COMMA.match(v) for v in filled) and all(
+            _DECIMAL_COMMA.match(v) or _PLAIN_NUMBER.match(v) for v in filled
+        ):
+            indexes.append(index)
+    return indexes
+
+
+def normalize_decimal_commas(records, indexes=None):
+    """Rewrite decimal-comma cells to decimal points in place.
+
+    Only the given column indexes are touched (all columns when None,
+    for direct callers that already scoped the records). Headers are
+    never passed here. Returns how many cells changed, for
+    source-info disclosure.
+    """
+    changed = 0
+    for record in records:
+        targets = range(len(record)) if indexes is None else indexes
+        for index in targets:
+            if index >= len(record):
+                continue
+            stripped = record[index].strip()
+            if _DECIMAL_COMMA.match(stripped):
+                record[index] = stripped.replace(".", "").replace(",", ".")
+                changed += 1
+    return changed
+
+
+def parse_delimited_text(text, delimiter=None, numeric_columns=None):
+    """Parse delivered delimited text under the shared caps.
+
+    Returns (header, row dicts, stored_text, info) where stored_text
+    is the normalized comma-CSV form kept for re-checks and downloads
+    (the original text when it already is comma CSV), and info is a
+    plain source description such as "semicolon-delimited, decimal
+    commas normalized to decimal points".
+    """
+    if delimiter is None:
+        delimiter = sniff_delimiter(text or "")
+    records = list(csv_records(text, delimiter=delimiter))
+    if not records:
+        return [], [], text or "", f"{DELIMITERS[delimiter]}-delimited"
+    header, raw_rows = records[0], records[1:]
+    decimal_commas = 0
+    if delimiter == ";":
+        # With a contract, only its numeric columns normalize, so a
+        # declared string column keeps 1,50 exactly as sent. Without
+        # one, only unambiguously numeric columns do.
+        if numeric_columns is not None:
+            indexes = [
+                i for i, name in enumerate(header) if name in numeric_columns
+            ]
+        else:
+            indexes = decimal_comma_columns(header, raw_rows)
+        decimal_commas = normalize_decimal_commas(raw_rows, indexes)
+    rows = []
+    width = len(header)
+    for raw in raw_rows:
+        row = dict(zip(header, raw))
+        for name in header[len(raw):]:
+            row[name] = ""
+        if len(raw) > width:
+            row[None] = raw[width:]
+        rows.append(row)
+    info = f"{DELIMITERS[delimiter]}-delimited"
+    if decimal_commas:
+        info += ", decimal commas normalized to decimal points"
+        stored = None
+    elif delimiter != ",":
+        stored = None
+    else:
+        stored = text
+    if stored is None:
+        output = io.StringIO()
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(raw_rows)
+        stored = output.getvalue()
+    return header, rows, stored, info
 
 
 def is_xlsx_bytes(data) -> bool:
@@ -328,7 +536,11 @@ def xlsx_cell_text(value) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (datetime.datetime, datetime.date)):
+        # Excel serial dates arrive here as real dates when the cell
+        # carries a date format; normalize to ISO text.
         return value.strftime("%Y-%m-%d")
+    if isinstance(value, datetime.time):
+        return value.strftime("%H:%M:%S")
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value).strip().strip("\ufeff")
@@ -964,7 +1176,53 @@ def truncation_notice(result):
     return f"Retained {len(result['violations']):,} of {result['violations_total']:,} violations."
 
 
-def _type_is_valid(value: str, col_type: str) -> bool:
+_ISO_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
+_SLASH_DATE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
+
+
+def parse_date(value, date_format=None):
+    """Parse a delivered date. Returns (date or None, ambiguous).
+
+    Accepted: ISO YYYY-MM-DD always; slash dates MM/DD/YYYY or
+    DD/MM/YYYY when the contract declares mdy or dmy, or when one
+    part is over 12 so the order is provable. An undeclared slash
+    date with both parts at most 12 is ambiguous: it returns
+    (None, True) so validation flags it instead of guessing which
+    client convention sent it. A declared iso format accepts ISO
+    only.
+    """
+    if not isinstance(value, str):
+        return None, False
+    match = _ISO_DATE.fullmatch(value)
+    if match:
+        year, month, day = (int(part) for part in match.groups())
+        try:
+            return datetime.date(year, month, day), False
+        except ValueError:
+            return None, False
+    match = _SLASH_DATE.fullmatch(value)
+    if not match or date_format == "iso":
+        return None, False
+    first, second, year = (int(part) for part in match.groups())
+    if date_format == "mdy":
+        month, day = first, second
+    elif date_format == "dmy":
+        day, month = first, second
+    elif first > 12 and second <= 12:
+        day, month = first, second
+    elif second > 12 and first <= 12:
+        month, day = first, second
+    elif first <= 12 and second <= 12:
+        return None, True
+    else:
+        return None, False
+    try:
+        return datetime.date(year, month, day), False
+    except ValueError:
+        return None, False
+
+
+def _type_is_valid(value: str, col_type: str, date_format=None) -> bool:
     if col_type == "string":
         return True
     if col_type == "integer":
@@ -977,29 +1235,32 @@ def _type_is_valid(value: str, col_type: str) -> bool:
     if col_type == "boolean":
         return value.lower() in {"true", "false", "1", "0", "yes", "no"}
     if col_type == "date":
-        try:
-            datetime.datetime.strptime(value, "%Y-%m-%d")
-            return True
-        except ValueError:
-            return False
+        return parse_date(value, date_format)[0] is not None
     if col_type == "email":
         return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
     return True
 
 
-def _comparable(value: str, col_type: str):
+def _comparable(value: str, col_type: str, date_format=None):
     if col_type == "integer":
         return int(value) if len(value) <= 100 else Decimal(value)
     if col_type == "number":
         return float(value)
+    if col_type == "date":
+        parsed, _ambiguous = parse_date(value, date_format)
+        return parsed.isoformat() if parsed else value
     return value
 
 
-def _coerce_limit(limit, col_type: str):
+def _coerce_limit(limit, col_type: str, date_format=None):
     # Compare numeric limits as floats so an integer min of 0.5 stays 0.5;
-    # date limits stay ISO strings (lexicographic order matches date order).
+    # date limits normalize to ISO strings (lexicographic order matches
+    # date order), accepting the same formats as delivered values.
     if col_type in ("integer", "number"):
         return float(limit)
+    if col_type == "date":
+        parsed, _ambiguous = parse_date(str(limit), date_format)
+        return parsed.isoformat() if parsed else str(limit)
     return str(limit)
 
 
@@ -1054,6 +1315,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         minv = col.get("min")
         maxv = col.get("max")
         pattern = col.get("pattern")
+        date_format = col.get("date_format")
         allowed_values = col.get("allowed") or []
         allowed = set(allowed_values)
         examples = ", ".join(repr(shorten(v, 40)) for v in allowed_values[:3])
@@ -1118,15 +1380,17 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
 
             # Type check.
             checks_run += 1
-            if not _type_is_valid(value, col_type):
-                violations.append(
-                    _violation(
-                        row_num,
-                        name,
-                        "type",
-                        f"{name} must be a valid {col_type}",
-                        value,
+            if not _type_is_valid(value, col_type, date_format):
+                if col_type == "date" and parse_date(value, date_format)[1]:
+                    message = (
+                        f"{name} date {value!r} is ambiguous "
+                        "(month/day or day/month); use YYYY-MM-DD or "
+                        "declare the column date format"
                     )
+                else:
+                    message = f"{name} must be a valid {col_type}"
+                violations.append(
+                    _violation(row_num, name, "type", message, value)
                 )
                 continue
 
@@ -1134,10 +1398,10 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
             if col_type in ("integer", "number", "date") and (
                 minv is not None or maxv is not None
             ):
-                comparable = _comparable(value, col_type)
+                comparable = _comparable(value, col_type, date_format)
                 if minv is not None:
                     checks_run += 1
-                    if comparable < _coerce_limit(minv, col_type):
+                    if comparable < _coerce_limit(minv, col_type, date_format):
                         violations.append(
                             _violation(
                                 row_num,
@@ -1149,7 +1413,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                         )
                 if maxv is not None:
                     checks_run += 1
-                    if comparable > _coerce_limit(maxv, col_type):
+                    if comparable > _coerce_limit(maxv, col_type, date_format):
                         violations.append(
                             _violation(
                                 row_num,

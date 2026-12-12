@@ -496,8 +496,11 @@ def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xl
                 on_save=on_save, json_bytes=data,
             )
         else:
-            text = data.decode("utf-8-sig")
-            monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
+            text, encoding = engine.decode_text_bytes(data)
+            monitor.execute_run(
+                _db(), dataset, text, filename, source="api",
+                on_save=on_save, source_encoding=encoding,
+            )
     except UnicodeDecodeError:
         return _json_error("CSV must be UTF-8 text.", 400)
     except engine.ValidationBusy as exc:
@@ -544,6 +547,9 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         # Contract columns that arrived under a header alias:
         # {contract column: header name in the file}.
         "column_sources": result.get("column_sources", {}),
+        # How the delivery arrived: delimiter/format and any
+        # decimal-comma normalization applied.
+        "source_info": result.get("source_info"),
         "report_url": monitor.public_origin() + report_path,
     }
 
@@ -707,13 +713,14 @@ def fetch_now(dataset_id):
             body, content_type = netguard.fetch_https_file(
                 source_url, extra_header=_source_header(settings)
             )
-            text, table_bytes, filename, kind = monitor.fetched_file(
-                body, content_type
+            text, table_bytes, filename, kind, encoding = (
+                monitor.fetched_file(body, content_type)
             )
             run_id, _result = monitor.execute_run(
                 _db(), dataset, text, filename, source="url",
                 xlsx_bytes=table_bytes if kind == "xlsx" else None,
                 json_bytes=table_bytes if kind in ("json", "ndjson") else None,
+                source_encoding=encoding,
             )
         except netguard.NetGuardError as exc:
             return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")

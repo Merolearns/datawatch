@@ -105,6 +105,7 @@ def _parse_contract_form(form):
     patterns = form.getlist("col_pattern")
     alloweds = form.getlist("col_allowed")
     aliases_list = form.getlist("col_aliases")
+    date_formats = form.getlist("col_date_format")
 
     if len(names) > engine.MAX_COLUMNS:
         return None, f"A contract can have up to {engine.MAX_COLUMNS} columns."
@@ -142,6 +143,13 @@ def _parse_contract_form(form):
             "pattern": pattern,
             "allowed": None,
             "aliases": None,
+            "date_format": (
+                date_formats[i].strip()
+                if i < len(date_formats)
+                and col_type == "date"
+                and date_formats[i].strip() in engine.DATE_FORMATS
+                else None
+            ),
         }
 
         if i < len(aliases_list):
@@ -184,7 +192,7 @@ CONTRACT_EXPORT_FORMAT = "datawatch-contract"
 CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
 _CONTRACT_COLUMN_KEYS = (
     "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
-    "aliases",
+    "aliases", "date_format",
 )
 
 
@@ -222,7 +230,11 @@ def _parse_contract_import(text):
     for column in columns_in:
         if not isinstance(column, dict):
             return None, "Invalid contract column."
-        cleaned = {key: column.get(key) for key in _CONTRACT_COLUMN_KEYS}
+        cleaned = {
+            key: column.get(key)
+            for key in _CONTRACT_COLUMN_KEYS
+            if key != "date_format" or column.get(key) is not None
+        }
         for flag in ("required", "unique"):
             if cleaned[flag] is None:
                 cleaned[flag] = False
@@ -251,6 +263,7 @@ def _builder_prefill(form):
     patterns = form.getlist("col_pattern")
     alloweds = form.getlist("col_allowed")
     aliases_list = form.getlist("col_aliases")
+    date_formats = form.getlist("col_date_format")
     columns = []
     for i, name in enumerate(names):
         col_type = types[i].strip() if i < len(types) else "string"
@@ -285,6 +298,12 @@ def _builder_prefill(form):
                     else []
                 )
                 or None,
+                "date_format": (
+                    date_formats[i].strip()
+                    if i < len(date_formats)
+                    and date_formats[i].strip() in engine.DATE_FORMATS
+                    else None
+                ),
             }
         )
     return columns or [
@@ -298,6 +317,7 @@ def _builder_prefill(form):
             "pattern": "",
             "allowed": None,
             "aliases": None,
+            "date_format": None,
         }
     ]
 
@@ -951,7 +971,13 @@ def create_app(db_path=None):
         contract = {
             "name": dataset["name"],
             "columns": [
-                {key: column.get(key) for key in _CONTRACT_COLUMN_KEYS}
+                {
+                    key: column.get(key)
+                    for key in _CONTRACT_COLUMN_KEYS
+                    # Omit unset date_format so exports of older
+                    # contracts stay byte-identical in shape.
+                    if key != "date_format" or column.get(key) is not None
+                }
                 for column in dataset["contract"].get("columns", [])
                 if isinstance(column, dict)
             ],
@@ -1505,6 +1531,7 @@ def create_app(db_path=None):
         xlsx_bytes = None
         json_bytes = None
         filename = None
+        source_encoding = None
 
         sample = request.form.get("sample")
         if sample in ("clean", "dirty"):
@@ -1530,7 +1557,10 @@ def create_app(db_path=None):
                     dataset, "That file is not a valid XLSX workbook."
                 )
             elif filename.lower().endswith(".csv"):
-                text = data.decode("utf-8-sig", errors="replace")
+                try:
+                    text, source_encoding = engine.decode_text_bytes(data)
+                except ValueError as exc:
+                    return _render_dataset(dataset, str(exc))
             elif engine.sniff_json_kind(data) is not None:
                 json_bytes = data
             elif filename.lower().endswith((".json", ".ndjson")):
@@ -1540,7 +1570,10 @@ def create_app(db_path=None):
                     "of objects or NDJSON (one object per line).",
                 )
             else:
-                text = data.decode("utf-8-sig", errors="replace")
+                try:
+                    text, source_encoding = engine.decode_text_bytes(data)
+                except ValueError as exc:
+                    return _render_dataset(dataset, str(exc))
         elif request.form.get("csv_text"):
             pasted = request.form["csv_text"]
             if engine.sniff_json_kind(pasted.encode("utf-8")) is not None:
@@ -1561,6 +1594,7 @@ def create_app(db_path=None):
             run_id, _result = monitor.execute_run(
                 db_path, dataset, text, filename, require_data_rows=True,
                 xlsx_bytes=xlsx_bytes, json_bytes=json_bytes,
+                source_encoding=source_encoding,
             )
         except engine.ValidationBusy as exc:
             return _render_dataset(dataset, str(exc)), 429
