@@ -17,6 +17,9 @@
   <li>Do not try to access other accounts or data that is not yours.</li>
   <li>Do not try to disrupt, overload, or probe the service for weaknesses.</li>
   <li>Do not use DataWatch to process data unlawfully.</li>
+  <li>Keep your API keys secret. Anyone with a key can submit files to your datasets until you revoke it.</li>
+  <li>Share links expose a run's violation values and row downloads to anyone who has the link until it expires or you revoke it. Share only with intended recipients.</li>
+  <li>Only configure source and webhook URLs you are allowed to use. DataWatch fetches source URLs and posts alerts to webhook URLs on your instructions.</li>
 </ul>
 
 <h2>No warranty</h2>
@@ -30,4 +33,7 @@
 
 <h2>Your account</h2>
 <p>You can export your data and delete your account at any time from the account page. Deleting the account removes your datasets, contract versions, runs, and alerts from the active database. We may suspend or remove accounts that break these terms.</p>
+
+<h2>Contact</h2>
+<p>DataWatch does not have a business contact address yet. Until one exists, questions and reports go through the public issue tracker at <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">github.com/Merolearns/datawatch/issues</a>. Do not post private data, API keys, or share links in a public issue.</p>
 {% endblock %}

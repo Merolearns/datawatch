@@ -6,15 +6,17 @@
   <title>DataWatch — {% block title %}{% endblock %}</title>
   {% block meta_description %}{% endblock %}
   {% block canonical %}{% endblock %}
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="topbar-left">
       <a href="/" class="brand">DataWatch</a>
-      <span class="tagline">data observability</span>
+      <span class="tagline">recurring file checks</span>
     </div>
-    <nav class="topbar-right">
+    <nav class="topbar-right" aria-label="Main">
       <a href="/check">Free checker</a>
       {% if session.username %}
         <a href="/account" class="user">{{ session.username }}</a>
@@ -28,13 +30,14 @@
     </nav>
   </header>
 
-  <main class="wrap">
+  <main class="wrap" id="main">
     {% block content %}{% endblock %}
   </main>
 
   <footer class="foot">
     DataWatch — define a contract, run it against your data, see what breaks.
-    <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a>
+    <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot;
+    <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">Contact</a>
   </footer>
 </body>
 </html>

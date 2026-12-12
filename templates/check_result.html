@@ -41,7 +41,7 @@
 
   <section class="panel" aria-labelledby="save">
     <h2 id="save">Get this file every week?</h2>
-    <p>Save the contract below and DataWatch can check each new file against it on a schedule.</p>
+    <p>Save the contract below, then check each delivery against it: upload it, fetch it from a URL on a schedule, re-check the latest file on a schedule, or send it through the API.</p>
     {% if not tpl %}
       <p class="note">The required and unique rules were inferred from this file alone. Review them in the contract below before saving.</p>
     {% endif %}
@@ -103,7 +103,7 @@
   <p class="cta-row"><a href="{{ url_for('checker.check') }}" class="btn">Check another file</a></p>
 
   <script type="application/json" id="check-payload">{{ payload|tojson }}</script>
-  <script>
+  <script nonce="{{ csp_nonce() }}">
     (function () {
       var data = JSON.parse(document.getElementById("check-payload").textContent);
       function safe(v) {

@@ -7,6 +7,12 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 
 ## What it does
 
+- **Free checker** - anyone can check a CSV or XLSX file at `/check`
+  without an account, against a vendor template (Shopify, HubSpot,
+  QuickBooks, Salesforce, Mailchimp, WooCommerce, Xero, NetSuite,
+  Klaviyo, Square, Gusto) or a contract inferred from the file. Rows are
+  checked in memory and not stored; clean, bad, and violation downloads
+  are built in the browser. Saving the contract is where signup happens.
 - **Contract builder** — define columns with a type (`string`, `integer`,
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
   regex pattern, and allowed values. Duplicate column names, bad numbers,
@@ -110,6 +116,16 @@ app generates an ephemeral secret at startup and sessions do not survive a
 restart. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
 Uploads are limited to 5 MB.
 
+Edge behavior lives in the app (`edge.py`), not the shared Caddyfile:
+plain-HTTP requests to the public host redirect to HTTPS (301 for reads,
+308 for writes), loopback and `/healthz` never redirect so the container
+healthcheck and deploy smoke test keep working, and every response carries
+security headers (CSP with per-request script nonces, frame denial,
+nosniff, referrer and permissions policies, HSTS on HTTPS responses).
+Caddy terminates TLS and sets `X-Forwarded-Proto`; the app reads it only
+from a loopback/private peer and only to decide the redirect and HSTS,
+never for auth, client IP, host allowlisting, or URL building.
+
 ## API
 
 - `GET /api/datasets/<id>/runs` — JSON list of runs for a dataset (login
@@ -210,7 +226,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 456 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 486 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -223,14 +239,17 @@ password change, export, account deletion, legal pages, and https public
 URLs), and recurring delivery (the outbound URL guard with private and
 metadata addresses, redirects, size and content type limits, IP pinning,
 API keys and ingest, share links and downloads, freshness and row count
-alerts, and webhook delivery), and the free checker template pages for
+alerts, and webhook delivery), the free checker template pages for
 Shopify, HubSpot, QuickBooks, Salesforce, Mailchimp, WooCommerce, Xero,
-NetSuite, Klaviyo, Square, and Gusto imports.
+NetSuite, Klaviyo, Square, and Gusto imports, and edge behavior (HTTPS
+redirect with loopback and healthz exemptions, security headers and CSP
+nonces, custom error pages, and truthful-copy claims).
 
 ## Project layout
 
 ```
 app.py            Flask app: routes, auth, CSRF, upload handling
+edge.py           HTTPS redirect, security headers, error pages, favicon
 engine.py         contract validation (stdlib only)
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread

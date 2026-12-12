@@ -548,7 +548,9 @@ def test_account_page(app):
     assert client.get("/account").status_code == 302
     register(client)
     body = client.get("/account").get_data(as_text=True)
-    assert "alice" in body and "Personal" in body
+    # No workspace/team claim: personal workspace is schema readiness only.
+    assert "alice" in body and "Member since" in body
+    assert "Workspace" not in body
     assert "/account/export" in body and "/privacy" in body
 
 
@@ -834,8 +836,11 @@ def test_public_urls_use_custom_allowed_hosts(app, monkeypatch):
     monkeypatch.setenv("DATAWATCH_URL_SCHEME", "https")
     monkeypatch.setenv("DATAWATCH_ALLOWED_HOSTS", " localhost, Custom.Example , other.example ")
     client = app.test_client()
+    # X-Forwarded-Proto stands in for Caddy terminating HTTPS; without it
+    # the edge redirect would send this public host to HTTPS first.
     assert b"https://custom.example:8443/sitemap.xml" in client.get(
-        "/robots.txt", headers={"Host": "custom.example:8443"}
+        "/robots.txt",
+        headers={"Host": "custom.example:8443", "X-Forwarded-Proto": "https"},
     ).data
     assert b"https://custom.example/sitemap.xml" in client.get(
         "/robots.txt", headers={"Host": "evil.example"}

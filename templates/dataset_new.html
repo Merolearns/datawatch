@@ -27,11 +27,11 @@
     <div class="col-row">
       <div class="field">
         <label>Name</label>
-        <input type="text" name="col_name" value="{{ col.name or '' }}">
+        <input type="text" name="col_name" aria-label="Column name" value="{{ col.name or '' }}">
       </div>
       <div class="field">
         <label>Type</label>
-        <select name="col_type">
+        <select name="col_type" aria-label="Column type">
           <option value="string" {% if col.type == 'string' %}selected{% endif %}>string</option>
           <option value="integer" {% if col.type == 'integer' %}selected{% endif %}>integer</option>
           <option value="number" {% if col.type == 'number' %}selected{% endif %}>number</option>
@@ -42,33 +42,33 @@
       </div>
       <div class="field">
         <label>Required</label>
-        <select name="col_required">
+        <select name="col_required" aria-label="Required">
           <option value="yes" {% if col.required %}selected{% endif %}>yes</option>
           <option value="no" {% if not col.required %}selected{% endif %}>no</option>
         </select>
       </div>
       <div class="field">
         <label>Unique</label>
-        <select name="col_unique">
+        <select name="col_unique" aria-label="Unique">
           <option value="yes" {% if col.unique %}selected{% endif %}>yes</option>
           <option value="no" {% if not col.unique %}selected{% endif %}>no</option>
         </select>
       </div>
       <div class="field">
         <label>Min</label>
-        <input type="text" name="col_min" value="{{ col.min if col.min is not none else '' }}">
+        <input type="text" name="col_min" aria-label="Minimum" value="{{ col.min if col.min is not none else '' }}">
       </div>
       <div class="field">
         <label>Max</label>
-        <input type="text" name="col_max" value="{{ col.max if col.max is not none else '' }}">
+        <input type="text" name="col_max" aria-label="Maximum" value="{{ col.max if col.max is not none else '' }}">
       </div>
       <div class="field">
         <label>Pattern</label>
-        <input type="text" name="col_pattern" placeholder="regex, optional" value="{{ col.pattern or '' }}">
+        <input type="text" name="col_pattern" aria-label="Pattern" placeholder="regex, optional" value="{{ col.pattern or '' }}">
       </div>
       <div class="field">
         <label>Allowed values</label>
-        <input type="text" name="col_allowed" placeholder="comma-separated, optional" value="{{ col.allowed | join(', ') if col.allowed else '' }}">
+        <input type="text" name="col_allowed" aria-label="Allowed values" placeholder="comma-separated, optional" value="{{ col.allowed | join(', ') if col.allowed else '' }}">
       </div>
     </div>
     {% endfor %}
@@ -86,7 +86,7 @@
 
 <p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness.</p>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 document.getElementById('add-col').addEventListener('click', function () {
   var rows = document.querySelectorAll('.col-row');
   var last = rows[rows.length - 1];

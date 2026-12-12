@@ -19,14 +19,14 @@
 <table class="table">
   <thead>
     <tr>
-      <th>Name</th>
-      <th>Type</th>
-      <th>Required</th>
-      <th>Unique</th>
-      <th>Min</th>
-      <th>Max</th>
-      <th>Pattern</th>
-      <th>Allowed</th>
+      <th scope="col">Name</th>
+      <th scope="col">Type</th>
+      <th scope="col">Required</th>
+      <th scope="col">Unique</th>
+      <th scope="col">Min</th>
+      <th scope="col">Max</th>
+      <th scope="col">Pattern</th>
+      <th scope="col">Allowed</th>
     </tr>
   </thead>
   <tbody>
@@ -50,9 +50,9 @@
 <table class="table">
   <thead>
     <tr>
-      <th>Version</th>
-      <th>Created</th>
-      <th>Change summary</th>
+      <th scope="col">Version</th>
+      <th scope="col">Created</th>
+      <th scope="col">Change summary</th>
     </tr>
   </thead>
   <tbody>
@@ -85,10 +85,12 @@
 <form method="post" action="/datasets/{{ dataset.id }}/run" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>
-    <input type="file" name="csv_file" accept=".csv">
+    <label for="csv_file">CSV file</label>
+    <input type="file" id="csv_file" name="csv_file" accept=".csv">
   </p>
   <p>
-    <textarea name="csv_text" rows="4" placeholder="Or paste CSV text here..."></textarea>
+    <label for="csv_text">Or paste CSV text</label>
+    <textarea id="csv_text" name="csv_text" rows="4" placeholder="Or paste CSV text here..."></textarea>
   </p>
   <p>
     <button type="submit" class="btn btn-primary">Run check</button>
@@ -185,12 +187,12 @@
 <table class="table">
   <thead>
     <tr>
-      <th>File</th>
-      <th>Score</th>
-      <th>Errors</th>
-      <th>Rows</th>
-      <th>Contract</th>
-      <th>When</th>
+      <th scope="col">File</th>
+      <th scope="col">Score</th>
+      <th scope="col">Errors</th>
+      <th scope="col">Rows</th>
+      <th scope="col">Contract</th>
+      <th scope="col">When</th>
     </tr>
   </thead>
   <tbody>

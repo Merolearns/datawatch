@@ -847,9 +847,10 @@ def test_downloads_neutralize_formulas(client, tmp_path):
     )
     body = resp.get_data(as_text=True)
     data_json = body.split('id="check-payload">')[1].split("</script>")[0]
-    script = (
-        body.split('id="check-payload">')[1].split("<script>")[1].split("</script>")[0]
-    )
+    script = re.split(
+        r'<script(?: nonce="[^"]+")?>',
+        body.split('id="check-payload">')[1],
+    )[1].split("</script>")[0]
     (tmp_path / "dl.js").write_text(script)
     download_payload = json.loads(data_json)
     # Exercise prefixes directly because the checker strips whitespace during parsing.

@@ -1,0 +1,224 @@
+"""Edge behavior: HTTPS redirect, security headers, error pages, favicon.
+
+Deployment shape: Caddy terminates TLS on the public host and reverse
+proxies to this app over plain HTTP on the container network. Flask
+therefore sees scheme "http" for both real HTTPS and real HTTP public
+requests. The only signal that distinguishes them is the
+X-Forwarded-Proto header Caddy sets (Caddy overwrites any
+client-supplied value with the scheme the client actually used).
+
+That header is read here for exactly two decisions: whether to
+redirect a plain-HTTP public request to HTTPS, and whether to emit
+HSTS. It is only honored when the immediate TCP peer is loopback or a
+private address, which in production is our own Caddy container and
+locally is a developer process. External clients cannot reach this app
+except through Caddy, so they cannot spoof it. It is never used for
+auth, client IP, host allowlisting, or URL building; public URLs keep
+using the allowlist in checker.public_base().
+
+Loopback and localhost hosts never redirect, and /healthz never
+redirects, so the container healthcheck (localhost:5001) and the
+deploy smoke test (127.0.0.1:5002) keep working over plain HTTP.
+"""
+
+import ipaddress
+import os
+import secrets
+from urllib.parse import urlsplit
+
+from flask import g, redirect, render_template, request
+
+_DEFAULT_PUBLIC_HOSTS = "datawatch.40.160.149.104.nip.io"
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _public_hostnames():
+    """Hostnames that must be served over HTTPS.
+
+    Sourced from the same environment the rest of the app uses for
+    canonical URLs, so a domain change needs no code change.
+    """
+    hosts = set()
+    for var in ("DATAWATCH_PUBLIC_ORIGIN", "DATAWATCH_BASE_URL"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            try:
+                hostname = urlsplit(value).hostname
+            except ValueError:
+                hostname = None
+            if hostname:
+                hosts.add(hostname.lower().rstrip("."))
+    configured = os.environ.get("DATAWATCH_ALLOWED_HOSTS", "")
+    for entry in configured.split(","):
+        entry = entry.strip().lower().rstrip(".")
+        if entry and entry not in _LOOPBACK_HOSTS:
+            hosts.add(entry)
+    if not hosts:
+        hosts = {_DEFAULT_PUBLIC_HOSTS}
+    return hosts - _LOOPBACK_HOSTS
+
+
+def _request_host_port():
+    """(hostname, port-or-None) from the Host header."""
+    host = (request.headers.get("Host") or request.host or "").strip().lower()
+    if host.startswith("["):  # IPv6 literal, e.g. [::1]:5002
+        end = host.find("]")
+        if end == -1:
+            return host, None
+        rest = host[end + 1 :]
+        port = rest[1:] if rest.startswith(":") else None
+        return host[1:end], port
+    hostname, separator, port = host.partition(":")
+    return hostname.rstrip("."), port if separator else None
+
+
+def edge_scheme():
+    """Scheme the client used at the edge: "http" or "https".
+
+    Direct TLS is unambiguous. Behind Caddy, see the module docstring
+    for why X-Forwarded-Proto is read and how narrowly it is trusted.
+    """
+    if request.scheme == "https":
+        return "https"
+    peer = request.remote_addr or ""
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return request.scheme
+    if ip.is_loopback or ip.is_private:
+        proto = (
+            request.headers.get("X-Forwarded-Proto", "")
+            .split(",")[0]
+            .strip()
+            .lower()
+        )
+        if proto in ("http", "https"):
+            return proto
+    return request.scheme
+
+
+def csp_nonce():
+    """Per-request CSP nonce, created lazily so error pages get one too."""
+    nonce = g.get("csp_nonce")
+    if not nonce:
+        nonce = secrets.token_urlsafe(16)
+        g.csp_nonce = nonce
+    return nonce
+
+
+def render_error(status, title, message):
+    return (
+        render_template("error.html", status=status, title=title, message=message),
+        status,
+    )
+
+
+def register_edge(app):
+    @app.before_request
+    def _https_redirect():
+        # Defaults the base template expects, set early so error pages
+        # render even when a later hook (CSRF body parsing) rejects the
+        # request before the normal hooks run. The alerts hook overwrites
+        # unread_alerts with the real count.
+        if not hasattr(g, "unread_alerts"):
+            g.unread_alerts = 0
+        csp_nonce()
+        if request.path == "/healthz":
+            return None
+        hostname, port = _request_host_port()
+        if hostname in _LOOPBACK_HOSTS or hostname not in _public_hostnames():
+            return None
+        if edge_scheme() == "https":
+            return None
+        # Keep an explicit nonstandard port (a custom host may serve
+        # HTTPS there); the standard HTTP port maps to standard HTTPS.
+        authority = hostname
+        if port and port.isdigit() and int(port) not in (80, 443):
+            authority = f"{hostname}:{port}"
+        target = f"https://{authority}{request.path}"
+        if request.query_string:
+            target += "?" + request.query_string.decode("utf-8", "replace")
+        # 301 for reads; 308 keeps the method for writes so an API or
+        # form POST is not silently turned into a GET.
+        code = 301 if request.method in ("GET", "HEAD") else 308
+        return redirect(target, code=code)
+
+    @app.after_request
+    def _security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "; ".join(
+                [
+                    "default-src 'self'",
+                    f"script-src 'self' 'nonce-{csp_nonce()}'",
+                    "style-src 'self'",
+                    "img-src 'self' data:",
+                    "font-src 'self'",
+                    "connect-src 'self'",
+                    "form-action 'self'",
+                    "base-uri 'self'",
+                    "frame-ancestors 'none'",
+                    "object-src 'none'",
+                ]
+            ),
+        )
+        if (
+            edge_scheme() == "https"
+            and _request_host_port()[0] in _public_hostnames()
+        ):
+            # HSTS only over HTTPS and only for a known public host, so a
+            # stray Host header cannot pin a name we do not own. No
+            # preload and no includeSubDomains: the domain may still
+            # change, there are no subdomains to protect, and both are
+            # hard to undo once browsers cache them.
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000",
+            )
+        return response
+
+    @app.context_processor
+    def _edge_context():
+        return {"csp_nonce": csp_nonce}
+
+    @app.route("/favicon.ico")
+    def favicon():
+        return app.send_static_file("favicon.svg")
+
+    @app.errorhandler(404)
+    def _not_found(error):
+        return render_error(
+            404,
+            "Page not found",
+            "That page does not exist, or the link has expired. "
+            "Check the address, or start from the home page.",
+        )
+
+    @app.errorhandler(413)
+    def _too_large(error):
+        return render_error(
+            413,
+            "That file is too large",
+            "Uploads are limited to 5 MB. Split the file or remove "
+            "columns you do not need checked, then try again.",
+        )
+
+    @app.errorhandler(500)
+    def _server_error(error):
+        app.logger.exception("event=unhandled_error")
+        return render_error(
+            500,
+            "Something went wrong",
+            "The server hit an unexpected error. Your saved contracts "
+            "and runs are not affected. Try again in a moment.",
+        )

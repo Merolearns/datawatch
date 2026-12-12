@@ -27,6 +27,7 @@ from flask_wtf.csrf import CSRFProtect
 import auth
 import charts
 import checker
+import edge
 import engine
 import events
 import monitor
@@ -394,7 +395,7 @@ def _measurement_hooks(app):
                     session["measurement_last_slug"] = completed["template_slug"]
                     session["measurement_run_at"] = time.time()
                     # Reuse the result form's CSRF token. This adds no new cookie.
-                    script = """<script>document.querySelectorAll('[data-download]').forEach(function(b){b.addEventListener('click',function(){var t=document.querySelector('input[name="csrf_token"]');fetch('/measurement/download',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json','X-CSRFToken':t?t.value:''},body:JSON.stringify({kind:b.dataset.download,template_slug:SLUG})}).catch(function(){});});});</script>"""
+                    script = '<script nonce="' + edge.csp_nonce() + '">document.querySelectorAll(\'[data-download]\').forEach(function(b){b.addEventListener(\'click\',function(){var t=document.querySelector(\'input[name="csrf_token"]\');fetch(\'/measurement/download\',{method:\'POST\',credentials:\'same-origin\',keepalive:true,headers:{\'Content-Type\':\'application/json\',\'X-CSRFToken\':t?t.value:\'\'},body:JSON.stringify({kind:b.dataset.download,template_slug:SLUG})}).catch(function(){});});});</script>'
                     script = script.replace(
                         "SLUG", json.dumps(completed["template_slug"])
                     )
@@ -522,6 +523,9 @@ def create_app(db_path=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
+    # Edge behavior first, so the HTTPS redirect runs before CSRF body
+    # parsing and security headers wrap every response. See edge.py.
+    edge.register_edge(app)
     csrf = CSRFProtect(app)
     login_limiter = LoginRateLimiter()
     app.register_blueprint(checker.bp)
@@ -556,10 +560,6 @@ def create_app(db_path=None):
                 g.unread_alerts = store.unread_alert_count(db_path, session["user_id"])
             except Exception:
                 g.unread_alerts = 0
-
-    @app.errorhandler(413)
-    def _too_large(error):
-        return "That file is too large (max 5 MB).", 413
 
     @app.route("/healthz")
     def healthz():

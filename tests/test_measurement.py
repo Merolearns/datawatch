@@ -999,15 +999,16 @@ def test_first_oversized_request_gets_anonymous_failure(tmp_path):
 
 
 def test_download_listener_sends_only_allowlisted_payload(client, tmp_path):
+    import re
     import shutil
     import subprocess
 
     if not shutil.which("node"):
         pytest.skip("Node is needed for the download listener runtime check")
     response = upload(client)
-    script = (
-        response.get_data(as_text=True).rsplit("<script>", 1)[1].split("</script>")[0]
-    )
+    script = re.split(
+        r'<script(?: nonce="[^"]+")?>', response.get_data(as_text=True)
+    )[-1].split("</script>")[0]
     runner = tmp_path / "measurement-beacon.js"
     runner.write_text(
         """

@@ -22,7 +22,18 @@
   <li>Your datasets, their contracts, and every contract version.</li>
   <li>The last CSV you ran against a dataset, so scheduled re-checks can run.</li>
   <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
+  <li>API keys as SHA-256 hashes with the name you gave each key. The key itself is shown once when created and cannot be recovered.</li>
+  <li>Share links as token hashes, with expiry dates and open counts. The link itself is shown once when created.</li>
+  <li>If you set them, a source URL to fetch a dataset's CSV from and a webhook URL for alert delivery. These URLs are stored as entered and only their host is ever displayed back. Treat the database and its backups as sensitive: saved URLs and CSV data are not encrypted at rest.</li>
+  <li>Recurring settings you choose, such as a freshness deadline, a fixed UTC offset, and a row-count alert threshold.</li>
   <li>An audit log of account and dataset events. Audit entries record IDs, version numbers, and counts, not your data values, file names, or usernames.</li>
+</ul>
+
+<h2>Sharing and outbound requests</h2>
+<ul>
+  <li>A share link is read-only and expires after the period you choose, or when you revoke it. Anyone who has the link can see that run's violation values and download its clean and problem rows while the source file is available. Share links only with intended recipients.</li>
+  <li>If you set a webhook URL, each new alert is posted to it as JSON with the alert message, score, error count, and a report path. Delivery goes to the address you configured, which may be a third-party service such as Slack.</li>
+  <li>If you set a source URL, DataWatch downloads that CSV on your schedule and checks it against the contract. Only HTTPS URLs on public hosts are fetched.</li>
 </ul>
 
 <h2>Cookies, analytics, and sharing</h2>
@@ -46,7 +57,10 @@
 </ul>
 
 <h2>Security</h2>
-<p>Passwords are stored as salted PBKDF2 hashes, never in plain text. The site is served over HTTPS, the session cookie is marked Secure and HttpOnly, forms are protected against cross-site request forgery, and each account can only see its own datasets. No system is perfectly secure, and we cannot promise that a breach will never happen.</p>
+<p>Passwords are stored as salted PBKDF2 hashes, never in plain text. API keys and share-link tokens are stored as SHA-256 hashes. The site is served over HTTPS and plain-HTTP requests to the public address redirect to HTTPS. The session cookie is marked Secure and HttpOnly, forms are protected against cross-site request forgery, and each account can only see its own datasets. No system is perfectly secure, and we cannot promise that a breach will never happen.</p>
+
+<h2>Contact</h2>
+<p>DataWatch does not have a business contact address yet. Until one exists, questions and reports go through the public issue tracker at <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">github.com/Merolearns/datawatch/issues</a>. Do not post private data, API keys, or share links in a public issue.</p>
 
 <h2>Changes</h2>
 <p>This notice will change as the product changes. The version on this page is the current one.</p>
