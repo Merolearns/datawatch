@@ -207,9 +207,10 @@ state and assume the single Gunicorn worker. There is no email delivery.
 
 ```bash
 python -m pytest tests/ -q
+ruff check --select F .
 ```
 
-The 382 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 456 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -236,6 +237,7 @@ monitor.py        shared run execution, alert checks, scheduler thread
 store.py          SQLite persistence (datasets, versions, runs, violations, schedules, alerts, audit log)
 trust.py          contract edit/clone/delete, retention, account, and legal routes
 recurring.py      account page, API keys, ingest API, recurring settings, share links
+events.py         first-party measurement, pilot records, weekly funnel report
 netguard.py       outbound HTTPS guard: URL checks, public-IP pinning (stdlib only)
 auth.py           PBKDF2 password hashing
 charts.py         SVG score-trend chart
@@ -244,3 +246,100 @@ static/style.css  dark amber/teal theme
 data/             bundled clean/dirty order samples + generator
 tests/            pytest suite
 ```
+
+## First-party measurement
+
+The suite includes 74 measurement tests in `tests/test_measurement.py`.
+
+`events.py` owns the event schema, strict property allowlists, buckets,
+request context, retention, pilot records, and weekly reporting. There is no
+third-party analytics. Public measurement surfaces use a random ID inside the
+existing Flask session cookie; events store only its SHA-256 hash. No second
+cookie is added. Health, static, API, and scheduler requests do not create an
+anonymous ID. Account events use the account's organic/pilot source snapshot.
+
+Events cover checker views, successful and failed checks, actual download
+click beacons, successful signup, saved contracts, second contracts, contract
+runs, repeat-3, share creation and opens, inserted alerts, pilot stage changes,
+stated prices, and recorded pilot payments. Counts, scores, delivery indexes,
+and elapsed days are bucketed in events. Properties cannot include file or
+header names, cell values, violation messages, usernames, emails, raw referrer
+URLs, share tokens, keys, or source/webhook URLs. Campaign sources are restricted
+to `google`, `bing`, `duckduckgo`, `linkedin`, `facebook`, `twitter`, `x`,
+`reddit`, `newsletter`, `pilot`, and `organic`; other values are dropped.
+
+Checker observation uses Flask's render signal and keeps only bucketed
+results and classified failures. The result response adds a click listener to
+existing download buttons. Its same-origin POST to `/measurement/download`
+requires the normal CSRF token, a completed check in the last 30 minutes,
+a matching template slug, a valid download kind, and fewer than 60 beacons
+in the session's rolling hour. Result renders do not count as downloads.
+Measurement hook failures log only the error type and preserve the response.
+Product-write events commit atomically with the product write on success; a
+measurement failure rolls back only its savepoint, never the product write.
+Account deletion anonymization stays atomic with the deletion.
+
+First and second contract milestones are lifetime account milestones, even
+after dataset deletion. A delivery is a distinct UTC calendar day with a
+client-originated run on one contract: manual upload, API ingest, or fetched
+file. Scheduled re-checks of the stored file emit a run event but never
+advance the delivery counter or repeat-3. Legacy contracts backfill delivery
+counters and the repeat-3 marker from existing client-originated run dates;
+no backdated repeat-3 event is emitted. Small per-contract counters and a repeat-3 marker survive
+run/event retention so a lifetime milestone cannot fire twice. Checker save
+origin and the latest known slug survive pending signup/login in the session;
+missing slugs remain null. A forwarded report is an open from a non-owner
+session, so a logged-out owner also counts as non-owner. Share opens attribute
+to the report owner without linking the viewer's anonymous identity to them.
+
+Run the same text report from the CLI or the admin-only, escaped HTML route:
+`GET /admin/measurement?week=2026-12-07`. Logged-out users and non-admins get
+404; reports use `Cache-Control: no-store`. Admin is a database flag set only
+by CLI. Weeks normalize to Monday 00:00 UTC and compare with the previous
+week. Funnel steps count distinct linked actors, split organic/pilot; they
+are weekly activity, not a strict signup cohort. Later steps may exceed
+earlier ones. Template totals count events. Pilot delivery and forwarding
+criteria come from retained events, while labels, hand-fixes, price answers,
+and notes come from internal pilot records. Stage comparisons use stage-change
+events; the separate current-stage summary reflects current records. Support
+questions are not tracked. MRR is unavailable until billing exists; recorded
+paid pilot amounts are shown separately in cents.
+
+Examples, using the existing local database:
+
+```bash
+python -m events report --db data/datawatch.db --week 2026-12-07 --save-snapshot
+python -m events prune --db data/datawatch.db
+python -m events set-source --db data/datawatch.db --user-id 12 --source pilot
+python -m events set-source --db data/datawatch.db --user-id 12 --source pilot --backfill
+python -m events set-admin --db data/datawatch.db --user-id 12
+python -m events set-admin --db data/datawatch.db --user-id 12 --revoke
+python -m events pilot-upsert --db data/datawatch.db --user-id 12 --label 'Pilot 12' --stage activated --hand-fixes 'Mapping needs review'
+python -m events pilot-upsert --db data/datawatch.db --user-id 12 --label 'Pilot 12' --stage priced --stated-price-cents 2900 --price-response stated
+python -m events pilot-upsert --db data/datawatch.db --user-id 12 --label 'Pilot 12' --stage paid --paid-amount-cents 2900
+python -m events pilot-upsert --db data/datawatch.db --pilot-id 4 --label 'Pilot 12' --stage repeat
+python -m events set-decision --db data/datawatch.db --week 2026-12-07 --decision 'No change: await repeat deliveries.'
+```
+
+`set-source` and `set-admin` also accept `--username` instead of `--user-id`.
+Without backfill, a source change affects future events only. Backfill also
+updates anonymous events linked through signup. A pilot with no account can
+be recorded without `--user-id`; a unique matching unlinked label updates
+that record, and `--pilot-id` updates a specific record when labels repeat. Labels and notes are internal administrative data and never
+become event properties. Stage and price events fire only when
+recorded values change; the paid-pilot event fires on the first positive
+paid amount. Exact stated and paid cents stay in the pilot record; price and
+paid events carry only an amount bucket. No billing, outreach, or payment processing occurs.
+A decision is shown only when explicitly recorded.
+
+Raw events expire after 13 calendar months, with calendar-day clamping.
+Pruning runs on CLI operations and once per app instance on a public
+measurement request. Saved weekly aggregates and decisions remain indefinitely.
+Save snapshots regularly before raw retention expires. Historical reports
+outside raw retention show saved aggregate snapshots, or explicitly unavailable
+counts when no snapshot exists. Snapshots preserve aggregate metrics rather
+than pilot notes or identities. Dataset deletion nulls event
+contract links. Account deletion anonymizes account and linked pre-signup
+history and removes identifying pilot fields; stage and price totals remain.
+Account exports include measurement source, bucketed events, and pilot data,
+without anonymous hashes or credential/token hashes.

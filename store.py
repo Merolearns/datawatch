@@ -6,6 +6,8 @@ import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+import events
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -104,6 +106,7 @@ def init_db(db_path) -> None:
         _normalize_existing_usernames(conn)
         _migrate_trust(conn)
         _init_recurring(conn)
+        events.init_schema(conn)
 
 
 log = logging.getLogger(__name__)
@@ -356,7 +359,7 @@ def get_user(db_path, username):
     username = normalize_identity(username)
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch"
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin"
             " FROM users WHERE username = ?",
             (username,),
         ).fetchone()
@@ -366,7 +369,7 @@ def get_user(db_path, username):
 def get_user_by_id(db_path, user_id):
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch"
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin"
             " FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
@@ -412,11 +415,16 @@ def _insert_dataset(
         column_count=len(contract.get("columns", [])),
         **metadata,
     )
+    with events.isolated(conn):
+        events.contract_saved(
+            conn, user_id, dataset_id, clone=event_type == "contract_cloned"
+        )
     return dataset_id
 
 
 def create_dataset(db_path, user_id, name, contract) -> int:
     with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         return _insert_dataset(
             conn, user_id, name, contract, user_id, "contract_created"
         )
@@ -614,6 +622,11 @@ def save_run(
                 ),
             )
 
+        timestamp = conn.execute(
+            "SELECT created_at FROM runs WHERE id=?", (run_id,)
+        ).fetchone()[0]
+        with events.isolated(conn):
+            events.contract_run(conn, dataset_id, result, source, timestamp)
         if on_save is not None:
             on_save(conn, run_id, result)
         return run_id
@@ -834,6 +847,13 @@ def create_alert(db_path, dataset_id, run_id, rule, message, dedupe_key=None):
             if dedupe_key is None:
                 raise
             return None
+        with events.isolated(conn):
+            events.record(
+                conn,
+                "alert_fired",
+                {"rule_kind": rule if rule in events.ENUMS["rule_kind"] else "other"},
+                dataset_id=dataset_id,
+            )
         return cur.lastrowid
 
 
@@ -1021,6 +1041,11 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
 
 
 def _delete_dataset_rows(conn, dataset_id):
+    with events.isolated(conn):
+        conn.execute(
+            "UPDATE measurement_events SET dataset_id=NULL WHERE dataset_id=?",
+            (dataset_id,),
+        )
     run_ids = "SELECT id FROM runs WHERE dataset_id = ?"
     conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
     conn.execute(f"DELETE FROM share_links WHERE run_id IN ({run_ids})", (dataset_id,))
@@ -1309,7 +1334,8 @@ def export_account(db_path, user_id):
     stored CSV text. Scoped to user_id by construction."""
     with _connect(db_path) as conn:
         user = conn.execute(
-            "SELECT id, username, created_at FROM users WHERE id = ?", (user_id,)
+            "SELECT id, username, created_at, measurement_source FROM users WHERE id = ?",
+            (user_id,),
         ).fetchone()
         if user is None:
             return None
@@ -1399,7 +1425,10 @@ def export_account(db_path, user_id):
                 (user_id,),
             )
         ]
+        measurement_events, pilot_record = events.export(conn, user_id)
     return {
+        "measurement_events": measurement_events,
+        "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),
         "workspace": dict(workspace) if workspace else None,
@@ -1439,6 +1468,7 @@ def delete_account(db_path, user_id) -> bool:
             "UPDATE audit_log SET actor_user_id = NULL WHERE actor_user_id = ?",
             (user_id,),
         )
+        events.anonymize_account(conn, user_id)
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         _audit(
             conn,
@@ -1457,6 +1487,8 @@ def get_personal_workspace(db_path, user_id):
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
+
+
 def authenticate_api_key(db_path, raw_key):
     """Returns {id, user_id} for a live key, else None. Revoked never match."""
     if not raw_key:
@@ -1484,6 +1516,24 @@ def create_share_link(db_path, run_id, raw_token, expires_at) -> int:
             " VALUES (?, ?, ?, ?)",
             (run_id, _token_key(raw_token), _utc_now(), expires_at),
         )
+        with events.isolated(conn):
+            row = conn.execute(
+                "SELECT dataset_id FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row:
+                days = round(
+                    (
+                        datetime.fromisoformat(expires_at)
+                        - datetime.fromisoformat(_utc_now())
+                    ).total_seconds()
+                    / 86400
+                )
+                events.record(
+                    conn,
+                    "share_link_created",
+                    {"expiry_days": str(days) if days in (1, 7, 30, 90) else "other"},
+                    dataset_id=row[0],
+                )
         return cur.lastrowid
 
 
@@ -1527,6 +1577,24 @@ def get_active_share_link(db_path, raw_token, now_iso=None):
 
 def record_share_open(db_path, link_id):
     with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT s.open_count,r.dataset_id,d.user_id FROM share_links s JOIN runs r ON r.id=s.run_id JOIN datasets d ON d.id=r.dataset_id WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>?",
+            (link_id, _utc_now()),
+        ).fetchone()
+        if row is None:
+            return
+        viewer = events.context.get().get("viewer_user_id")
+        with events.isolated(conn):
+            events.record(
+                conn,
+                "share_link_opened",
+                {
+                    "open_kind": "first" if row["open_count"] == 0 else "repeat",
+                    "viewer_kind": "owner" if viewer == row["user_id"] else "non_owner",
+                },
+                dataset_id=row["dataset_id"],
+            )
         conn.execute(
             "UPDATE share_links SET open_count = open_count + 1, last_opened_at = ?"
             " WHERE id = ?",
