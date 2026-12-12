@@ -368,19 +368,31 @@ def _measurement_hooks(app):
             user = store.get_user_by_id(app.config["DB_PATH"], session["user_id"])
             ctx["source"] = user["measurement_source"] if user else "organic"
         if request.endpoint == "dataset_new":
-            ctx["origin"] = (
-                "inferred"
-                if request.method == "POST"
+            if (
+                request.method == "POST"
+                and request.form.get("contract_origin") == "template"
+                and request.form.get("template_slug") in checker.TEMPLATES
+            ):
+                ctx["origin"] = "template"
+                ctx["template_slug"] = request.form.get("template_slug")
+            elif (
+                request.method == "POST"
                 and request.form.get("contract_origin") == "inferred"
-                else "manual"
-            )
+            ):
+                ctx["origin"] = "inferred"
+            else:
+                ctx["origin"] = "manual"
         if request.endpoint == "dataset_edit":
             ctx["origin"] = "manual"
         if request.endpoint == "checker.save" or (
             request.endpoint in ("register", "login")
             and session.get("pending_contract_token")
         ):
-            slug = session.get("measurement_last_slug")
+            slug = (
+                events.slug(request.form.get("template"))
+                if request.endpoint == "checker.save"
+                else None
+            ) or session.get("measurement_last_slug")
             ctx["template_slug"] = slug
             ctx["origin"] = (
                 "template"
@@ -427,6 +439,8 @@ def _measurement_hooks(app):
                     template_slug=template_slug,
                     file_type=ext[1:] if ext in (".csv", ".xlsx") else "unknown",
                 )
+                if context.get("suggestion_slug"):
+                    g.measurement_suggestion = context["suggestion_slug"]
             elif context.get("error"):
                 message = context["error"].lower()
                 failure = "other"
@@ -520,6 +534,11 @@ def _measurement_hooks(app):
                 completed = g.get("measurement_completed")
                 if completed and response.status_code == 200:
                     safe_emit("checker_run_completed", completed)
+                    if g.get("measurement_suggestion"):
+                        safe_emit(
+                            "checker_template_suggested",
+                            {"template_slug": g.measurement_suggestion},
+                        )
                     session["measurement_last_slug"] = completed["template_slug"]
                     session["measurement_run_at"] = time.time()
                     # Reuse the result form's CSRF token. This adds no new cookie.
@@ -1000,6 +1019,20 @@ def create_app(db_path=None):
         session.clear()
         return redirect(url_for("login"))
 
+    def _template_draft(slug):
+        tpl = checker.TEMPLATES.get(slug)
+        if tpl is None:
+            return None
+        return {
+            "slug": slug,
+            "name": tpl["name"],
+            "vendor": tpl["vendor"],
+            "source": tpl["source"],
+            "summary": tpl["summary"],
+            "columns": len(tpl["columns"]),
+            "has_custom_checks": bool(tpl.get("checks")),
+        }
+
     def _render_dataset_new(
         error=None,
         prefill=None,
@@ -1008,6 +1041,7 @@ def create_app(db_path=None):
         contract_origin="manual",
         inference_name="",
         inference_text="",
+        template_slug="",
         status=200,
     ):
         return render_template(
@@ -1019,6 +1053,9 @@ def create_app(db_path=None):
             contract_origin=contract_origin,
             inference_name=inference_name,
             inference_text=inference_text,
+            templates=checker.TEMPLATES,
+            template_slug=template_slug,
+            template_draft=_template_draft(template_slug),
         ), status
 
     @app.post("/datasets/new/infer")
@@ -1118,13 +1155,47 @@ def create_app(db_path=None):
     @login_required
     def dataset_new():
         if request.method == "GET":
-            return _render_dataset_new()
+            slug = request.args.get("template", "")
+            if not slug:
+                return _render_dataset_new()
+            contract = checker.template_contract(slug)
+            if contract is None:
+                return _render_dataset_new(
+                    error="That template does not exist. Pick one from the list.",
+                    status=400,
+                )
+            if (
+                len(store.list_datasets(db_path, session["user_id"]))
+                >= store.MAX_DATASETS_PER_ACCOUNT
+            ):
+                return _render_dataset_new(
+                    error=(
+                        "Dataset limit reached "
+                        f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                        "beta). Delete a dataset you no longer need, then try "
+                        "again."
+                    ),
+                    status=400,
+                )
+            return _render_dataset_new(
+                prefill=contract["columns"],
+                dataset_name=contract["name"],
+                contract_origin="template",
+                template_slug=slug,
+            )
 
-        contract_origin = (
-            "inferred"
-            if request.form.get("contract_origin") == "inferred"
-            else "manual"
-        )
+        template_slug = request.form.get("template_slug", "")
+        if (
+            request.form.get("contract_origin") == "template"
+            and template_slug in checker.TEMPLATES
+        ):
+            contract_origin = "template"
+        elif request.form.get("contract_origin") == "inferred":
+            contract_origin = "inferred"
+            template_slug = ""
+        else:
+            contract_origin = "manual"
+            template_slug = ""
         contract, error = _parse_contract_form(request.form)
         dataset_name = (
             request.form.get("dataset_name", "").strip()[:engine.MAX_NAME]
@@ -1136,6 +1207,7 @@ def create_app(db_path=None):
                 prefill=_builder_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
+                template_slug=template_slug,
             )
 
         if not contract["columns"]:
@@ -1144,6 +1216,7 @@ def create_app(db_path=None):
                 prefill=_builder_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
+                template_slug=template_slug,
             )
 
         try:
@@ -1156,6 +1229,7 @@ def create_app(db_path=None):
                 prefill=contract["columns"],
                 dataset_name=contract["name"],
                 contract_origin=contract_origin,
+                template_slug=template_slug,
                 status=400,
             )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))

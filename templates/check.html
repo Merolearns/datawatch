@@ -44,6 +44,36 @@
         </tbody>
       </table>
     </section>
+    <section class="panel" aria-labelledby="recurring">
+      <h2 id="recurring">Get this file every week?</h2>
+      <p>
+        Save this template as a recurring contract, then check each delivery
+        against it: upload it, fetch it from a URL on a schedule, re-check
+        the latest file on a schedule, or send it through the API.
+      </p>
+      <p class="muted small">
+        The saved contract includes every documented column above. A column
+        missing from a delivery counts as an error, so edit the contract
+        after saving to remove columns your deliveries do not include.
+        {% if tpl.checks %}The vendor-specific cross-row checks on this page
+        are not part of a saved contract; the column rules are.{% endif %}
+        Saving stores the contract (column names and rules), never your rows.
+        {% if not session.user_id %}You will create a free account first; until
+        then the contract is held on our server for up to 30 minutes, then
+        deleted.{% endif %}
+      </p>
+      <form method="post" action="{{ url_for('checker.save') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="contract" value="{{ save_json }}">
+        <input type="hidden" name="template" value="{{ slug }}">
+        <button type="submit" class="btn btn-primary">Save as recurring contract</button>
+      </form>
+      <p class="muted small">
+        Prefer to review and trim the columns first?
+        <a href="/datasets/new?template={{ slug }}">Start from this template in the contract builder</a>
+        (needs an account).
+      </p>
+    </section>
   {% else %}
     <section aria-labelledby="tpls">
       <h2 id="tpls">Vendor templates</h2>

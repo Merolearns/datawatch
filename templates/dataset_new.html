@@ -8,11 +8,57 @@
 <p class="muted">Saving creates contract version {{ (edit_dataset.current_contract_version_no or 0) + 1 }}. Earlier versions and the runs pinned to them stay as they are. <a href="/datasets/{{ edit_dataset.id }}">Cancel</a></p>
 {% else %}
 <h1>New dataset</h1>
-<p class="muted">Start from a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
+<p class="muted">Start from a vendor template or a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
 {% endif %}
 
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
+{% endif %}
+
+{% if not edit_dataset %}
+<section class="panel onboarding-panel" id="from-template" aria-labelledby="from-template-heading">
+  <h2 id="from-template-heading">Start from a vendor template</h2>
+  <p>
+    Pick the import format you receive every week. The builder below fills
+    with that template's documented columns and rules for your review.
+    Nothing is saved until you confirm the contract.
+  </p>
+  <form method="get" action="/datasets/new" class="check-form">
+    <div class="field">
+      <label for="template_pick">Vendor template</label>
+      <select id="template_pick" name="template">
+        {% for key, t in templates.items() %}
+        <option value="{{ key }}"{% if key == template_slug %} selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn">Use this template</button>
+  </form>
+</section>
+
+{% if template_draft %}
+<section class="note draft-panel" aria-labelledby="template-draft-heading">
+  <h2 id="template-draft-heading">{{ template_draft.name }} draft to review</h2>
+  <p>
+    {{ template_draft.summary }} The builder below holds all
+    {{ template_draft.columns }} documented columns, based on
+    <a href="{{ template_draft.source }}" rel="noopener">{{ template_draft.vendor }}'s documentation</a>.
+  </p>
+  <p>
+    <strong>Nothing has been saved yet.</strong> Remove any column your
+    deliveries do not include: a contract column missing from a delivery
+    counts as an error. Edit any rule that does not fit, then save the
+    reviewed contract.
+  </p>
+  {% if template_draft.has_custom_checks %}
+  <p>
+    The free {{ template_draft.name }} checker also runs vendor-specific
+    cross-row checks. Those checks are not part of a saved contract; the
+    saved contract keeps the column rules below.
+  </p>
+  {% endif %}
+</section>
+{% endif %}
 {% endif %}
 
 {% if not edit_dataset %}
@@ -91,13 +137,14 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if not edit_dataset %}
   <input type="hidden" name="contract_origin" value="{{ contract_origin or 'manual' }}">
+  <input type="hidden" name="template_slug" value="{{ template_slug or '' }}">
   {% endif %}
   <div class="field">
     <label for="dataset_name">Dataset name</label>
     <input type="text" id="dataset_name" name="dataset_name" maxlength="120" value="{{ dataset_name or '' }}">
   </div>
 
-  <h2>{% if draft %}Review columns{% else %}Columns{% endif %}</h2>
+  <h2>{% if draft or template_draft %}Review columns{% else %}Columns{% endif %}</h2>
   <div id="columns">
     {% for col in prefill %}
     <div class="col-row">

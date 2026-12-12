@@ -1315,6 +1315,91 @@ TEMPLATES = {
         ],
     },
 }
+def template_contract(slug):
+    """A fresh copy of a template's full column contract, or None.
+
+    This is the column-rule contract only. A template's cross-row checks
+    (journal balance, variant rows, and similar vendor rules) run in the
+    free checker and are not part of a saved recurring contract.
+    """
+    tpl = TEMPLATES.get(slug)
+    if tpl is None:
+        return None
+    return {
+        "name": tpl["name"],
+        "columns": [dict(column) for column in tpl["columns"]],
+    }
+
+
+# Klaviyo has no single must-have column: any one identifier column will
+# do, matching the template's own import rule.
+_SUGGESTION_IDENTIFIERS = {
+    "klaviyo-list": {"email", "email address", "phone number", "external id"},
+}
+_SUGGESTION_MIN_MATCHED = 4
+_SUGGESTION_MIN_FILE_COVERAGE = 0.6
+
+
+def suggest_template(header):
+    """Suggest a vendor template from file headers, or return None.
+
+    Conservative, headers only, exact case-insensitive name matches (the
+    same matching the template check itself uses). A template is
+    suggested only when all of these hold:
+
+    - every must-have column is present (Klaviyo: at least one
+      identifier column instead),
+    - at least 4 headers match the template,
+    - at least 60% of the file's headers match the template, so most of
+      the file is explained by it,
+    - the match is distinctive: at least one matched column belongs to
+      no other template, or the template matches at least 2 more
+      headers than every other template.
+
+    Generic contact files (email, first name, last name, phone) match
+    several templates equally and get no suggestion. Returns
+    (slug, matched_count, header_count).
+    """
+    headers = {
+        h.strip().strip("\ufeff").strip().casefold()
+        for h in header
+        if h and h.strip().strip("\ufeff").strip()
+    }
+    if len(headers) < _SUGGESTION_MIN_MATCHED:
+        return None
+    column_owners = collections.Counter()
+    for tpl in TEMPLATES.values():
+        for column in tpl["columns"]:
+            column_owners[column["name"].casefold()] += 1
+    scored = []
+    for slug, tpl in TEMPLATES.items():
+        names = {c["name"].casefold() for c in tpl["columns"]}
+        matched = headers & names
+        must_have = {name.casefold() for name in tpl["must_have"]}
+        identifiers = _SUGGESTION_IDENTIFIERS.get(slug)
+        must_ok = (
+            bool(headers & identifiers)
+            if identifiers
+            else must_have <= headers
+        )
+        distinctive = sum(
+            1 for name in matched if column_owners[name] == 1
+        )
+        scored.append((slug, len(matched), distinctive, must_ok))
+    scored.sort(key=lambda item: (item[1], item[2]), reverse=True)
+    slug, matched, distinctive, must_ok = scored[0]
+    second_matched = scored[1][1] if len(scored) > 1 else 0
+    if not must_ok or matched < _SUGGESTION_MIN_MATCHED:
+        return None
+    if matched / len(headers) < _SUGGESTION_MIN_FILE_COVERAGE:
+        return None
+    if distinctive < 1 and matched - second_matched < 2:
+        return None
+    if matched == second_matched and distinctive <= scored[1][2]:
+        return None
+    return slug, matched, len(headers)
+
+
 TEMPLATE_PATTERNS = {
     c["pattern"] for t in TEMPLATES.values() for c in t["columns"] if c["pattern"]
 }
@@ -1700,6 +1785,7 @@ def _form_page(template_name, slug=None, error=None, status=200):
         tpl=tpl,
         error=error,
         max_rows=MAX_ROWS,
+        save_json=json.dumps(_compact(template_contract(slug))) if tpl else None,
     ), status
 
 
@@ -1812,6 +1898,7 @@ def _check_upload(page, slug):
         contract, result, info = run_check(slug, filename, header, rows)
     except ValueError as exc:
         return _form_page(page, slug, str(exc), 400)
+    suggestion = suggest_template(header) if slug is None else None
     bad = result["bad_rows"]
     payload = {
         "header": header,
@@ -1828,6 +1915,7 @@ def _check_upload(page, slug):
         "check_result.html",
         templates=TEMPLATES,
         tpl=TEMPLATES.get(slug),
+        slug=slug,
         filename=filename,
         result=result,
         contract=contract,
@@ -1837,6 +1925,10 @@ def _check_upload(page, slug):
         payload=payload,
         bad_count=len(bad),
         shown=result["violations"][:200],
+        suggestion_slug=suggestion[0] if suggestion else None,
+        suggestion_tpl=TEMPLATES[suggestion[0]] if suggestion else None,
+        suggestion_matched=suggestion[1] if suggestion else 0,
+        suggestion_headers=suggestion[2] if suggestion else 0,
     )
 
 
@@ -1861,6 +1953,10 @@ def save():
         contract = None
     if contract is None:
         return redirect(url_for("checker.check"))
+    form_slug = request.form.get("template", "")
+    if form_slug in TEMPLATES or form_slug == "inferred":
+        session["measurement_last_slug"] = form_slug
+        session["measurement_template_slug"] = form_slug
     db_path = current_app.config["DB_PATH"]
     if session.get("user_id"):
         try:

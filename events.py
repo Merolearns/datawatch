@@ -66,6 +66,7 @@ SCHEMA = {
     ),
     "checker_run_failed": ("template_slug", "failure_class"),
     "checker_download": ("kind", "template_slug"),
+    "checker_template_suggested": ("template_slug",),
     "signup_completed": ("signup_source", "template_slug"),
     "contract_saved": (
         "is_first_contract",
@@ -885,6 +886,7 @@ def report(conn, week=None, save_snapshot=False):
         ("signups", "signup_completed"),
         ("first contracts", "contract_saved"),
         ("inferred contract drafts", "contract_draft_inferred"),
+        ("template suggestions", "checker_template_suggested"),
         ("sample datasets", "sample_dataset_created"),
     ]
     headline_types = {typ for _label, typ in headlines}

@@ -13,10 +13,23 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   Klaviyo, Square, Gusto) or a contract inferred from the file. Rows are
   checked in memory and not stored; clean, bad, and violation downloads
   are built in the browser. Saving the contract is where signup happens.
+  When an inferred check's headers strongly match a vendor template (all
+  must-have columns present, at least 4 matching headers, at least 60% of
+  the file's headers explained, and a distinctive column or a clear margin
+  over every other template), the result suggests that template checker.
+  Generic contact files match several templates equally and get no
+  suggestion. Template pages can save the full template contract as a
+  recurring contract through the same claim flow.
 - **Contract builder** — define columns with a type (`string`, `integer`,
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
   regex pattern, and allowed values. Duplicate column names, bad numbers,
   and invalid regexes are rejected in the form.
+- **Template contracts** - dataset creation offers all 14 vendor templates;
+  picking one prefills the builder with the documented columns for review,
+  and nothing is saved until the user confirms. A saved template contract
+  keeps the column rules only; the free checker's vendor cross-row checks
+  do not carry over, and columns the deliveries do not include should be
+  removed in review because a missing contract column counts as an error.
 - **Onboarding** - a new account gets a three-step guided start, a clearly
   labeled fictional sample bookkeeping dataset with a first run and alert,
   and a start-from-a-good-file flow. Uploaded or pasted sample rows are
@@ -385,7 +398,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 601 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 633 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -413,7 +426,9 @@ delivery path plus run diffs (upload, ingest, and URL fetch parsing
 caps, corrupt-workbook refusal, and diff math on run pairs), and
 onboarding (guided first run, sample lifecycle and measurement exclusion,
 conservative contract inference, authenticated parsing caps, preserved
-builder edits, and empty states).
+builder edits, and empty states), and template contracts (picker prefill
+and save, suggestion match and no-match matrix, template-page save
+through registration).
 
 ## Project layout
 
@@ -450,8 +465,9 @@ existing Flask session cookie; events store only its SHA-256 hash. No second
 cookie is added. Health, static, API, and scheduler requests do not create an
 anonymous ID. Account events use the account's organic/pilot source snapshot.
 
-Events cover checker views, successful and failed checks, actual download
-click beacons, successful signup, inferred contract drafts, sample dataset
+Events cover checker views, successful and failed checks, template
+suggestions, actual download click beacons, successful signup, inferred
+contract drafts, sample dataset
 creation, saved contracts, second contracts, contract runs, repeat-3, share
 creation and opens, inserted alerts, pilot stage changes, stated prices, and
 recorded pilot payments. Sample contracts, runs, alerts, and share links do
