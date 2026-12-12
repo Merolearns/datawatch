@@ -209,7 +209,7 @@ state and assume the single Gunicorn worker. There is no email delivery.
 python -m pytest tests/ -q
 ```
 
-The 359 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 382 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -222,7 +222,9 @@ password change, export, account deletion, legal pages, and https public
 URLs), and recurring delivery (the outbound URL guard with private and
 metadata addresses, redirects, size and content type limits, IP pinning,
 API keys and ingest, share links and downloads, freshness and row count
-alerts, and webhook delivery).
+alerts, and webhook delivery), and the free checker template pages for
+Shopify, HubSpot, QuickBooks, Salesforce, Mailchimp, WooCommerce, Xero,
+NetSuite, Klaviyo, Square, and Gusto imports.
 
 ## Project layout
 

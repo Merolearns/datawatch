@@ -142,6 +142,17 @@ def test_xlsx_check_end_to_end(client):
         ("shopify-products", "Shopify product import"),
         ("hubspot-contacts", "HubSpot contacts import"),
         ("quickbooks-journal", "QuickBooks Online journal import"),
+        ("salesforce-contacts", "Salesforce contacts import"),
+        ("salesforce-leads", "Salesforce leads import"),
+        ("mailchimp-audience", "Mailchimp audience import"),
+        ("woocommerce-products", "WooCommerce product import"),
+        ("xero-manual-journals", "Xero manual journal import"),
+        ("quickbooks-customers", "QuickBooks Online customers import"),
+        ("quickbooks-vendors", "QuickBooks Online vendors import"),
+        ("netsuite-journal", "NetSuite journal entry import"),
+        ("klaviyo-list", "Klaviyo list import"),
+        ("square-items", "Square item library import"),
+        ("gusto-team-members", "Gusto team member import"),
     ],
 )
 def test_template_pages_render(client, slug, title):
@@ -218,6 +229,197 @@ def test_quickbooks_line_rule():
         ]
     )
     assert [v["row"] for v in out if v["rule"] == "journal_line"] == [1, 2, 3]
+
+
+NEW_TEMPLATE_SLUGS = [
+    "salesforce-contacts",
+    "salesforce-leads",
+    "mailchimp-audience",
+    "woocommerce-products",
+    "xero-manual-journals",
+    "quickbooks-customers",
+    "quickbooks-vendors",
+    "netsuite-journal",
+    "klaviyo-list",
+    "square-items",
+    "gusto-team-members",
+]
+
+
+def found_rules(resp):
+    return {(v[0], v[1], v[2]) for v in payload(resp)["violations"]}
+
+
+def test_salesforce_contacts_rules(client):
+    csv_text = (
+        "Last Name,Contact Full Name,First Name,E-mail Address,Email Opt Out\n"
+        "Smith,Ana Smith,Ana,ana@x.com,1\n"
+        ",,,ana@x.com,yes\n"
+    )
+    resp = check(client, csv_text, template="salesforce-contacts")
+    found = found_rules(resp)
+    assert (1, "Contact Full Name", "salesforce_full_name") in found
+    assert (2, "Last Name", "required") in found
+    assert (2, "E-mail Address", "unique") not in found
+    assert (2, "Email Opt Out", "allowed") in found
+
+
+def test_salesforce_leads_rules(client):
+    csv_text = (
+        "Company,Last Name,Lead Status,Email,Full Name,First Name\n"
+        "Acme,Smith,,ana@x.com,Ana Smith,Ana\n"
+        ",Jones,New,ana@x.com,,\n"
+    )
+    resp = check(client, csv_text, template="salesforce-leads")
+    found = found_rules(resp)
+    assert (1, "Lead Status", "required") in found
+    assert (1, "Full Name", "salesforce_full_name") in found
+    assert (2, "Company", "required") in found
+    assert (2, "Email", "unique") not in found
+
+
+def test_mailchimp_rules(client):
+    csv_text = (
+        "Email Address,First Name\n"
+        "ana@x.com,Ana\n"
+        "ana@x.com,Ana Again\n"
+        "noreply@x.com,Robot\n"
+        "not-an-email,Bad\n"
+    )
+    resp = check(client, csv_text, template="mailchimp-audience")
+    found = found_rules(resp)
+    assert (2, "Email Address", "unique") in found
+    assert (3, "Email Address", "mailchimp_role_address") in found
+    assert (4, "Email Address", "type") in found
+
+
+def test_woocommerce_rules(client):
+    csv_text = (
+        "Name,Type,SKU,Parent,Regular price,Visibility in catalog,Stock\n"
+        "Shirt,simple,SH-1,,20,visible,5\n"
+        "Shirt Blue,variation,SH-1,,22,visible,parent\n"
+        ",bogus,SH-2,,-1,everywhere,many\n"
+        "Shirt Green,variation,,SH-1,22,visible,3\n"
+    )
+    resp = check(client, csv_text, template="woocommerce-products")
+    found = found_rules(resp)
+    assert (2, "SKU", "unique") in found
+    assert (2, "Parent", "woocommerce_variation") in found
+    assert (3, "Name", "required") in found
+    assert (3, "Type", "woocommerce_type") in found
+    assert (3, "Regular price", "range") in found
+    assert (3, "Visibility in catalog", "allowed") in found
+    assert (3, "Stock", "woocommerce_stock") in found
+    assert (4, "Parent", "woocommerce_variation") not in found
+
+
+def test_xero_rules(client):
+    csv_text = (
+        "Narration,Date,AccountCode,Amount,TrackingName1,TrackingOption1\n"
+        "June close,Jun 30 2026,200,100,Region,\n"
+        ",,400,-90,,\n"
+        "Bad date,2026-06-30,200,10,,\n"
+        ",,400,-10,,\n"
+    )
+    resp = check(client, csv_text, template="xero-manual-journals")
+    found = found_rules(resp)
+    assert (1, "Amount", "xero_balance") in found
+    assert (1, "TrackingName1", "xero_tracking_pair") in found
+    assert (3, "Date", "xero_date") in found
+    assert (3, "Amount", "xero_balance") not in found
+
+
+def test_quickbooks_customers_rules(client):
+    csv_text = (
+        "Customer,Email\n"
+        "Acme: West,ana@x.com\n"
+        "Acme: West,not-an-email\n"
+    )
+    resp = check(client, csv_text, template="quickbooks-customers")
+    found = found_rules(resp)
+    assert (1, "Customer", "quickbooks_name_chars") in found
+    assert (2, "Customer", "unique") in found
+    assert (2, "Email", "type") in found
+
+
+def test_quickbooks_vendors_rules(client):
+    long_name = "V" * 101
+    csv_text = f'Vendor,Email\n"{long_name}",ana@x.com\n,ana@x.com\n'
+    resp = check(client, csv_text, template="quickbooks-vendors")
+    found = found_rules(resp)
+    assert (1, "Vendor", "quickbooks_name_length") in found
+    assert (2, "Vendor", "required") in found
+
+
+def test_netsuite_rules(client):
+    csv_text = (
+        "External ID,Account,Debit,Credit\n"
+        "10008,1000 Checking,100,-\n"
+        "10008,1006 Petty Cash,-,90\n"
+        "10009,1000 Checking,50,50\n"
+    )
+    resp = check(client, csv_text, template="netsuite-journal")
+    found = found_rules(resp)
+    assert (1, "Debit", "netsuite_balance") in found
+    assert (3, "Debit", "netsuite_line") in found
+    assert (3, "Account", "netsuite_entry_lines") in found
+
+
+def test_klaviyo_rules(client):
+    csv_text = (
+        "Email,Phone Number,Email Marketing Consent,"
+        "Email Marketing Consent Timestamp\n"
+        "ana@x.com,,Subscribed,2026-01-01 10:00:00\n"
+        "ana@x.com,,Maybe,1980-01-01\n"
+        ",,Subscribed,\n"
+    )
+    resp = check(client, csv_text, template="klaviyo-list")
+    found = found_rules(resp)
+    assert (2, "Email", "klaviyo_duplicate") in found
+    assert (2, "Email Marketing Consent", "klaviyo_consent") in found
+    assert (
+        2,
+        "Email Marketing Consent Timestamp",
+        "klaviyo_consent_timestamp",
+    ) in found
+    assert (3, "Email", "klaviyo_identifier") in found
+    assert (3, "Email Marketing Consent", "klaviyo_consent_identifier") in found
+
+
+def test_klaviyo_missing_identifier_column(client):
+    resp = check(client, "First Name\nAna\n", template="klaviyo-list")
+    assert "klaviyo_identifier" in rules(resp)
+
+
+def test_square_rules(client):
+    csv_text = (
+        "Token,Item Name,Variation Name,Description,SKU,Category,Price,"
+        "Item Type,GTIN\n"
+        ",Shirt,Blue,A shirt,SH-1,Clothing,20,Standard,12345678\n"
+        ",Shirt,Red,Other shirt,SH-2,Clothing,free,Bogus,123\n"
+    )
+    resp = check(client, csv_text, template="square-items")
+    found = found_rules(resp)
+    assert (2, "Price", "square_price") in found
+    assert (2, "Item Type", "allowed") in found
+    assert (2, "GTIN", "pattern") in found
+    assert (2, "Item Name", "square_variation_match") in found
+
+
+def test_gusto_rules(client):
+    csv_text = (
+        "Member type,Legal first name,Last name,Email,Start date\n"
+        "Employee,Ana,Smith,ana@x.com,01/05/2026\n"
+        "Intern,Bob,Jones,ana@x.com,2026-01-05\n"
+        ",,Lee,lee@x.com,2026/02/01\n"
+    )
+    resp = check(client, csv_text, template="gusto-team-members")
+    found = found_rules(resp)
+    assert (2, "Member type", "allowed") in found
+    assert (2, "Start date", "gusto_start_date") in found
+    assert (2, "Email", "gusto_duplicate_email") in found
+    assert (3, "Legal first name", "required") in found
+    assert (3, "Member type", "allowed") not in found
 
 
 def save_field(resp):
@@ -459,6 +661,7 @@ def test_robots_and_sitemap(client):
         "/check/shopify-products",
         "/check/hubspot-contacts",
         "/check/quickbooks-journal",
+        *("/check/" + slug for slug in NEW_TEMPLATE_SLUGS),
     ):
         assert f"<loc>https://localhost{path}</loc>" in body
 
