@@ -21,6 +21,17 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   suggestion. Template pages can save the full template contract, or
   required columns only, as a recurring contract through the same claim
   flow.
+- **Example contract gallery** - `/examples` holds six example contracts
+  for recurring files with no vendor standard (monthly client sales
+  export, payroll hours sheet, inventory count, ad spend export, bank
+  transactions list, invoice register). Each example page shows the
+  contract table, what breaks when the file is wrong, a fictional
+  sample file with planted errors to download, the same gated checker
+  bound to the example, and save-as-recurring or start-in-builder
+  paths. Samples are invented data and labeled as such; examples are
+  starting points to edit, not standards, and they never take part in
+  vendor template suggestion. Measurement records example saves under
+  their own origin, separate from vendor templates.
 - **Contract builder** — define columns with a type (`string`, `integer`,
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
   regex pattern, allowed values, and optional header aliases. Duplicate
@@ -502,7 +513,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 916 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 959 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

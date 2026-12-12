@@ -40,6 +40,25 @@
     </div>
   </section>
 
+  <section aria-labelledby="examples">
+    <h2 id="examples">Example contracts</h2>
+    <p class="muted">
+      No vendor standard for the file your client sends? Start from an
+      example contract for a recurring sales export, payroll hours sheet,
+      inventory count, ad spend export, bank transactions list, or
+      invoice register. Each has a fictional sample with planted errors.
+      <a href="{{ url_for('checker.examples_index') }}">Browse the example gallery</a>.
+    </p>
+    <div class="cards">
+      {% for key, e in examples.items() %}
+        <a class="card" href="{{ url_for('checker.example_page', slug=key) }}">
+          <span class="card-title">{{ e.name }}</span>
+          <span class="muted">{{ e.summary }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
   <section aria-labelledby="pricing">
     <h2 id="pricing">Pricing</h2>
     <p class="lede">Free during beta. Planned pricing.</p>

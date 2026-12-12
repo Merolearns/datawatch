@@ -11,14 +11,24 @@
   {% if tpl %}
     <input type="hidden" name="template" value="{{ slug }}">
     <p class="muted">Checking against the {{ tpl.name }} template.</p>
+  {% elif ex %}
+    <input type="hidden" name="template" value="{{ slug }}">
+    <p class="muted">Checking against the {{ ex.name }} example contract.</p>
   {% else %}
     <div class="field">
       <label for="template">Contract</label>
       <select id="template" name="template">
         <option value="infer">Infer a contract from the file's headers and values</option>
+        <optgroup label="Vendor templates">
         {% for key, t in templates.items() %}
           <option value="{{ key }}">{{ t.name }}</option>
         {% endfor %}
+        </optgroup>
+        <optgroup label="Example contracts">
+        {% for key, e in examples.items() %}
+          <option value="{{ key }}">{{ e.name }} (example)</option>
+        {% endfor %}
+        </optgroup>
       </select>
     </div>
   {% endif %}

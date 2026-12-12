@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Example data contracts for recurring client files{% endblock %}
+{% block meta_description %}<meta name="description" content="Example contracts for recurring files with no vendor standard: monthly sales exports, payroll hours, inventory counts, ad spend, bank transactions, and invoice registers. Free checker, no signup.">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <h1>Example contracts</h1>
+    <p class="lede">
+      Not every recurring file has a vendor standard. These examples show
+      what an agreed contract looks like for the files bookkeepers,
+      agencies, and freelancers receive every week or month. Each example
+      has a fictional sample file with planted errors, so you can see the
+      fix list before trusting the checker with a real delivery.
+    </p>
+    <p class="muted">
+      The examples are starting points, not standards: save one as a
+      recurring contract, then edit the columns and rules to match what
+      your client actually sends. All sample data is invented.
+    </p>
+  </section>
+
+  <section aria-labelledby="gallery">
+    <h2 id="gallery">The gallery</h2>
+    <div class="cards">
+      {% for key, e in examples.items() %}
+        <a class="card" href="{{ url_for('checker.example_page', slug=key) }}">
+          <span class="card-title">{{ e.name }}</span>
+          <span class="muted">{{ e.summary }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section aria-labelledby="vendor">
+    <h2 id="vendor">Receiving a vendor format instead?</h2>
+    <p class="muted">
+      Shopify, HubSpot, QuickBooks, and other import formats have their
+      own documented templates on the
+      <a href="{{ url_for('checker.check') }}">free checker page</a>.
+    </p>
+  </section>
+{% endblock %}

@@ -34,6 +34,7 @@ from markupsafe import escape
 
 import changelog
 import engine
+import examples as _examples
 import store
 
 bp = Blueprint("checker", __name__)
@@ -1318,6 +1319,12 @@ TEMPLATES = {
 }
 TEMPLATE_VARIANTS = ("full", "required")
 
+# Example contracts (examples.py): fictional recurring files with no
+# vendor standard. They share the template shape so the checker,
+# save flow, and builder serve both, but they are not vendor
+# templates and never take part in template suggestion.
+EXAMPLES = _examples.EXAMPLES
+
 
 def template_required_columns(slug):
     """Copies of the columns the vendor requires, in template order.
@@ -1369,6 +1376,19 @@ def template_contract(slug, variant="full"):
         "name": tpl["name"],
         "columns": columns,
     }
+
+
+def example_contract(slug):
+    """A fresh copy of an example's full column contract, or None."""
+    ex = EXAMPLES.get(slug)
+    if ex is None:
+        return None
+    return {"name": ex["name"], "columns": [dict(c) for c in ex["columns"]]}
+
+
+def _entry(slug):
+    """The template or example behind a checker slug, or None."""
+    return TEMPLATES.get(slug) or EXAMPLES.get(slug)
 
 
 # Klaviyo has no single must-have column: any one identifier column will
@@ -1441,7 +1461,10 @@ def suggest_template(header):
 
 
 TEMPLATE_PATTERNS = {
-    c["pattern"] for t in TEMPLATES.values() for c in t["columns"] if c["pattern"]
+    c["pattern"]
+    for t in (*TEMPLATES.values(), *EXAMPLES.values())
+    for c in t["columns"]
+    if c["pattern"]
 }
 
 
@@ -1816,8 +1839,8 @@ def apply_suggestions(contract, suggestions, indexes):
 
 def run_check(template_slug, filename, header, rows, contract=None):
     info = []
-    if template_slug in TEMPLATES:
-        tpl = TEMPLATES[template_slug]
+    if _entry(template_slug) is not None:
+        tpl = _entry(template_slug)
         by_fold = {c["name"].casefold(): c["name"] for c in tpl["columns"]}
         mapping = {
             i: by_fold[h.casefold()]
@@ -1851,7 +1874,7 @@ def run_check(template_slug, filename, header, rows, contract=None):
 
     counts = engine.ViolationCounts()
     result = engine.validate(keyed, contract, counts=counts)
-    checks = TEMPLATES.get(template_slug, {}).get("checks")
+    checks = (_entry(template_slug) or {}).get("checks")
     if checks and keyed and keyed[0]:
         _, extra_checks = checks(keyed, counts)
         result.update(counts.result())
@@ -1884,6 +1907,20 @@ def _compact(contract):
     }
 
 
+def _limit(value, col_type):
+    """A whitelisted min/max: a finite number, or an ISO date string
+    for a date column. Anything else becomes no limit."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) if math.isfinite(value) else None
+    if col_type == "date" and isinstance(value, str):
+        try:
+            datetime.datetime.strptime(value, "%Y-%m-%d")
+        except ValueError:
+            return None
+        return value
+    return None
+
+
 def sanitize_contract(raw):
     """Rebuild a contract from untrusted input using whitelisted keys only."""
     if not isinstance(raw, dict) or not isinstance(raw.get("columns"), list):
@@ -1897,19 +1934,15 @@ def sanitize_contract(raw):
             continue
         seen.add(name)
         allowed = c.get("allowed")
-        minv = c.get("min")
+        col_type = c.get("type") if c.get("type") in TYPES else "string"
         columns.append(
             {
                 "name": name,
-                "type": c.get("type") if c.get("type") in TYPES else "string",
+                "type": col_type,
                 "required": c.get("required") is True,
                 "unique": c.get("unique") is True,
-                "min": float(minv)
-                if isinstance(minv, (int, float))
-                and not isinstance(minv, bool)
-                and math.isfinite(minv)
-                else None,
-                "max": None,
+                "min": _limit(c.get("min"), col_type),
+                "max": _limit(c.get("max"), col_type),
                 "pattern": c.get("pattern")
                 if c.get("pattern") in TEMPLATE_PATTERNS
                 else None,
@@ -1970,15 +2003,24 @@ def _create_dataset(db_path, user_id, contract):
 
 def _form_page(template_name, slug=None, error=None, status=200):
     tpl = TEMPLATES.get(slug)
+    ex = EXAMPLES.get(slug)
     required_contract = template_contract(slug, "required") if tpl else None
     return render_template(
         template_name,
         templates=TEMPLATES,
+        examples=EXAMPLES,
         slug=slug,
         tpl=tpl,
+        ex=ex,
         error=error,
         max_rows=MAX_ROWS,
-        save_json=json.dumps(_compact(template_contract(slug))) if tpl else None,
+        save_json=(
+            json.dumps(_compact(template_contract(slug)))
+            if tpl
+            else json.dumps(_compact(example_contract(slug)))
+            if ex
+            else None
+        ),
         save_required_json=(
             json.dumps(_compact(required_contract)) if required_contract else None
         ),
@@ -2062,8 +2104,8 @@ def check():
     if request.method == "GET":
         return _form_page("check.html")
     slug = request.form.get("template", "infer")
-    slug = slug if slug in TEMPLATES else None
-    page = "check.html"
+    slug = slug if _entry(slug) is not None else None
+    page = "example.html" if slug in EXAMPLES else "check.html"
     if _rate_limited():
         return _form_page(
             page,
@@ -2186,7 +2228,7 @@ def _check_upload(page, slug):
     return render_template(
         "check_result.html",
         templates=TEMPLATES,
-        tpl=TEMPLATES.get(slug),
+        tpl=_entry(slug),
         slug=slug,
         filename=filename,
         result=result,
@@ -2216,6 +2258,36 @@ def template_page(slug):
     return _form_page("check.html", slug)
 
 
+@bp.route("/examples")
+def examples_index():
+    return render_template(
+        "examples.html",
+        examples=EXAMPLES,
+        canonical_url=public_base() + "/examples",
+    )
+
+
+@bp.route("/examples/<slug>")
+def example_page(slug):
+    if slug not in EXAMPLES:
+        abort(404)
+    return _form_page("example.html", slug)
+
+
+@bp.route("/examples/<slug>/sample.csv")
+def example_sample(slug):
+    ex = EXAMPLES.get(slug)
+    if ex is None:
+        abort(404)
+    return Response(
+        ex["sample"],
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{slug}-sample.csv"'
+        },
+    )
+
+
 @bp.route("/check/save", methods=["POST"])
 def save():
     # The checked contract comes back in the form, not the session cookie, so
@@ -2228,11 +2300,18 @@ def save():
         )
     except (ValueError, RecursionError):  # bad or deeply nested JSON
         contract = None
-    if contract is None:
-        return redirect(url_for("checker.check"))
     form_slug = request.form.get("template", "")
+    if contract is None and form_slug not in EXAMPLES:
+        # Example saves rebuild server-side below and never read the
+        # hidden field, so a missing or garbled field cannot block them.
+        return redirect(url_for("checker.check"))
     form_variant = request.form.get("template_variant", "")
-    if form_slug in TEMPLATES and form_variant in TEMPLATE_VARIANTS:
+    if form_slug in EXAMPLES:
+        # Example-page save: rebuild the full example contract
+        # server-side, whatever the hidden form field carried.
+        contract = example_contract(form_slug)
+        session.pop("measurement_template_variant", None)
+    elif form_slug in TEMPLATES and form_variant in TEMPLATE_VARIANTS:
         # Template-page save: rebuild the chosen variant server-side so
         # the saved contract always matches the disclosed column count,
         # whatever the hidden form field carried.
@@ -2249,7 +2328,7 @@ def save():
         session["measurement_template_variant"] = form_variant
     else:
         session.pop("measurement_template_variant", None)
-    if form_slug in TEMPLATES or form_slug == "inferred":
+    if _entry(form_slug) is not None or form_slug == "inferred":
         session["measurement_last_slug"] = form_slug
         session["measurement_template_slug"] = form_slug
     db_path = current_app.config["DB_PATH"]
@@ -2340,6 +2419,8 @@ def _public_urls():
             "/",
             "/check",
             *(f"/check/{s}" for s in TEMPLATES),
+            "/examples",
+            *(f"/examples/{s}" for s in EXAMPLES),
             "/api-docs",
             "/changelog",
             "/privacy",

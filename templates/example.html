@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}{{ ex.name }} example contract and free checker{% endblock %}
+{% block meta_description %}<meta name="description" content="{{ ex.summary }} Free, no signup, row-level fix list.">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ public_base() }}{{ request.path }}">{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <h1>{{ ex.name }}</h1>
+    <p class="lede">{{ ex.summary }}</p>
+    <p class="muted">
+      This is an example contract with invented sample data, not a vendor
+      standard. <a href="{{ url_for('checker.examples_index') }}">See all examples</a>.
+    </p>
+  </section>
+
+  {% if error %}
+    <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <section class="panel" aria-label="Check a file against this example">
+    <h2>Check your file against this example</h2>
+    {% include "_check_form.html" %}
+    <p class="muted small">
+      No file handy?
+      <a href="{{ url_for('checker.example_sample', slug=slug) }}">Download the fictional sample</a>
+      (it has {{ ex.planted_errors }} planted errors), then upload or
+      paste it above to see the fix list. The assumptions behind these
+      rules, such as the pay period length or how returns are carried,
+      are stated above; edit any rule that does not fit your file when
+      you review the contract.
+    </p>
+  </section>
+
+  <section aria-labelledby="validates">
+    <h2 id="validates">What this example validates</h2>
+    <p>{{ ex.description }}</p>
+    <p class="muted small">Column names match case-insensitively. Columns your file does not include are left out of the check, except columns marked needed, which must be present.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Column</th><th scope="col">Rule</th></tr></thead>
+      <tbody>
+        {% for c in ex.columns %}
+          <tr>
+            <td>{{ c.name }}{% if c.name in ex.must_have %} <span class="badge">needed</span>{% endif %}</td>
+            <td class="muted">
+              {%- if c.allowed %}One of: {{ c.allowed|join(', ') }}
+              {%- elif c.pattern %}Letters, numbers, and dashes only
+              {%- elif c.type != 'string' %}{{ c.type }}{% if c.min is not none %}, at least {{ c.min|int if c.min == c.min|int else c.min }}{% endif %}{% if c.max is not none %}, at most {{ c.max|int if c.max == c.max|int else c.max }}{% endif %}
+              {%- else %}Text{% endif %}
+              {%- if c.required %}, required on every row{% endif %}
+              {%- if c.unique %}, unique{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="breaks">
+    <h2 id="breaks">What breaks when this file is wrong</h2>
+    <p>{{ ex.breaks }}</p>
+  </section>
+
+  <section class="panel" aria-labelledby="recurring">
+    <h2 id="recurring">Get this file every week?</h2>
+    <p>
+      Save this example as a recurring contract, then check each delivery
+      against it: upload it, fetch it from a URL on a schedule, re-check
+      the latest file on a schedule, or send it through the API. Edit the
+      columns and rules after saving so they match what your client
+      actually sends; a contract column missing from a delivery counts
+      as an error.
+    </p>
+    <p class="muted small">
+      Saving stores the contract (column names and rules), never your rows.
+      {% if not session.user_id %}You will create a free account first; until
+      then the contract is held on our server for up to 30 minutes, then
+      deleted.{% endif %}
+    </p>
+    <form method="post" action="{{ url_for('checker.save') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="contract" value="{{ save_json }}">
+      <input type="hidden" name="template" value="{{ slug }}">
+      <button type="submit" class="btn btn-primary">Save as recurring contract ({{ ex.columns|length }} columns)</button>
+    </form>
+    <p class="muted small">
+      Prefer to review and trim the columns first?
+      <a href="/datasets/new?example={{ slug }}">Start from this example in the contract builder</a>
+      (needs an account).
+    </p>
+  </section>
+
+  <section aria-labelledby="privacy">
+    <h2 id="privacy">Privacy</h2>
+    <p class="muted">Your file or pasted text is checked in memory and its rows are not stored on our server. No account is needed. Downloads are built in your browser from the result page. If you choose to save a contract, only the contract (column names and rules) is stored: held for up to 30 minutes until you create an account or log in, then kept with your account.</p>
+  </section>
+{% endblock %}

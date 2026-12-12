@@ -400,6 +400,8 @@ def _measurement_hooks(app):
             "dashboard",
             "checker.check",
             "checker.template_page",
+            "checker.examples_index",
+            "checker.example_page",
             "checker.save",
             "register",
             "login",
@@ -411,6 +413,11 @@ def _measurement_hooks(app):
         if (
             request.endpoint == "checker.template_page"
             and (request.view_args or {}).get("slug") not in checker.TEMPLATES
+        ):
+            public = False
+        if (
+            request.endpoint == "checker.example_page"
+            and (request.view_args or {}).get("slug") not in checker.EXAMPLES
         ):
             public = False
         if public:
@@ -434,6 +441,13 @@ def _measurement_hooks(app):
                 )
             elif (
                 request.method == "POST"
+                and request.form.get("contract_origin") == "example"
+                and request.form.get("example_slug") in checker.EXAMPLES
+            ):
+                ctx["origin"] = "example"
+                ctx["template_slug"] = request.form.get("example_slug")
+            elif (
+                request.method == "POST"
                 and request.form.get("contract_origin") == "inferred"
             ):
                 ctx["origin"] = "inferred"
@@ -454,6 +468,8 @@ def _measurement_hooks(app):
             ctx["origin"] = (
                 "template"
                 if slug in checker.TEMPLATES
+                else "example"
+                if slug in checker.EXAMPLES
                 else "inferred"
                 if slug == "inferred"
                 else "checker_save"
@@ -558,6 +574,8 @@ def _measurement_hooks(app):
                 page = {
                     "checker.check": "checker",
                     "checker.template_page": "template",
+                    "checker.examples_index": "example",
+                    "checker.example_page": "example",
                 }.get(endpoint)
                 if endpoint == "dashboard" and not session.get("user_id"):
                     page = "landing"
@@ -596,8 +614,10 @@ def _measurement_hooks(app):
                             utm_source=request.args.get("utm_source"),
                         ),
                     )
-                    if page == "template":
-                        session["measurement_signup_source"] = "template_page"
+                    if page in ("template", "example"):
+                        session["measurement_signup_source"] = (
+                            "template_page" if page == "template" else "example_page"
+                        )
                         session["measurement_template_slug"] = template_slug
                         session["measurement_template_at"] = time.time()
             if endpoint == "checker.check" and request.method == "POST":
@@ -1188,6 +1208,17 @@ def create_app(db_path=None):
             "has_custom_checks": bool(tpl.get("checks")),
         }
 
+    def _example_draft(slug):
+        ex = checker.EXAMPLES.get(slug)
+        if ex is None:
+            return None
+        return {
+            "slug": slug,
+            "name": ex["name"],
+            "summary": ex["summary"],
+            "columns": len(ex["columns"]),
+        }
+
     def _render_dataset_new(
         error=None,
         prefill=None,
@@ -1198,6 +1229,7 @@ def create_app(db_path=None):
         inference_text="",
         template_slug="",
         template_variant="full",
+        example_slug="",
         status=200,
     ):
         if template_variant not in checker.TEMPLATE_VARIANTS:
@@ -1215,6 +1247,9 @@ def create_app(db_path=None):
             template_slug=template_slug,
             template_variant=template_variant,
             template_draft=_template_draft(template_slug, template_variant),
+            examples=checker.EXAMPLES,
+            example_slug=example_slug,
+            example_draft=_example_draft(example_slug),
         ), status
 
     @app.post("/datasets/new/infer")
@@ -1314,6 +1349,33 @@ def create_app(db_path=None):
     @login_required
     def dataset_new():
         if request.method == "GET":
+            example_slug = request.args.get("example", "")
+            if example_slug:
+                contract = checker.example_contract(example_slug)
+                if contract is None:
+                    return _render_dataset_new(
+                        error="That example does not exist. Pick one from the list.",
+                        status=400,
+                    )
+                if (
+                    len(store.list_datasets(db_path, session["user_id"]))
+                    >= store.MAX_DATASETS_PER_ACCOUNT
+                ):
+                    return _render_dataset_new(
+                        error=(
+                            "Dataset limit reached "
+                            f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                            "beta). Delete a dataset you no longer need, then try "
+                            "again."
+                        ),
+                        status=400,
+                    )
+                return _render_dataset_new(
+                    prefill=contract["columns"],
+                    dataset_name=contract["name"],
+                    contract_origin="example",
+                    example_slug=example_slug,
+                )
             slug = request.args.get("template", "")
             if not slug:
                 return _render_dataset_new()
@@ -1364,6 +1426,7 @@ def create_app(db_path=None):
 
         template_slug = request.form.get("template_slug", "")
         template_variant = request.form.get("template_variant", "full")
+        example_slug = request.form.get("example_slug", "")
         if template_variant not in checker.TEMPLATE_VARIANTS:
             template_variant = "full"
         if (
@@ -1371,14 +1434,24 @@ def create_app(db_path=None):
             and template_slug in checker.TEMPLATES
         ):
             contract_origin = "template"
+            example_slug = ""
+        elif (
+            request.form.get("contract_origin") == "example"
+            and example_slug in checker.EXAMPLES
+        ):
+            contract_origin = "example"
+            template_slug = ""
+            template_variant = "full"
         elif request.form.get("contract_origin") == "inferred":
             contract_origin = "inferred"
             template_slug = ""
             template_variant = "full"
+            example_slug = ""
         else:
             contract_origin = "manual"
             template_slug = ""
             template_variant = "full"
+            example_slug = ""
         contract, error = _parse_contract_form(request.form)
         dataset_name = (
             request.form.get("dataset_name", "").strip()[:engine.MAX_NAME]
@@ -1392,6 +1465,7 @@ def create_app(db_path=None):
                 contract_origin=contract_origin,
                 template_slug=template_slug,
                 template_variant=template_variant,
+                example_slug=example_slug,
             )
 
         if not contract["columns"]:
@@ -1402,6 +1476,7 @@ def create_app(db_path=None):
                 contract_origin=contract_origin,
                 template_slug=template_slug,
                 template_variant=template_variant,
+                example_slug=example_slug,
             )
 
         try:
@@ -1416,6 +1491,7 @@ def create_app(db_path=None):
                 contract_origin=contract_origin,
                 template_slug=template_slug,
                 template_variant=template_variant,
+                example_slug=example_slug,
                 status=400,
             )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))

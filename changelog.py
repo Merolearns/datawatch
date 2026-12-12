@@ -19,6 +19,14 @@ ENTRIES = [
             "DD/MM/YYYY when the contract declares the order or the "
             "order is provable; ambiguous slash dates are flagged, "
             "never guessed.",
+            "Example contract gallery at /examples: six example "
+            "contracts for recurring files with no vendor standard "
+            "(monthly sales export, payroll hours, inventory count, "
+            "ad spend, bank transactions, invoice register), each with "
+            "a fictional sample file with planted errors, a free check "
+            "against the example, and save-as-recurring or "
+            "start-in-builder paths. The samples are invented data, "
+            "labeled as such.",
             "The free checker now accepts pasted CSV, TSV, JSON, or "
             "NDJSON text as well as a file upload, with the same caps "
             "and nothing stored.",

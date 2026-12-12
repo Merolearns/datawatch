@@ -8,7 +8,7 @@
 <p class="muted">Saving creates contract version {{ (edit_dataset.current_contract_version_no or 0) + 1 }}. Earlier versions and the runs pinned to them stay as they are. <a href="/datasets/{{ edit_dataset.id }}">Cancel</a></p>
 {% else %}
 <h1>New dataset</h1>
-<p class="muted">Start from a vendor template or a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
+<p class="muted">Start from a vendor template, an example contract, or a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
 {% endif %}
 
 {% if error %}
@@ -46,6 +46,47 @@
     <button type="submit" class="btn">Use this template</button>
   </form>
 </section>
+
+<section class="panel onboarding-panel" id="from-example" aria-labelledby="from-example-heading">
+  <h2 id="from-example-heading">Start from an example contract</h2>
+  <p>
+    For recurring files with no vendor standard: a monthly sales export,
+    payroll hours, an inventory count, ad spend, bank transactions, or
+    an invoice register. The builder below fills with the example's
+    columns and rules for your review. Examples are starting points, not
+    standards; edit them to match what your client actually sends.
+    Nothing is saved until you confirm the contract.
+  </p>
+  <form method="get" action="/datasets/new" class="check-form">
+    <div class="field">
+      <label for="example_pick">Example contract</label>
+      <select id="example_pick" name="example">
+        {% for key, e in examples.items() %}
+        <option value="{{ key }}"{% if key == example_slug %} selected{% endif %}>{{ e.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn">Use this example</button>
+  </form>
+</section>
+
+{% if example_draft %}
+<section class="note draft-panel" aria-labelledby="example-draft-heading">
+  <h2 id="example-draft-heading">{{ example_draft.name }} draft to review</h2>
+  <p>
+    {{ example_draft.summary }}
+    The builder below holds all {{ example_draft.columns }} example
+    columns. This is an example with invented sample data, not a vendor
+    standard.
+  </p>
+  <p>
+    <strong>Nothing has been saved yet.</strong> Remove any column your
+    deliveries do not include: a contract column missing from a delivery
+    counts as an error. Edit any rule that does not fit, then save the
+    reviewed contract.
+  </p>
+</section>
+{% endif %}
 
 {% if template_draft %}
 <section class="note draft-panel" aria-labelledby="template-draft-heading">
@@ -172,13 +213,14 @@
   <input type="hidden" name="contract_origin" value="{{ contract_origin or 'manual' }}">
   <input type="hidden" name="template_slug" value="{{ template_slug or '' }}">
   <input type="hidden" name="template_variant" value="{{ template_variant or 'full' }}">
+  <input type="hidden" name="example_slug" value="{{ example_slug or '' }}">
   {% endif %}
   <div class="field">
     <label for="dataset_name">Dataset name</label>
     <input type="text" id="dataset_name" name="dataset_name" maxlength="120" value="{{ dataset_name or '' }}">
   </div>
 
-  <h2>{% if draft or template_draft %}Review columns{% else %}Columns{% endif %}</h2>
+  <h2>{% if draft or template_draft or example_draft %}Review columns{% else %}Columns{% endif %}</h2>
   <div id="columns">
     {% for col in prefill %}
     <div class="col-row">

@@ -24,7 +24,7 @@ BUCKETS = {
 }
 ENUMS = {
     **BUCKETS,
-    "page": ("landing", "checker", "template"),
+    "page": ("landing", "checker", "template", "example"),
     "referrer_class": ("direct", "internal", "search", "social", "other"),
     "file_type": ("csv", "xlsx", "json", "ndjson", "unknown"),
     "failure_class": (
@@ -37,8 +37,8 @@ ENUMS = {
         "other",
     ),
     "kind": ("clean", "bad", "violations"),
-    "signup_source": ("checker_save", "direct", "template_page", "unknown"),
-    "origin": ("template", "inferred", "manual", "clone", "checker_save", "unknown"),
+    "signup_source": ("checker_save", "direct", "template_page", "example_page", "unknown"),
+    "origin": ("template", "example", "inferred", "manual", "clone", "checker_save", "unknown"),
     "template_variant": ("full", "required"),
     "contract_count_bucket": ("1", "2", "3", "4-5", "6-10", "11+"),
     "column_count_bucket": ("1", "2-5", "6-10", "11-25", "26-50", "51-100"),
@@ -282,7 +282,9 @@ def slug(value):
 
     return (
         value
-        if value in checker.TEMPLATES or value in ("inferred", "unknown")
+        if value in checker.TEMPLATES
+        or value in checker.EXAMPLES
+        or value in ("inferred", "unknown")
         else None
     )
 

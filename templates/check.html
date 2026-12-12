@@ -105,6 +105,15 @@
         {% endfor %}
       </ul>
     </section>
+    <section aria-labelledby="examples">
+      <h2 id="examples">Example contracts</h2>
+      <p class="muted">For recurring files with no vendor standard. <a href="{{ url_for('checker.examples_index') }}">Browse the example gallery</a>.</p>
+      <ul class="plain-list">
+        {% for key, e in examples.items() %}
+          <li><a href="{{ url_for('checker.example_page', slug=key) }}">{{ e.name }}</a> <span class="muted">{{ e.summary }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
   {% endif %}
 
   <section aria-labelledby="privacy">
