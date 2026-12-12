@@ -110,12 +110,12 @@
       <input type="text" id="inference_name" name="inference_name" maxlength="120" value="{{ inference_name or '' }}" placeholder="For example, Monthly bookkeeping export">
     </div>
     <div class="field">
-      <label for="inference_file">Good CSV or XLSX file</label>
-      <input type="file" id="inference_file" name="inference_file" accept=".csv,.xlsx">
-      <p class="muted small">XLSX uses the first sheet only. Formula cells use saved values; formulas are never calculated and macros never run.</p>
+      <label for="inference_file">Good CSV, XLSX, JSON, or NDJSON file</label>
+      <input type="file" id="inference_file" name="inference_file" accept=".csv,.xlsx,.json,.ndjson">
+      <p class="muted small">XLSX uses the first sheet only. Formula cells use saved values; formulas are never calculated and macros never run. JSON must be flat objects (an array, or NDJSON one object per line).</p>
     </div>
     <div class="field">
-      <label for="inference_text">Or paste CSV text</label>
+      <label for="inference_text">Or paste CSV or JSON text</label>
       <textarea id="inference_text" name="inference_text" rows="6" placeholder="transaction_id,transaction_date,amount&#10;TXN-1001,2026-01-03,128.40">{{ inference_text or '' }}</textarea>
     </div>
     <button type="submit" class="btn btn-primary">Infer draft contract</button>

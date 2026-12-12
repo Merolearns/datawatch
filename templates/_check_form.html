@@ -1,8 +1,8 @@
 <form class="check-form" method="post" action="{{ url_for('checker.check') }}" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="field">
-    <label for="file">CSV or XLSX file</label>
-    <input type="file" id="file" name="file" accept=".csv,.xlsx" required>
+    <label for="file">CSV, XLSX, JSON, or NDJSON file</label>
+    <input type="file" id="file" name="file" accept=".csv,.xlsx,.json,.ndjson" required>
   </div>
   {% if tpl %}
     <input type="hidden" name="template" value="{{ slug }}">

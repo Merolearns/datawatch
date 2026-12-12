@@ -1,13 +1,13 @@
 # DataWatch
 
-DataWatch validates CSV and XLSX uploads against data contracts, profiles
+DataWatch validates CSV, XLSX, JSON, and NDJSON uploads against data contracts, profiles
 columns, runs scheduled re-checks, and raises threshold alerts.
 
 DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 
 ## What it does
 
-- **Free checker** - anyone can check a CSV or XLSX file at `/check`
+- **Free checker** - anyone can check a CSV, XLSX, JSON, or NDJSON file at `/check`
   without an account, against a vendor template (Shopify, HubSpot,
   QuickBooks, Salesforce, Mailchimp, WooCommerce, Xero, NetSuite,
   Klaviyo, Square, Gusto) or a contract inferred from the file. Rows are
@@ -79,10 +79,13 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   and runs. Passwords are hashed with PBKDF2-HMAC-SHA256.
 - **Upload, paste, or sample** - run a check from a CSV or XLSX file
   (first sheet; formula cells use their saved values, formulas are never
-  calculated, macros never run), pasted CSV text, or one of the two
-  bundled samples. Violations download as CSV, and run history is
-  available as JSON. XLSX runs store the sheet as CSV text, so re-checks
-  and downloads behave exactly like a CSV run; the workbook is not kept.
+  calculated, macros never run), a JSON array of flat objects or NDJSON
+  (one flat object per line; nested objects and arrays are refused, a
+  key missing from a row counts as a missing value), pasted CSV or JSON
+  text, or one of the two bundled samples. Violations download as CSV,
+  and run history is available as JSON. XLSX and JSON runs store
+  normalized CSV text, so re-checks and downloads behave exactly like a
+  CSV run; the original file is not kept.
 - **Run diff** - the run page, share page, ingest response, and runs API
   show what changed versus the previous completed run of the same
   dataset: score, row count, and exact error deltas, new and resolved
@@ -234,8 +237,8 @@ stripped on a redirect to a different host.
 - **API keys and ingest.** The Account page shows usage counts (datasets,
   contracts with monitoring on, runs this UTC month, active keys, active share
   links) and manages API keys. A new key (`dw_live_...`) is shown once; only its
-  SHA-256 hash is stored. Up to 10 active keys per account. Send a CSV
-  or XLSX file with:
+  SHA-256 hash is stored. Up to 10 active keys per account. Send a CSV,
+  XLSX, JSON, or NDJSON file with:
 
   ```bash
   curl -X POST https://<host>/api/datasets/<id>/ingest \
@@ -248,6 +251,11 @@ stripped on a redirect to a different host.
   (or an `.xlsx` `X-Filename`), or as a multipart `file` or `csv_file`
   part. Only the first sheet is checked; formula cells use their saved
   values. A file declared XLSX that is not a valid workbook is refused
+  with 400 and creates no run. For JSON, send a JSON array of flat
+  objects raw with content type `application/json` (or an `.json`
+  `X-Filename`), NDJSON with `application/x-ndjson` (or `.ndjson`), or
+  either as a multipart part; content decides the format, and a file
+  declared JSON whose content is not a JSON array or NDJSON is refused
   with 400 and creates no run. The body limit is 5 MB.
   Requests are limited to 60 per hour per key and 120 per hour per account.
   At most two ingests can validate at a time. Rate and concurrency limits
@@ -262,8 +270,10 @@ stripped on a redirect to a different host.
   with `Idempotency-Replayed: true`. An in-flight duplicate returns 409.
   Rejected uploads do not consume the idempotency key.
 - **Source URL.** Scheduled runs and "Fetch now" can download a dataset's
-  CSV or XLSX file from an HTTPS URL. The format is decided by the
-  file's magic bytes and declared content type, never by the URL path. They share two concurrent fetch slots. Each account
+  CSV, XLSX, JSON, or NDJSON file from an HTTPS URL. The format is
+  decided by the file's content and declared content type, never by
+  the URL path; a source that declares JSON but returns something else
+  is refused and makes no run. They share two concurrent fetch slots. Each account
   can run one manual fetch at a time. Busy manual requests return 429, and
   a due scheduled fetch waits for a later tick if both slots are busy.
   Each fetch has a 10-second total budget, including DNS and redirects. A
@@ -426,7 +436,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 714 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 742 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -466,7 +476,7 @@ search/status filter matrix).
 ```
 app.py            Flask app: routes, auth, CSRF, upload handling
 edge.py           HTTPS redirect, security headers, error pages, favicon
-engine.py         contract validation, CSV/XLSX parsing, run diff
+engine.py         contract validation, CSV/XLSX/JSON parsing, run diff
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread
 onboarding.py     sample dataset and conservative contract-from-sample drafts

@@ -1628,6 +1628,34 @@ def read_xlsx(data, authenticated=False):
     return header, rows, f'Sheet "{title}" (first sheet only)'
 
 
+def read_json(data, authenticated=False):
+    # Shared parser with the authenticated paths (engine.parse_json_bytes):
+    # flat objects only, nested values refused, keys become columns in
+    # first-seen order. The free checker applies its own smaller caps.
+    try:
+        header, dict_rows, kind = engine.parse_json_bytes(
+            data,
+            max_rows=engine.MAX_ROWS if authenticated else MAX_ROWS,
+            max_scanned=(
+                engine.MAX_SCANNED_ROWS if authenticated else MAX_SCANNED_ROWS
+            ),
+            max_header=engine.MAX_COLUMNS if authenticated else MAX_COLUMNS,
+            max_cells=engine.MAX_CELLS if authenticated else None,
+            max_text=engine.MAX_TEXT if authenticated else MAX_TEXT_CHARS,
+        )
+    except ValueError as exc:
+        raise CheckError(str(exc)) from None
+    folded = [name.casefold() for name in header]
+    dupes = sorted({name for name in header if folded.count(name.casefold()) > 1})
+    if dupes:
+        raise CheckError(
+            f"Duplicate column names in the header: {', '.join(dupes)}."
+        )
+    rows = [[row[name] for name in header] for row in dict_rows]
+    label = "JSON array of objects" if kind == "json" else "NDJSON"
+    return header, rows, label
+
+
 def read_upload(filename, data):
     ext = os.path.splitext(filename or "")[1].lower()
     if ext == ".csv":
@@ -1638,9 +1666,18 @@ def read_upload(filename, data):
         if data[:2] != b"PK":
             raise CheckError("That file is not a valid XLSX workbook.")
         return read_xlsx(data)
+    if ext in (".json", ".ndjson"):
+        if engine.sniff_json_kind(data) is None:
+            raise CheckError(
+                "That file is not valid JSON. Upload a JSON array of "
+                "objects or NDJSON (one object per line)."
+            )
+        return read_json(data)
+    if engine.sniff_json_kind(data) is not None:
+        return read_json(data)
     raise CheckError(
-        "Upload a .csv or .xlsx file. Other formats (including .xls "
-        "and .xlsm) are not accepted."
+        "Upload a .csv, .xlsx, .json, or .ndjson file. Other formats "
+        "(including .xls and .xlsm) are not accepted."
     )
 
 
@@ -1935,7 +1972,7 @@ def check():
 def _check_upload(page, slug):
     upload = request.files.get("file")
     if not upload or not upload.filename:
-        return _form_page(page, slug, "Choose a CSV or XLSX file to check.", 400)
+        return _form_page(page, slug, "Choose a CSV, XLSX, JSON, or NDJSON file to check.", 400)
     try:
         header, rows, source_info = read_upload(upload.filename, upload.read())
     except CheckError as e:

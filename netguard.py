@@ -32,7 +32,12 @@ CSV_CONTENT_TYPES = {
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
-FILE_CONTENT_TYPES = CSV_CONTENT_TYPES | {XLSX_CONTENT_TYPE}
+JSON_CONTENT_TYPES = {
+    "application/json",
+    "application/x-ndjson",
+    "application/ndjson",
+}
+FILE_CONTENT_TYPES = CSV_CONTENT_TYPES | {XLSX_CONTENT_TYPE} | JSON_CONTENT_TYPES
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".localdomain")
 _DNS_SLOTS = threading.BoundedSemaphore(4)
@@ -302,12 +307,12 @@ def fetch_https_file(
     connector=pinned_connection,
     extra_header=None,
 ):
-    """GET a CSV or XLSX file over pinned HTTPS.
+    """GET a CSV, XLSX, JSON, or NDJSON file over pinned HTTPS.
 
     Returns (body bytes, content type) or raises NetGuardError. Deciding
-    which format the body really is (magic bytes over declared type) is
+    which format the body really is (content over declared type) is
     the caller's job; this layer only refuses content types that are
-    neither CSV nor XLSX.
+    none of those formats.
 
     extra_header is an optional (name, value) auth header sent only to
     the original host; a redirect to a different host strips it, so a
@@ -325,7 +330,8 @@ def fetch_https_file(
                 "Accept": (
                     "text/csv, "
                     "application/vnd.openxmlformats-officedocument."
-                    "spreadsheetml.sheet, text/plain;q=0.9, */*;q=0.1"
+                    "spreadsheetml.sheet, application/json, "
+                    "application/x-ndjson, text/plain;q=0.9, */*;q=0.1"
                 ),
                 "Accept-Encoding": "identity",
                 "User-Agent": USER_AGENT,
@@ -348,7 +354,8 @@ def fetch_https_file(
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
             if ctype and ctype not in FILE_CONTENT_TYPES:
                 raise NetGuardError(
-                    "Source did not return CSV or XLSX (content type refused)."
+                    "Source did not return CSV, XLSX, JSON, or NDJSON "
+                    "(content type refused)."
                 )
             encoding = (
                 (resp.getheader("Content-Encoding") or "identity").strip().lower()
@@ -404,6 +411,8 @@ def fetch_https_csv(
     )
     if ctype == XLSX_CONTENT_TYPE:
         raise NetGuardError("Source returned XLSX, not CSV.")
+    if ctype in JSON_CONTENT_TYPES:
+        raise NetGuardError("Source returned JSON, not CSV.")
     try:
         return body.decode("utf-8-sig")
     except UnicodeDecodeError:

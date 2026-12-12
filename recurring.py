@@ -367,22 +367,31 @@ def ingest(dataset_id):
 
 def _read_ingest(dataset, key_id, scope):
     # Only multipart bodies are parsed as forms; anything else (including
-    # curl's default form content type) is read as a raw file. CSV and
-    # XLSX are both accepted: magic bytes decide, with the declared
-    # content type or .xlsx filename as the fallback signal, and a file
-    # declared XLSX without workbook magic is refused.
+    # curl's default form content type) is read as a raw file. CSV, XLSX,
+    # JSON, and NDJSON are accepted: content decides, with the declared
+    # content type or filename as the fallback signal, and a file
+    # declared as one format whose content is not that format is refused.
     upload = None
     if request.mimetype == "multipart/form-data":
         upload = request.files.get("file") or request.files.get("csv_file")
         if upload is None:
             return _json_error(
-                "Send the CSV or XLSX as a 'file' or 'csv_file' part.", 400
+                "Send the CSV, XLSX, JSON, or NDJSON as a 'file' or "
+                "'csv_file' part.", 400
             )
     if upload is not None:
         data = upload.read(MAX_INGEST_BYTES + 1)
         declared_xlsx = (
             (upload.filename or "").lower().endswith(".xlsx")
             or upload.mimetype == engine.XLSX_CONTENT_TYPE
+        )
+        declared_json = (
+            (upload.filename or "").lower().endswith((".json", ".ndjson"))
+            or upload.mimetype in engine.JSON_CONTENT_TYPES
+        )
+        declared_csv = (
+            (upload.filename or "").lower().endswith(".csv")
+            or upload.mimetype in ("text/csv", "application/csv")
         )
         raw_name = upload.filename
     else:
@@ -391,20 +400,45 @@ def _read_ingest(dataset, key_id, scope):
             request.mimetype == engine.XLSX_CONTENT_TYPE
             or (request.headers.get("X-Filename") or "").lower().endswith(".xlsx")
         )
+        declared_json = (
+            request.mimetype in engine.JSON_CONTENT_TYPES
+            or (request.headers.get("X-Filename") or "").lower().endswith(
+                (".json", ".ndjson")
+            )
+        )
+        declared_csv = (
+            request.mimetype in ("text/csv", "application/csv")
+            or (request.headers.get("X-Filename") or "").lower().endswith(".csv")
+        )
         raw_name = request.headers.get("X-Filename")
     if len(data) > MAX_INGEST_BYTES:
         return _json_error("Body is larger than the 5 MB limit.", 413)
     is_xlsx = engine.is_xlsx_bytes(data)
     if declared_xlsx and not is_xlsx:
         return _json_error("That file is not a valid XLSX workbook.", 400)
-    filename = _safe_filename(
-        raw_name, default="api-upload.xlsx" if is_xlsx else "api-upload.csv"
+    # Declared CSV beats the JSON sniff, mirroring fetched_file.
+    json_kind = (
+        None if is_xlsx or (declared_csv and not declared_json)
+        else engine.sniff_json_kind(data)
     )
+    if declared_json and json_kind is None:
+        return _json_error(
+            "That file is not valid JSON. Send a JSON array of objects "
+            "or NDJSON (one object per line).",
+            400,
+        )
+    default_name = (
+        "api-upload.xlsx" if is_xlsx
+        else "api-upload.ndjson" if json_kind == "ndjson"
+        else "api-upload.json" if json_kind == "json"
+        else "api-upload.csv"
+    )
+    filename = _safe_filename(raw_name, default=default_name)
     # Hash the exact file bytes (including any BOM) and the effective
     # stored filename. The multipart envelope has no effect on the run.
     payload_hash = hashlib.sha256(filename.encode("ascii") + b"\0" + data).hexdigest()
     if scope is None:
-        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash, is_xlsx)
+        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash, is_xlsx, json_kind)
     with _ingest_lock:
         if scope in _ingest_in_flight:
             if _ingest_in_flight[scope] != payload_hash:
@@ -422,22 +456,22 @@ def _read_ingest(dataset, key_id, scope):
                 return _json_error("This Idempotency-Key is bound to a different payload.", 409)
             store.touch_api_key(_db(), key_id)
             return jsonify(response), 201, {"Idempotency-Replayed": "true"}
-        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash, is_xlsx)
+        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash, is_xlsx, json_kind)
     finally:
         with _ingest_lock:
             del _ingest_in_flight[scope]
 
 
-def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx):
+def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind=None):
     if not _ingest_slots.acquire(blocking=False):
         return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
     try:
-        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx)
+        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind)
     finally:
         _ingest_slots.release()
 
 
-def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx):
+def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind=None):
     response = None
 
     def on_save(conn, run_id, result):
@@ -456,6 +490,11 @@ def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xl
                 _db(), dataset, None, filename, source="api",
                 on_save=on_save, xlsx_bytes=data,
             )
+        elif json_kind is not None:
+            monitor.execute_run(
+                _db(), dataset, None, filename, source="api",
+                on_save=on_save, json_bytes=data,
+            )
         else:
             text = data.decode("utf-8-sig")
             monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
@@ -464,7 +503,11 @@ def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xl
     except engine.ValidationBusy as exc:
         return _json_error(str(exc), 429, **{"Retry-After": "1"})
     except (ValueError, csv.Error) as exc:
-        kind = "XLSX file" if is_xlsx else "CSV"
+        kind = (
+            "XLSX file" if is_xlsx
+            else "JSON file" if json_kind is not None
+            else "CSV"
+        )
         return _json_error(f"Could not validate the {kind}: {exc}", 400)
     store.touch_api_key(_db(), key_id)
     return jsonify(response), 201
@@ -636,10 +679,13 @@ def fetch_now(dataset_id):
             body, content_type = netguard.fetch_https_file(
                 source_url, extra_header=_source_header(settings)
             )
-            text, xlsx_bytes, filename = monitor.fetched_file(body, content_type)
+            text, table_bytes, filename, kind = monitor.fetched_file(
+                body, content_type
+            )
             run_id, _result = monitor.execute_run(
                 _db(), dataset, text, filename, source="url",
-                xlsx_bytes=xlsx_bytes,
+                xlsx_bytes=table_bytes if kind == "xlsx" else None,
+                json_bytes=table_bytes if kind in ("json", "ndjson") else None,
             )
         except netguard.NetGuardError as exc:
             return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")

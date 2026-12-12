@@ -1,6 +1,7 @@
 import csv
 import datetime
 import io
+import json
 import math
 import re
 import threading
@@ -41,6 +42,12 @@ XLSX_PARSE_DEADLINE = 60  # seconds
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
+JSON_CONTENT_TYPES = frozenset(
+    ("application/json", "application/x-ndjson", "application/ndjson")
+)
+# Same wall-clock bound as XLSX: one delivery must not hold a validation
+# slot (or the scheduler thread) for minutes.
+JSON_PARSE_DEADLINE = 60  # seconds
 TYPES = frozenset(("string", "integer", "number", "boolean", "date", "email"))
 
 # Shared by authenticated runs and the checker. Never wait while holding a
@@ -343,10 +350,267 @@ def parse_xlsx_bytes(data):
     return header, rows
 
 
+def _json_text(data):
+    """Decode JSON bytes as UTF-8 (BOM tolerated) or raise ValueError."""
+    if b"\x00" in data[:4096]:
+        raise ValueError("That file does not look like JSON text.")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("JSON must be UTF-8 text.") from None
+
+
+def sniff_json_kind(data):
+    """Content sniff: "json" for an array of objects, "ndjson" for one
+    JSON object per line, else None. Cheap structural check only; the
+    parser still validates every row and cap. A CSV whose first line is
+    a JSON object would sniff as NDJSON, the same content-decides rule
+    XLSX magic bytes already follow."""
+    try:
+        text = _json_text(data)
+    except ValueError:
+        return None
+    stripped = text.lstrip()
+    if stripped.startswith("["):
+        return "json"
+    if stripped.startswith("{"):
+        first = next((line for line in text.splitlines() if line.strip()), "")
+        try:
+            value = json.loads(first)
+        except (ValueError, RecursionError):
+            return None
+        if isinstance(value, dict):
+            return "ndjson"
+    return None
+
+
+def _json_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate key {key!r} in a JSON object.")
+        obj[key] = value
+    return obj
+
+
+def _json_constant(name):
+    raise ValueError(f"JSON value {name} is not allowed; use null for missing.")
+
+
+def json_cell_text(value, row_no, column) -> str:
+    """Flat JSON value to cell text. Nested objects/arrays are refused:
+    a contract column is one value, and silently stringifying structure
+    would hide a shape change in the delivery."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        if value.bit_length() > 333:
+            raise ValueError(
+                f"Row {row_no} column {column!r} holds a number too large "
+                "to check."
+            )
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(
+                f"Row {row_no} column {column!r} holds a non-finite number."
+            )
+        if value.is_integer() and abs(value) < 1e16:
+            return str(int(value))
+        return repr(value)
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError(
+                f"Row {row_no} column {column!r} contains a NUL character."
+            )
+        return value
+    raise ValueError(
+        f"Row {row_no} column {column!r} holds a nested "
+        f"{'object' if isinstance(value, dict) else 'array'}; only flat "
+        "values (text, number, boolean, null) can be checked."
+    )
+
+
+def parse_json_bytes(
+    data,
+    *,
+    max_rows=MAX_ROWS,
+    max_scanned=MAX_SCANNED_ROWS,
+    max_header=MAX_HEADER,
+    max_cells=MAX_CELLS,
+    max_text=MAX_TEXT,
+):
+    """Parse a JSON array of flat objects, or NDJSON (one flat object
+    per line), into (header, row dicts, kind) under the same caps as
+    authenticated CSV. Keys become columns in first-seen order; a key
+    missing from a row is a missing value, like a short CSV row.
+
+    Parsing is incremental (one array element / one line at a time) so
+    row, cell, and text caps trip before a 5 MB body of tiny objects
+    can materialize into hundreds of thousands of dicts."""
+    kind = sniff_json_kind(data)
+    if kind is None:
+        raise ValueError(
+            "That file is not valid JSON. Send a JSON array of objects "
+            "or NDJSON (one object per line)."
+        )
+    label = "JSON" if kind == "json" else "NDJSON"
+    text = _json_text(data)
+    if len(text) > max_text + 1_000_000:
+        # Cell text is capped below; this only bounds decode work. The
+        # 5 MB body cap at every entry point is the real bound.
+        raise ValueError(f"{label} file is too large to check.")
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_json_object, parse_constant=_json_constant
+    )
+    deadline = time.monotonic() + JSON_PARSE_DEADLINE
+
+    def objects():
+        if kind == "ndjson":
+            scanned = 0
+            for line in text.splitlines():
+                scanned += 1
+                if scanned > max_scanned:
+                    raise ValueError(
+                        f"NDJSON can have up to {max_scanned:,} scanned "
+                        "lines, including blank lines."
+                    )
+                if not line.strip():
+                    continue
+                try:
+                    value = decoder.decode(line)
+                except ValueError as exc:
+                    if isinstance(exc, json.JSONDecodeError):
+                        raise ValueError(
+                            f"Line {scanned} is not valid JSON: {exc.msg}."
+                        ) from None
+                    if "digits" in str(exc):
+                        raise ValueError(
+                            f"Line {scanned} holds a number too large "
+                            "to check."
+                        ) from None
+                    raise
+                except RecursionError:
+                    raise ValueError(
+                        f"Line {scanned} is nested too deeply to check."
+                    ) from None
+                yield value
+            return
+        # JSON array, decoded one element at a time.
+        idx = text.index("[") + 1
+        end = len(text)
+        scanned = 0
+        while True:
+            while idx < end and text[idx] in " \t\r\n":
+                idx += 1
+            if idx < end and text[idx] == "]":
+                idx += 1
+                break
+            if scanned:
+                if idx >= end or text[idx] != ",":
+                    raise ValueError("That file is not a valid JSON array.")
+                idx += 1
+                while idx < end and text[idx] in " \t\r\n":
+                    idx += 1
+            scanned += 1
+            if scanned > max_scanned:
+                raise ValueError(
+                    f"JSON can have up to {max_scanned:,} scanned rows."
+                )
+            try:
+                value, idx = decoder.raw_decode(text, idx)
+            except ValueError as exc:
+                if isinstance(exc, json.JSONDecodeError):
+                    raise ValueError(
+                        f"That file is not valid JSON: {exc.msg}."
+                    ) from None
+                if "digits" in str(exc):
+                    raise ValueError(
+                        "That JSON file holds a number too large to check."
+                    ) from None
+                raise
+            except RecursionError:
+                raise ValueError(
+                    "That JSON file is nested too deeply to check."
+                ) from None
+            yield value
+        if text[idx:].strip():
+            raise ValueError("Unexpected content after the JSON array.")
+
+    header = []
+    seen = set()
+    rows = []
+    chars = 0
+    for row_no, obj in enumerate(objects(), 1):
+        if row_no % 512 == 0 and time.monotonic() > deadline:
+            raise ValueError(
+                f"That {label} file took too long to read. Split it "
+                "into smaller files and try again."
+            )
+        if not isinstance(obj, dict):
+            raise ValueError(
+                f"Row {row_no} is not a JSON object; every row must be "
+                "one flat object."
+            )
+        if len(obj) > MAX_RAW_WIDTH:
+            raise ValueError(
+                f"A JSON object can have up to {MAX_RAW_WIDTH:,} keys."
+            )
+        if len(rows) >= max_rows:
+            raise ValueError(f"{label} can have up to {max_rows:,} data rows.")
+        row = {}
+        for key, value in obj.items():
+            name = key.strip()
+            if not name:
+                raise ValueError(f"Row {row_no} has a key with no name.")
+            if name not in seen:
+                if len(header) >= max_header:
+                    raise ValueError(
+                        f"{label} can have up to {max_header} columns."
+                    )
+                seen.add(name)
+                header.append(name)
+                chars += len(name)
+            if name in row:
+                raise ValueError(
+                    f"Row {row_no} repeats column {name!r} after trimming "
+                    "key whitespace."
+                )
+            cell = json_cell_text(value, row_no, name)
+            if len(cell) > MAX_CELL:
+                raise ValueError(
+                    f"A {label} cell can have up to {MAX_CELL:,} characters."
+                )
+            chars += len(cell)
+            row[name] = cell
+        if chars > max_text:
+            raise ValueError(
+                f"{label} can have up to {max_text:,} characters of cell text."
+            )
+        # Final cell count is rows x final header width; checking the
+        # running product trips the cap before millions of dict entries
+        # materialize from a body of tiny objects.
+        if max_cells is not None and (len(rows) + 1) * len(header) > max_cells:
+            raise ValueError(
+                f"{label} can have up to {max_cells:,} cells, including "
+                "missing fields."
+            )
+        rows.append(row)
+    if not header:
+        raise ValueError(f"That {label} file has no columns.")
+    for row in rows:
+        for name in header:
+            row.setdefault(name, "")
+    return header, rows, kind
+
+
 def table_to_csv_text(header, rows) -> str:
-    """The stored source form of a parsed table. XLSX runs keep this CSV
-    text (not the workbook), so re-checks, quotas, retention, and the
-    clean/problem downloads behave exactly like a CSV run."""
+    """The stored source form of a parsed table. XLSX and JSON runs keep
+    this CSV text (not the original file), so re-checks, quotas,
+    retention, and the clean/problem downloads behave exactly like a
+    CSV run."""
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(header)

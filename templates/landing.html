@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Check recurring CSV and XLSX files against a data contract{% endblock %}
-{% block meta_description %}<meta name="description" content="Free CSV and XLSX checker. DataWatch validates recurring client and partner files against an agreed data contract and returns a row-level fix list. No signup needed.">{% endblock %}
+{% block title %}Check recurring CSV, XLSX, and JSON files against a data contract{% endblock %}
+{% block meta_description %}<meta name="description" content="Free CSV, XLSX, JSON, and NDJSON checker. DataWatch validates recurring client and partner files against an agreed data contract and returns a row-level fix list. No signup needed.">{% endblock %}
 {% block canonical %}<link rel="canonical" href="{{ public_base() }}/">{% endblock %}
 
 {% block content %}
   <section class="hero">
     <h1>Catch bad rows before they reach your report.</h1>
     <p class="lede">
-      Your client or partner sends the same CSV or XLSX every week. DataWatch checks it
+      Your client or partner sends the same CSV, XLSX, or JSON file every week. DataWatch checks it
       against the agreed contract before it breaks your report, import, or
       operations, and shows you a row-level fix list you can share.
     </p>
@@ -22,7 +22,7 @@
   <section aria-labelledby="how">
     <h2 id="how">How it works</h2>
     <ol class="steps">
-      <li><strong>Upload the file.</strong> The CSV or XLSX your client or partner sent you.</li>
+      <li><strong>Upload the file.</strong> The CSV, XLSX, or JSON file your client or partner sent you.</li>
       <li><strong>Pick a contract.</strong> Use a vendor template or let DataWatch infer one from the headers.</li>
       <li><strong>Get the fix list.</strong> Every failing row, the rule it broke, and clean and bad rows as downloads.</li>
     </ol>

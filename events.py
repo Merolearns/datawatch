@@ -26,7 +26,7 @@ ENUMS = {
     **BUCKETS,
     "page": ("landing", "checker", "template"),
     "referrer_class": ("direct", "internal", "search", "social", "other"),
-    "file_type": ("csv", "xlsx", "unknown"),
+    "file_type": ("csv", "xlsx", "json", "ndjson", "unknown"),
     "failure_class": (
         "too_large",
         "row_cap",

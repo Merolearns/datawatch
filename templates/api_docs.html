@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}API documentation{% endblock %}
-{% block meta_description %}<meta name="description" content="DataWatch API: send recurring CSV or XLSX deliveries to a data contract with an API key, get scores, violations, and run-to-run diffs back as JSON.">{% endblock %}
+{% block meta_description %}<meta name="description" content="DataWatch API: send recurring CSV, XLSX, JSON, or NDJSON deliveries to a data contract with an API key, get scores, violations, and run-to-run diffs back as JSON.">{% endblock %}
 {% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
 
 {% block content %}
@@ -31,8 +31,11 @@ X-API-Key: dw_your_key_here</code></pre>
 <p>
   The dataset id is in the dataset page URL. Send the file as the raw request
   body, or as a multipart <code>file</code> (or <code>csv_file</code>) part.
-  CSV and XLSX are both accepted; XLSX is detected by content, and only the
-  first sheet is checked. The body limit is 5 MB.
+  CSV, XLSX, JSON, and NDJSON are accepted and detected by content.
+  XLSX checks the first sheet only. JSON must be an array of flat
+  objects, or NDJSON with one flat object per line; nested objects and
+  arrays are refused, and a key missing from a row counts as a missing
+  value. The body limit is 5 MB.
 </p>
 <pre><code>curl -X POST https://your-datawatch-host/api/datasets/42/ingest \
   -H "Authorization: Bearer dw_your_key_here" \
@@ -42,6 +45,10 @@ X-API-Key: dw_your_key_here</code></pre>
 <pre><code>curl -X POST https://your-datawatch-host/api/datasets/42/ingest \
   -H "Authorization: Bearer dw_your_key_here" \
   -F file=@weekly-orders.xlsx</code></pre>
+<pre><code>curl -X POST https://your-datawatch-host/api/datasets/42/ingest \
+  -H "Authorization: Bearer dw_your_key_here" \
+  -H "Content-Type: application/json" \
+  --data-binary @weekly-orders.json</code></pre>
 <p>
   A successful ingest returns <code>201</code> with the run verdict:
 </p>
@@ -127,7 +134,7 @@ X-API-Key: dw_your_key_here</code></pre>
 
 <h2>Scheduled fetch</h2>
 <p>
-  Instead of pushing files, a dataset can pull a CSV or XLSX from an HTTPS URL
+  Instead of pushing files, a dataset can pull a CSV, XLSX, JSON, or NDJSON file from an HTTPS URL
   on a schedule. If the source needs a key, set the optional source auth
   header (<code>Authorization</code> or <code>X-API-Key</code>) on the dataset
   page. The header is sent only to the source host and stripped on a redirect

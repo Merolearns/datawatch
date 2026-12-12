@@ -357,7 +357,7 @@ def test_inference_errors_and_quota_do_not_save(authed_client, db, monkeypatch):
         "/datasets/new/infer", data={"inference_text": ""}
     )
     assert neither.status_code == 400
-    assert b"Upload one CSV or XLSX file" in neither.data
+    assert b"Upload one CSV, XLSX, JSON, or NDJSON file" in neither.data
 
     duplicate = authed_client.post(
         "/datasets/new/infer",

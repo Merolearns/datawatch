@@ -629,7 +629,7 @@ def test_row_cap(client):
 
 def test_wrong_file_type_rejected(client):
     resp = check(client, "a,b\n1,2\n", name="data.txt")
-    assert resp.status_code == 400 and b".csv or .xlsx" in resp.data
+    assert resp.status_code == 400 and b".csv, .xlsx, .json, or .ndjson" in resp.data
     resp = check(client, "a,b\n1,2\n", name="data.xlsx")
     assert resp.status_code == 400 and b"not a valid XLSX" in resp.data
     resp = check(client, _xlsx_bytes([["a"], [1]]), name="macro.xlsm")

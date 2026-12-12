@@ -282,12 +282,23 @@ def _draft(contract, header, rows, source_info, file_type):
 
 @engine.validation_job
 def infer_from_upload(filename, data, dataset_name=None):
-    """Parse an authenticated CSV/XLSX sample and infer a draft contract."""
+    """Parse an authenticated CSV/XLSX/JSON sample and infer a draft."""
     if engine.is_xlsx_bytes(data):
         header, rows, source_info = checker.read_xlsx(data, authenticated=True)
         file_type = "xlsx"
     elif (filename or "").lower().endswith(".xlsx"):
         raise InferenceError("That file is not a valid XLSX workbook.")
+    elif (filename or "").lower().endswith(".csv"):
+        header, rows, source_info = checker.read_csv(data, authenticated=True)
+        file_type = "csv"
+    elif engine.sniff_json_kind(data) is not None:
+        header, rows, source_info = checker.read_json(data, authenticated=True)
+        file_type = "json"
+    elif (filename or "").lower().endswith((".json", ".ndjson")):
+        raise InferenceError(
+            "That file is not valid JSON. Upload a JSON array of "
+            "objects or NDJSON (one object per line)."
+        )
     else:
         header, rows, source_info = checker.read_csv(data, authenticated=True)
         file_type = "csv"
@@ -300,14 +311,18 @@ def infer_from_upload(filename, data, dataset_name=None):
 
 @engine.validation_job
 def infer_from_paste(text, dataset_name=None):
-    """Parse pasted CSV text and infer a draft contract."""
+    """Parse pasted CSV or JSON text and infer a draft contract."""
     if len(text) > engine.MAX_TEXT:
         raise InferenceError(
-            f"Pasted CSV can have up to {engine.MAX_TEXT:,} characters."
+            f"Pasted text can have up to {engine.MAX_TEXT:,} characters."
         )
-    header, rows, source_info = checker.read_csv(
-        text.encode("utf-8"), authenticated=True
-    )
+    data = text.encode("utf-8")
+    if engine.sniff_json_kind(data) is not None:
+        header, rows, source_info = checker.read_json(data, authenticated=True)
+        file_type = "json"
+    else:
+        header, rows, source_info = checker.read_csv(data, authenticated=True)
+        file_type = "csv"
     name = _clean_dataset_name(dataset_name, "Pasted sample")
     contract = conservative_contract(name, header, rows)
-    return _draft(contract, header, rows, source_info, "csv")
+    return _draft(contract, header, rows, source_info, file_type)

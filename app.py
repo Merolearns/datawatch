@@ -452,7 +452,7 @@ def _measurement_hooks(app):
                 g.measurement_completed = dict(
                     events.result_properties(context["result"]),
                     template_slug=template_slug,
-                    file_type=ext[1:] if ext in (".csv", ".xlsx") else "unknown",
+                    file_type=ext[1:] if ext in (".csv", ".xlsx", ".json", ".ndjson") else "unknown",
                 )
                 if context.get("suggestion_slug"):
                     g.measurement_suggestion = context["suggestion_slug"]
@@ -1125,7 +1125,7 @@ def create_app(db_path=None):
         )
         if has_upload == has_paste:
             return _render_dataset_new(
-                error="Upload one CSV or XLSX file, or paste CSV text.",
+                error="Upload one CSV, XLSX, JSON, or NDJSON file, or paste CSV or JSON text.",
                 inference_name=inference_name[:engine.MAX_NAME],
                 inference_text=preserved_text,
                 status=400,
@@ -1397,6 +1397,7 @@ def create_app(db_path=None):
 
         text = None
         xlsx_bytes = None
+        json_bytes = None
         filename = None
 
         sample = request.form.get("sample")
@@ -1413,30 +1414,47 @@ def create_app(db_path=None):
             uploaded = request.files["csv_file"]
             data = uploaded.read()
             filename = uploaded.filename
-            # Magic bytes decide; a .xlsx name without workbook magic is
-            # refused instead of being decoded as mangled CSV text.
+            # Content decides; a .xlsx/.json name whose content is not
+            # that format is refused instead of being decoded as
+            # mangled CSV text.
             if engine.is_xlsx_bytes(data):
                 xlsx_bytes = data
             elif filename.lower().endswith(".xlsx"):
                 return _render_dataset(
                     dataset, "That file is not a valid XLSX workbook."
                 )
+            elif filename.lower().endswith(".csv"):
+                text = data.decode("utf-8-sig", errors="replace")
+            elif engine.sniff_json_kind(data) is not None:
+                json_bytes = data
+            elif filename.lower().endswith((".json", ".ndjson")):
+                return _render_dataset(
+                    dataset,
+                    "That file is not valid JSON. Upload a JSON array "
+                    "of objects or NDJSON (one object per line).",
+                )
             else:
                 text = data.decode("utf-8-sig", errors="replace")
         elif request.form.get("csv_text"):
-            text = request.form["csv_text"]
-            filename = "pasted.csv"
+            pasted = request.form["csv_text"]
+            if engine.sniff_json_kind(pasted.encode("utf-8")) is not None:
+                json_bytes = pasted.encode("utf-8")
+                filename = "pasted.json"
+            else:
+                text = pasted
+                filename = "pasted.csv"
 
-        if text is None and xlsx_bytes is None:
+        if text is None and xlsx_bytes is None and json_bytes is None:
             return _render_dataset(
                 dataset,
-                "Upload a CSV or XLSX file, paste CSV text, or use a sample.",
+                "Upload a CSV, XLSX, JSON, or NDJSON file, paste CSV "
+                "or JSON text, or use a sample.",
             )
 
         try:
             run_id, _result = monitor.execute_run(
                 db_path, dataset, text, filename, require_data_rows=True,
-                xlsx_bytes=xlsx_bytes,
+                xlsx_bytes=xlsx_bytes, json_bytes=json_bytes,
             )
         except engine.ValidationBusy as exc:
             return _render_dataset(dataset, str(exc)), 429
