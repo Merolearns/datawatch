@@ -127,7 +127,8 @@
 
     {% if show_truncated %}
       <p class="muted">
-        Showing the first 200 of {{ run.violations|length }} violations — download the CSV for the full list.
+        Showing {{ run.violations[:200]|length }} of {{ run.violations_total }} violations.
+        The CSV contains {{ run.violations|length }} violations.
       </p>
     {% endif %}
   {% endif %}

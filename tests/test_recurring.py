@@ -1,6 +1,7 @@
 import csv
 import datetime
 import io
+import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -234,7 +235,10 @@ def test_ingest_pattern_blocked_returns_saved_run(client, db):
         "name": "p",
         "columns": [{"name": "a", "type": "string", "pattern": "(a+)+$"}],
     }
-    dataset_id = make_dataset(db, contract=contract)
+    dataset_id = make_dataset(db)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE datasets SET contract_json = ? WHERE id = ?",
+                     (json.dumps(contract), dataset_id))
     resp = client.post(
         f"/api/datasets/{dataset_id}/ingest",
         data="a\nx\n",
@@ -816,7 +820,9 @@ def test_ingest_replays_across_keys_and_failure_does_not_burn_key(db, client, po
     first = client.post(url, data=DIRTY, headers=headers)
     assert first.status_code == 201
     headers["X-API-Key"] = make_key(client)
-    replay = client.post(url, data=CLEAN, headers=headers)
+    conflict = client.post(url, data=CLEAN, headers=headers)
+    assert conflict.status_code == 409 and "different payload" in conflict.json["error"]
+    replay = client.post(url, data=DIRTY, headers=headers)
     assert replay.status_code == 201 and replay.json == first.json
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert len(store.list_runs(db, dataset_id)) == 1
@@ -848,9 +854,9 @@ def test_ingest_in_flight_conflict_and_validation_cap(app, db, client, monkeypat
 
     monkeypatch.setattr(monitor, "execute_run", slow)
 
-    def ingest(idempotency_key):
+    def ingest(idempotency_key, data=CLEAN):
         return app.test_client().post(
-            url, data=CLEAN,
+            url, data=data,
             headers={"X-API-Key": api_key, "Idempotency-Key": idempotency_key},
         )
 
@@ -860,7 +866,9 @@ def test_ingest_in_flight_conflict_and_validation_cap(app, db, client, monkeypat
         try:
             gate.wait(timeout=5)
             duplicate = ingest("first")
-            assert duplicate.status_code == 409 and duplicate.is_json
+            assert duplicate.status_code == 409 and "in progress" in duplicate.json["error"]
+            conflict = ingest("first", DIRTY)
+            assert conflict.status_code == 409 and "different payload" in conflict.json["error"]
             excess = ingest("third")
             assert excess.status_code == 429 and excess.is_json and excess.headers["Retry-After"]
         finally:

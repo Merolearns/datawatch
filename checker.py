@@ -86,10 +86,10 @@ def _col(
 TF = ["true", "false"]
 
 
-def _shopify_checks(rows):
+def _shopify_checks(rows, out=None):
     """A row with a blank Title is a variant/image row and must carry the
     product's URL handle."""
-    out = []
+    out = [] if out is None else out
     for i, row in enumerate(rows, 1):
         if not row.get("Title", "").strip() and not row.get("URL handle", "").strip():
             out.append(
@@ -112,8 +112,8 @@ def _num(value):
         return None
 
 
-def _journal_checks(rows):
-    out = []
+def _journal_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     totals = {}  # Journal No. -> [first row, debits, credits]
     for i, row in enumerate(rows, 1):
@@ -191,8 +191,8 @@ def _journal_checks(rows):
 
 
 def _full_name_check(full, first, last, rule):
-    def checks(rows):
-        out = []
+    def checks(rows, out=None):
+        out = [] if out is None else out
         for i, row in enumerate(rows, 1):
             if row.get(full, "").strip() and (
                 row.get(first, "").strip() or row.get(last, "").strip()
@@ -211,8 +211,8 @@ def _full_name_check(full, first, last, rule):
     return checks
 
 
-def _mailchimp_checks(rows):
-    out = []
+def _mailchimp_checks(rows, out=None):
+    out = [] if out is None else out
     for i, row in enumerate(rows, 1):
         email = row.get("Email Address", "").strip().casefold()
         local = email.split("@", 1)[0]
@@ -252,8 +252,8 @@ _WOO_TYPES = {
 }
 
 
-def _woocommerce_checks(rows):
-    out = []
+def _woocommerce_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     for i, row in enumerate(rows, 1):
         raw_type = row.get("Type", "").strip()
@@ -300,8 +300,8 @@ def _woocommerce_checks(rows):
     return out, checks
 
 
-def _xero_checks(rows):
-    out = []
+def _xero_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     journals = []  # [first row, signed total]
     for i, row in enumerate(rows, 1):
@@ -385,8 +385,8 @@ def _parses(value, fmt):
 
 
 def _qbo_name_check(column):
-    def checks(rows):
-        out = []
+    def checks(rows, out=None):
+        out = [] if out is None else out
         for i, row in enumerate(rows, 1):
             name = row.get(column, "").strip()
             if ":" in name or '"' in name:
@@ -414,8 +414,8 @@ def _qbo_name_check(column):
     return checks
 
 
-def _netsuite_checks(rows):
-    out = []
+def _netsuite_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     entries = {}
     for i, row in enumerate(rows, 1):
@@ -480,8 +480,8 @@ _KLAVIYO_CONSENT = {
 }
 
 
-def _klaviyo_checks(rows):
-    out = []
+def _klaviyo_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     id_cols = ("Email", "Email Address", "Phone Number", "External ID")
     present = [c for c in id_cols if rows and c in rows[0]]
@@ -582,8 +582,8 @@ def _klaviyo_checks(rows):
     return out, checks
 
 
-def _square_checks(rows):
-    out = []
+def _square_checks(rows, out=None):
+    out = [] if out is None else out
     checks = 0
     items = {}
     for i, row in enumerate(rows, 1):
@@ -624,8 +624,8 @@ def _square_checks(rows):
     return out, checks
 
 
-def _gusto_checks(rows):
-    out = []
+def _gusto_checks(rows, out=None):
+    out = [] if out is None else out
     seen = {}
     for i, row in enumerate(rows, 1):
         date = row.get("Start date", "").strip()
@@ -1364,6 +1364,8 @@ def _table(raw_rows):
                 f"checker reads up to {MAX_RAW_WIDTH} per row."
             )
         values = [_cell(v) for v in raw]
+        if any(len(value) > engine.MAX_CELL for value in values):
+            raise CheckError(f"A cell can have up to {engine.MAX_CELL:,} characters.")
         chars += sum(map(len, values))
         if chars > MAX_TEXT_CHARS:
             raise CheckError(
@@ -1566,22 +1568,22 @@ def run_check(template_slug, filename, header, rows):
         contract = infer_contract(stem or "Inferred contract", header, rows)
         keyed = [dict(zip(header, r)) for r in rows]
 
-    result = engine.validate(keyed, contract)
+    counts = engine.ViolationCounts()
+    result = engine.validate(keyed, contract, counts=counts)
     checks = TEMPLATES.get(template_slug, {}).get("checks")
     if checks and keyed and keyed[0]:
-        # Custom checks count exactly like engine checks: their violations
-        # join the list and their check count joins checks_run, then the
-        # score is recomputed with the engine's own formula.
-        extra_violations, extra_checks = checks(keyed)
-        result["violations"].extend(extra_violations)
+        _, extra_checks = checks(keyed, counts)
+        result.update(counts.result())
         result["violations"].sort(key=lambda v: v["row"] or 0)
         result["checks_run"] += extra_checks
-        errors = len(result["violations"])
+        errors = counts.total
         result["summary"]["errors"] = errors
         result["passed"] = errors == 0
         result["score"] = max(
             0.0, round(100 * (1 - errors / max(1, result["checks_run"])), 1)
         )
+        for column, stats in result["column_stats"].items():
+            stats["violations"] = counts.columns[column]
     return contract, result, info
 
 
@@ -1635,10 +1637,15 @@ def sanitize_contract(raw):
         )
     if not columns:
         return None
-    return {
-        "name": str(raw.get("name") or "").strip()[:100] or "Checked file",
+    contract = {
+        "name": str(raw.get("name") or "").strip()[:engine.MAX_NAME] or "Checked file",
         "columns": columns,
     }
+    try:
+        engine.validate_contract(contract, name=contract["name"], check_patterns=True)
+    except ValueError:
+        return None
+    return contract
 
 
 def claim_pending_contract(db_path, user_id):
@@ -1766,10 +1773,13 @@ def check():
         return _form_page(page, slug, busy, 429)
     try:
         return _check_upload(page, slug)
+    except engine.ValidationBusy as exc:
+        return _form_page(page, slug, str(exc), 429)
     finally:
         _release()
 
 
+@engine.validation_job
 def _check_upload(page, slug):
     upload = request.files.get("file")
     if not upload or not upload.filename:
@@ -1779,8 +1789,12 @@ def _check_upload(page, slug):
     except CheckError as e:
         return _form_page(page, slug, str(e), 400)
 
-    contract, result, info = run_check(slug, upload.filename, header, rows)
-    bad = sorted({v["row"] for v in result["violations"] if v["row"]})
+    filename = engine.shorten(upload.filename, engine.MAX_FILENAME)
+    try:
+        contract, result, info = run_check(slug, filename, header, rows)
+    except ValueError as exc:
+        return _form_page(page, slug, str(exc), 400)
+    bad = result["bad_rows"]
     payload = {
         "header": header,
         "rows": rows,
@@ -1790,11 +1804,13 @@ def _check_upload(page, slug):
             for v in result["violations"]
         ],
     }
+    if result["violations_truncated"]:
+        payload["violations"].append(["", "", "truncated", engine.truncation_notice(result), ""])
     return render_template(
         "check_result.html",
         templates=TEMPLATES,
         tpl=TEMPLATES.get(slug),
-        filename=upload.filename,
+        filename=filename,
         result=result,
         contract=contract,
         save_json=json.dumps(_compact(contract)),

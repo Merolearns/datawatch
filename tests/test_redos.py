@@ -184,7 +184,12 @@ def legacy_db(tmp_path):
     path = str(tmp_path / "test.db")
     store.init_db(path)
     user_id = store.create_user(path, "tester", "hash")
-    dataset_id = store.create_dataset(path, user_id, "evil", EVIL_CONTRACT)
+    dataset_id = store.create_dataset(path, user_id, "evil", {"columns": []})
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE datasets SET contract_json = ? WHERE id = ?",
+            (json.dumps(EVIL_CONTRACT), dataset_id),
+        )
     dataset = store.get_dataset(path, dataset_id)
     store.set_last_csv(path, dataset_id, EVIL_CSV, "evil.csv")
     store.upsert_schedule(path, dataset_id, 15, True)

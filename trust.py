@@ -12,6 +12,7 @@ import time
 from flask import Response, abort, redirect, render_template, request, session, url_for
 
 import auth
+import engine
 import recurring
 import store
 
@@ -67,10 +68,17 @@ def register_routes(
         return dataset
 
     def edit_page(dataset, error=None, status=200):
+        columns = dataset["contract"]["columns"]
+        try:
+            engine.validate_contract(dataset["contract"])
+        except ValueError as exc:
+            error = error or f"Replace the legacy contract to edit this dataset. {exc}"
+            columns = []
+            status = 400
         return render_template(
             "dataset_new.html",
             error=error,
-            prefill=dataset["contract"]["columns"],
+            prefill=columns,
             dataset_name=dataset["name"],
             edit_dataset=dataset,
         ), status
@@ -101,9 +109,12 @@ def register_routes(
     @app.route("/datasets/<int:dataset_id>/clone", methods=["POST"])
     @login_required
     def dataset_clone(dataset_id):
-        new_id = store.clone_dataset(
-            db_path, dataset_id, session["user_id"], request.form.get("new_name")
-        )
+        try:
+            new_id = store.clone_dataset(
+                db_path, dataset_id, session["user_id"], request.form.get("new_name")
+            )
+        except ValueError as exc:
+            return render_dataset(owned(dataset_id), str(exc)), 400
         if new_id is None:
             abort(404)
         return redirect(url_for("dataset_detail", dataset_id=new_id))
@@ -175,8 +186,8 @@ def register_routes(
         error = confirm_password(user, current, "Current password is wrong.")
         if error:
             return error
-        if len(new) < 8:
-            return account_page("New password must be at least 8 characters.", status=400)
+        if not auth.valid_new_password(new):
+            return account_page(auth.NEW_PASSWORD_ERROR, status=400)
         if new != request.form.get("confirm_password", ""):
             return account_page("New passwords do not match.", status=400)
         if new == current:

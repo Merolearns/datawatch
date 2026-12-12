@@ -53,9 +53,9 @@ def test_login_requires_csrf_token(app):
 
 def test_sixth_attempt_is_locked(app, client, caplog):
     register(client)
-    client.get("/logout")
+    client.post("/logout")
     register(client, "another")
-    client.get("/logout")
+    client.post("/logout")
 
     with caplog.at_level(logging.INFO, logger=app.logger.name):
         for _ in range(5):
@@ -80,7 +80,7 @@ def test_sixth_attempt_is_locked(app, client, caplog):
 
 def test_username_variants_share_limit(client):
     register(client)
-    client.get("/logout")
+    client.post("/logout")
     for username in ("Tester", " tester ", "TESTER", "Tester", " tester "):
         fail_login(client, username)
     assert login(client, "TESTER").status_code == 429
@@ -88,13 +88,13 @@ def test_username_variants_share_limit(client):
 
 def test_success_resets_failures(client):
     register(client)
-    client.get("/logout")
+    client.post("/logout")
     for _ in range(2):
         for _ in range(4):
             fail_login(client)
         assert login(client).status_code == 302
         assert client.get("/").status_code == 200
-        client.get("/logout")
+        client.post("/logout")
 
 
 def test_limiter_expiration_and_reset():

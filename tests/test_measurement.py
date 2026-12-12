@@ -375,7 +375,7 @@ def test_checker_claim_origin(client, db, claim):
     if claim != "register":
         register(client)
         if claim == "login":
-            client.get("/logout")
+            client.post("/logout")
     upload(client)
     contract = {
         "name": "private_contract",

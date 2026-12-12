@@ -22,7 +22,10 @@
         <a href="/account" class="user">{{ session.username }}</a>
         <a href="/alerts">Alerts{% if g.unread_alerts %} ({{ g.unread_alerts }}){% endif %}</a>
         <a href="/account">Account</a>
-        <a href="/logout">Log out</a>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="nav-logout">Log out</button>
+        </form>
       {% else %}
         <a href="/login">Log in</a>
         <a href="/register">Sign up</a>

@@ -5,15 +5,17 @@ cannot be parsed is skipped (the validator already flags it).
 """
 
 import datetime
+import math
 from collections import Counter
+
+import engine
 
 
 def _parse_number(value, col_type):
     try:
-        if col_type == "integer":
-            return int(value)
-        return float(value)
-    except (TypeError, ValueError):
+        number = int(value) if col_type == "integer" else float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -30,11 +32,14 @@ def _median(values):
     mid = n // 2
     if n % 2:
         return round(float(ordered[mid]), 2)
-    return round((ordered[mid - 1] + ordered[mid]) / 2, 2)
+    return round(ordered[mid - 1] / 2 + ordered[mid] / 2, 2)
 
 
 def profile_columns(rows, contract):
     """Return {column_name: stats} for each column in the contract."""
+    contract = contract or {}
+    engine.validate_contract(contract)
+    engine.validate_rows(rows, contract)
     result = {}
     columns = contract.get("columns", []) if contract else []
 
@@ -63,17 +68,18 @@ def profile_columns(rows, contract):
             "rows": total,
             "nulls": nulls,
             "null_pct": round(100 * nulls / total, 1) if total else 0.0,
-            "distinct": len(set(values)),
         }
 
         if col_type in ("integer", "number"):
+            stats["distinct"] = len(set(values))
             numbers = [
                 n for n in (_parse_number(v, col_type) for v in values) if n is not None
             ]
             if numbers:
                 stats["min"] = min(numbers)
                 stats["max"] = max(numbers)
-                stats["mean"] = round(sum(numbers) / len(numbers), 2)
+                scale = max(abs(stats["min"]), abs(stats["max"])) or 1
+                stats["mean"] = round(math.fsum(n / scale for n in numbers) / len(numbers) * scale, 2)
                 stats["median"] = _median(numbers)
             else:
                 stats["min"] = None
@@ -81,6 +87,7 @@ def profile_columns(rows, contract):
                 stats["mean"] = None
                 stats["median"] = None
         elif col_type == "date":
+            stats["distinct"] = len(set(values))
             dates = [d for d in (_parse_date(v) for v in values) if d is not None]
             if dates:
                 stats["earliest"] = min(dates).isoformat()
@@ -89,9 +96,11 @@ def profile_columns(rows, contract):
                 stats["earliest"] = None
                 stats["latest"] = None
         else:
+            counts = Counter(values)
+            stats["distinct"] = len(counts)
             stats["top_values"] = [
-                {"value": value, "count": count}
-                for value, count in Counter(values).most_common(5)
+                {"value": engine.shorten(value), "count": count}
+                for value, count in counts.most_common(5)
             ]
 
         result[name] = stats

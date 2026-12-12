@@ -257,9 +257,17 @@ def test_run_pages_show_contract_version(app):
 # ---- pattern block ---------------------------------------------------------------
 
 
+def legacy_unsafe_dataset(db, user):
+    dataset_id = store.create_dataset(db, user, "codes", CONTRACT)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE datasets SET contract_json = ? WHERE id = ?",
+                     (json.dumps(EVIL), dataset_id))
+    return dataset_id
+
+
 def test_block_clears_only_after_passing_run_on_edited_contract(db):
     user = store.create_user(db, "alice", "h")
-    dataset_id = store.create_dataset(db, user, "codes", EVIL)
+    dataset_id = legacy_unsafe_dataset(db, user)
     _run, result = monitor.execute_run(
         db, store.get_dataset(db, dataset_id), EVIL_CSV, "e.csv"
     )
@@ -299,7 +307,7 @@ def test_passing_run_on_stale_version_does_not_unblock(db):
 
 def test_unsafe_run_on_stale_version_does_not_block(db):
     user = store.create_user(db, "alice", "h")
-    dataset_id = store.create_dataset(db, user, "codes", EVIL)
+    dataset_id = legacy_unsafe_dataset(db, user)
     stale = store.get_dataset(db, dataset_id)
     store.update_dataset_contract(db, dataset_id, user, "codes", CONTRACT)
     run_id, result = monitor.execute_run(db, stale, EVIL_CSV, "e.csv")
@@ -311,8 +319,11 @@ def test_unsafe_run_on_stale_version_does_not_block(db):
 
 def test_run_without_version_resolves_current(db):
     user = store.create_user(db, "alice", "h")
-    dataset_id = store.create_dataset(db, user, "codes", EVIL)
-    store.update_dataset_contract(db, dataset_id, user, "codes", EVIL)
+    dataset_id = legacy_unsafe_dataset(db, user)
+    store.update_dataset_contract(db, dataset_id, user, "codes", CONTRACT)
+    with store._connect(db) as conn:
+        conn.execute("UPDATE datasets SET contract_json = ? WHERE id = ?",
+                     (json.dumps(EVIL), dataset_id))
     bare = {"id": dataset_id, "name": "codes", "contract": EVIL}
     monitor.execute_run(db, bare, EVIL_CSV, "e.csv")
     assert store.is_pattern_blocked(db, dataset_id)
@@ -358,8 +369,10 @@ def test_clone_copies_contract_and_pattern_block(db):
     (event,) = store.list_audit_log(db, event_type="contract_cloned")
     assert event["metadata"]["source_dataset_id"] == src
 
-    named = store.clone_dataset(db, src, alice, "x" * 300)
-    assert store.get_dataset(db, named)["name"] == "x" * 100
+    with pytest.raises(ValueError, match="Dataset name"):
+        store.clone_dataset(db, src, alice, "x" * 121)
+    named = store.clone_dataset(db, src, alice, "x" * 120)
+    assert store.get_dataset(db, named)["name"] == "x" * 120
 
     store.set_last_csv(db, clone_id, SAFE_CSV, "cached.csv")
     store.upsert_schedule(db, clone_id, 60, True)

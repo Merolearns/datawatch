@@ -35,3 +35,10 @@ def verify_password(password: str, stored: str) -> bool:
         ITERATIONS,
     )
     return hmac.compare_digest(computed, expected)
+
+
+NEW_PASSWORD_ERROR = "New password must be at least 8 characters, with a maximum of 256 characters and 1,024 UTF-8 bytes."
+
+
+def valid_new_password(password):
+    return 8 <= len(password) <= 256 and len(password.encode("utf-8")) <= 1024

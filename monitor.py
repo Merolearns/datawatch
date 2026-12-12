@@ -78,7 +78,8 @@ def public_origin():
     return origin
 
 
-def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None):
+@engine.validation_job
+def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None, require_data_rows=False):
     """Run the contract against CSV text and save everything.
 
     Returns (run_id, validate result). A ValueError from parsing propagates
@@ -96,7 +97,11 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         # block guards come from the same current row.
         dataset = store.get_dataset(db_path, dataset["id"])
     version_id = dataset["current_contract_version_id"]
+    engine.validate_contract(dataset["contract"])
     rows = engine.parse_csv_text(text)
+    if not rows and (require_data_rows or source in ("api", "url")):
+        raise ValueError("The CSV has no data rows.")
+    filename = engine.shorten(filename, engine.MAX_FILENAME)
     try:
         result = engine.validate(rows, dataset["contract"])
     except redos.PatternUnsafeError as exc:
@@ -127,6 +132,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             "column_stats": {},
             "summary": {"errors": 1, "warnings": 0},
         }
+        result.update(engine.violation_metadata(result))
         run_id = store.save_run(
             db_path, dataset["id"], filename, result, profile=None,
             source=source, contract_version_id=version_id,
@@ -246,9 +252,21 @@ def _row_count_alert(db_path, dataset, result, run_id):
     ]
 
 
+def _slack_text(value):
+    # Preserve raw data in structured fields. Slack gets plain display text
+    # with its reserved entities escaped and formatting markers neutralized.
+    return (value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .translate(str.maketrans("*_`~@", "＊＿｀～＠")))
+
+
 def webhook_payload(dataset, alert, run=None):
     payload = {
-        "text": f"DataWatch alert for {dataset['name']}: {alert['message']}",
+        "text": f"DataWatch alert for {_slack_text(dataset['name'])}: {_slack_text(alert['message'])}",
+        "mrkdwn": False,
+        "parse": "none",
+        "link_names": 0,
+        "unfurl_links": False,
+        "unfurl_media": False,
         "event": "alert.created",
         "dataset": {"id": dataset["id"], "name": dataset["name"]},
         "alert": {
@@ -426,8 +444,6 @@ def run_due_checks(db_path, now=None):
                     if not admitted:
                         continue
                     text = netguard.fetch_https_csv(source_url)
-                if not engine.parse_csv_text(text):
-                    raise ValueError("fetched CSV has no data rows")
                 stored = {"text": text, "filename": URL_FILENAME}
                 source = "url"
             else:
@@ -453,6 +469,9 @@ def run_due_checks(db_path, now=None):
             )
             made.append({"dataset_id": dataset_id, "run_id": run_id})
             logger.info("event=scheduled_run dataset_id=%s run_id=%s", dataset_id, run_id)
+        except engine.ValidationBusy:
+            # Leave the schedule due so the next tick can retry.
+            continue
         except Exception as exc:  # one dataset must not stop the others
             logger.warning(
                 "event=scheduler_skip dataset_id=%s error_type=%s",

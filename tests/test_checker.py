@@ -474,7 +474,7 @@ def test_save_contract_through_registration(app, client):
         assert "pending_contract_token" not in sess
     assert pending_count(app) == 0
     # Later logins land on the dashboard again.
-    client.get("/logout")
+    client.post("/logout")
     resp = client.post("/login", data={"username": "saver", "password": "password123"})
     assert resp.location.endswith("/")
 

@@ -68,8 +68,8 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if run.violations|length > limit %}
-    <p class="muted small">Showing the first {{ limit }} of {{ run.violations|length }} violations. Download the violations CSV for the full list.</p>
+    {% if run.violations_total > limit %}
+    <p class="muted small">Showing {{ violations|length }} of {{ run.violations_total }} violations. The CSV contains {{ run.violations|length }} violations.</p>
     {% endif %}
     {% else %}
     <p>No problems found. Every row matched the data contract.</p>

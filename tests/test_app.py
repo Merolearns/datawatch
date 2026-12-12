@@ -81,7 +81,7 @@ def test_register_short_password_no_login(client):
 
 
 def test_logout_and_login(authed_client):
-    authed_client.get("/logout")
+    authed_client.post("/logout")
     resp = authed_client.post(
         "/login",
         data={"username": "tester", "password": "password123"},
@@ -89,7 +89,7 @@ def test_logout_and_login(authed_client):
     )
     assert b"Your datasets" in resp.data
 
-    authed_client.get("/logout")
+    authed_client.post("/logout")
     bad = authed_client.post(
         "/login",
         data={"username": "tester", "password": "wrongpass"},

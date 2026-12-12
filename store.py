@@ -6,6 +6,7 @@ import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+import engine
 import events
 
 
@@ -387,6 +388,7 @@ def _insert_dataset(
     pattern_blocked=False,
     **metadata,
 ) -> int:
+    engine.validate_contract(contract, name=name)
     workspace_id = _personal_workspace_id(conn, user_id)
     contract_json = json.dumps(contract)
     now = _utc_now()
@@ -572,6 +574,9 @@ def save_run(
     summary = result.get("summary", {})
     errors = summary.get("errors", 0)
     warnings = summary.get("warnings", 0)
+    metadata = engine.violation_metadata(result)
+    if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
+        metadata["violations_truncated"] = True
 
     with _connect(db_path) as conn:
         if contract_version_id is None:
@@ -583,12 +588,12 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
-                filename,
+                engine.shorten(filename, engine.MAX_FILENAME),
                 result["score"],
                 errors,
                 warnings,
@@ -600,11 +605,12 @@ def save_run(
                 _utc_now(),
                 contract_version_id,
                 source_csv_text,
+                json.dumps(metadata),
             ),
         )
         run_id = cur.lastrowid
 
-        for v in result.get("violations", []):
+        for v in result.get("violations", [])[:engine.MAX_VIOLATIONS]:
             conn.execute(
                 """
                 INSERT INTO violations
@@ -617,8 +623,8 @@ def save_run(
                     v.get("column"),
                     v["rule"],
                     v["severity"],
-                    v["message"],
-                    v.get("value"),
+                    engine.shorten(v["message"]),
+                    engine.shorten(v.get("value")),
                 ),
             )
 
@@ -656,7 +662,7 @@ def get_run(db_path, run_id):
             """
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
-                   r.source, r.created_at, r.contract_version_id,
+                   r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
                    v.version_no AS contract_version_no
             FROM runs r
             LEFT JOIN contract_versions v ON v.id = r.contract_version_id
@@ -678,12 +684,45 @@ def get_run(db_path, run_id):
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
+            LIMIT ?
             """,
-            (run_id,),
+            (run_id, engine.MAX_VIOLATIONS),
         ).fetchall()
         result["violations"] = [dict(v) for v in vrows]
+        metadata = result.pop("violation_metadata_json")
+        if metadata:
+            result.update(json.loads(metadata))
+        else:
+            # Legacy runs have no metadata. Aggregate in SQLite so reading
+            # one cannot materialize an unbounded violation list, while
+            # grouped counts and bad rows remain exact.
+            total = conn.execute(
+                "SELECT COUNT(*) FROM violations WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
+            grouped = conn.execute(
+                """
+                SELECT column_name AS column, rule, COUNT(*) AS count
+                FROM violations WHERE run_id = ?
+                GROUP BY column_name, rule
+                ORDER BY count DESC, column_name, rule
+                """,
+                (run_id,),
+            ).fetchall()
+            bad_rows = conn.execute(
+                """
+                SELECT DISTINCT row_no FROM violations
+                WHERE run_id = ? AND row_no IS NOT NULL
+                ORDER BY row_no LIMIT ?
+                """,
+                (run_id, engine.MAX_ROWS + 1),
+            ).fetchall()
+            result.update({
+                "violations_total": total,
+                "violations_truncated": total > len(result["violations"]),
+                "violations_summary": [dict(group) for group in grouped],
+                "bad_rows": [row[0] for row in bad_rows],
+            })
         return result
-
 
 def latest_runs(db_path, user_id, limit=10):
     with _connect(db_path) as conn:
@@ -706,7 +745,7 @@ def set_last_csv(db_path, dataset_id, text, filename):
     with _connect(db_path) as conn:
         conn.execute(
             "UPDATE datasets SET last_csv_text = ?, last_filename = ? WHERE id = ?",
-            (text, filename, dataset_id),
+            (text, engine.shorten(filename, engine.MAX_FILENAME), dataset_id),
         )
 
 
@@ -942,6 +981,7 @@ def update_dataset_contract(
         row = _owned_dataset(conn, dataset_id, user_id)
         if row is None:
             return None
+        engine.validate_contract(contract, name=name)
         prev_no = conn.execute(
             "SELECT MAX(version_no) FROM contract_versions WHERE dataset_id = ?",
             (dataset_id,),
@@ -981,7 +1021,7 @@ def update_dataset_contract(
         return new_no
 
 
-def list_contract_versions(db_path, dataset_id, user_id):
+def list_contract_versions(db_path, dataset_id, user_id, limit=None):
     """Newest first, or None when the user does not own the dataset."""
     with _connect(db_path) as conn:
         if _owned_dataset(conn, dataset_id, user_id) is None:
@@ -989,8 +1029,8 @@ def list_contract_versions(db_path, dataset_id, user_id):
         rows = conn.execute(
             "SELECT id, dataset_id, version_no, contract_json, created_by_user_id,"
             " change_summary, created_at FROM contract_versions"
-            " WHERE dataset_id = ? ORDER BY version_no DESC",
-            (dataset_id,),
+            " WHERE dataset_id = ? ORDER BY version_no DESC LIMIT ?",
+            (dataset_id, -1 if limit is None else limit),
         ).fetchall()
     versions = []
     for row in rows:
@@ -1024,7 +1064,7 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
         row = _owned_dataset(conn, dataset_id, user_id)
         if row is None:
             return None
-        name = (new_name or "").strip()[:100] or f"Copy of {row['name']}"[:100]
+        name = (new_name or "").strip() or f"Copy of {row['name']}"[:engine.MAX_NAME]
         contract = json.loads(row["contract_json"])
         contract["name"] = name
         return _insert_dataset(
@@ -1176,6 +1216,8 @@ def _init_recurring(conn):
     )
     _add_column_if_missing(conn, "alerts", "dedupe_key", "TEXT")
     _add_column_if_missing(conn, "runs", "source_csv_text", "TEXT")
+    _add_column_if_missing(conn, "runs", "violation_metadata_json", "TEXT")
+    _add_column_if_missing(conn, "ingest_idempotency", "payload_hash", "TEXT")
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS alerts_dedupe_key"
         " ON alerts(dedupe_key) WHERE dedupe_key IS NOT NULL"
@@ -1702,20 +1744,20 @@ def get_ingest_replay(db_path, scope):
     with _connect(db_path) as conn:
         conn.execute("DELETE FROM ingest_idempotency WHERE expires_at <= ?", (now,))
         row = conn.execute(
-            "SELECT response_json FROM ingest_idempotency"
+            "SELECT response_json, payload_hash FROM ingest_idempotency"
             " WHERE user_id = ? AND dataset_id = ? AND request_key = ?",
             scope,
         ).fetchone()
-    return json.loads(row["response_json"]) if row else None
+    return (row["payload_hash"], json.loads(row["response_json"])) if row else None
 
 
-def save_ingest_replay(conn, scope, run_id, response):
+def save_ingest_replay(conn, scope, run_id, response, payload_hash):
     expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
     conn.execute(
         "INSERT INTO ingest_idempotency"
-        " (user_id, dataset_id, request_key, run_id, response_json, expires_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (*scope, run_id, json.dumps(response), expires),
+        " (user_id, dataset_id, request_key, run_id, response_json, expires_at, payload_hash)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (*scope, run_id, json.dumps(response), expires, payload_hash),
     )
 
 

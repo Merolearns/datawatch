@@ -34,8 +34,7 @@
     </div>
     <p class="muted small">
       Built in your browser from this page. Your file's rows were not stored on our server.
-      Values starting with =, +, -, @, tab, or carriage return get a leading
-      apostrophe so spreadsheets do not run them as formulas.
+      Values with formula prefixes get a leading apostrophe to reduce formula execution in spreadsheets.
     </p>
   </section>
 
@@ -73,8 +72,8 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if result.violations|length > shown|length %}
-      <p class="muted small">Showing the first {{ shown|length }} of {{ result.violations|length }} violations. The violations download has all of them.</p>
+    {% if result.violations_total > shown|length %}
+      <p class="muted small">Showing {{ shown|length }} of {{ result.violations_total }} violations. The CSV contains {{ result.violations|length }} violations.</p>
     {% endif %}
   {% else %}
     <p class="score-good">No violations. Every row matches the contract.</p>
@@ -108,7 +107,11 @@
       var data = JSON.parse(document.getElementById("check-payload").textContent);
       function safe(v) {
         v = String(v);
-        return /^ *[=+\-@\t\r\n]/.test(v.normalize("NFKC")) ? "'" + v : v;
+        for (const char of v.normalize("NFKC")) {
+          if (/[=+\-@\t\r\n\v\f]/.test(char)) return "'" + v;
+          if (!/[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(char)) break;
+        }
+        return v;
       }
       function line(values) {
         return values.map(function (v) {

@@ -1,8 +1,10 @@
 import csv
 import functools
+import hashlib
 import io
 import json
 import logging
+import math
 import os
 import secrets
 import sqlite3
@@ -32,7 +34,6 @@ import engine
 import events
 import monitor
 import recurring
-import redos
 import store
 import trust
 
@@ -67,12 +68,17 @@ ORDERS_CONTRACT = {
 def _to_limit(raw, col_type):
     """Parse a min/max form value: float for numeric columns, ISO string for
     dates, None when blank. Returns (value, error-or-None)."""
+    if len(raw or "") > engine.MAX_LIMIT:
+        return None, f"Min/max can have up to {engine.MAX_LIMIT} characters."
     raw = (raw or "").strip()
     if not raw:
         return None, None
     if col_type in ("integer", "number"):
         try:
-            return float(raw), None
+            number = float(raw)
+            if not math.isfinite(number):
+                return None, "Min/max must be a finite number."
+            return number, None
         except ValueError:
             return None, f"Min/max must be a number, got {raw!r}."
     return raw, None
@@ -93,12 +99,16 @@ def _parse_contract_form(form):
     patterns = form.getlist("col_pattern")
     alloweds = form.getlist("col_allowed")
 
+    if len(names) > engine.MAX_COLUMNS:
+        return None, f"A contract can have up to {engine.MAX_COLUMNS} columns."
     columns = []
     seen_names = set()
     for i in range(len(names)):
         name = names[i].strip()
         if not name:
             continue
+        if len(name) > engine.MAX_COLUMN_NAME:
+            return None, f"Column names can have up to {engine.MAX_COLUMN_NAME} characters."
         if name in seen_names:
             return None, f"Column {name!r} is listed twice."
         seen_names.add(name)
@@ -115,15 +125,6 @@ def _parse_contract_form(form):
         pattern = (
             patterns[i].strip() if i < len(patterns) and patterns[i].strip() else None
         )
-        if pattern:
-            try:
-                redos.validate_pattern(pattern)
-            except redos.PatternUnsafeError as exc:
-                return None, (
-                    f"{name}: pattern {pattern!r} is not allowed: {exc} "
-                    "Use a simpler pattern without nested repetition."
-                )
-
         col = {
             "name": name,
             "type": col_type,
@@ -136,16 +137,24 @@ def _parse_contract_form(form):
         }
 
         if i < len(alloweds):
-            allowed = [x.strip() for x in alloweds[i].split(",") if x.strip()]
+            raw_allowed = alloweds[i]
+            if len(raw_allowed) > engine.MAX_ALLOWED * (engine.MAX_ALLOWED_VALUE + 1):
+                return None, f"Allowed values for {name!r} exceed the text limit."
+            allowed = [x.strip() for x in raw_allowed.split(",") if x.strip()]
             if allowed:
                 col["allowed"] = allowed
 
         columns.append(col)
 
-    return {
+    contract = {
         "name": form.get("dataset_name", "").strip() or "Untitled dataset",
         "columns": columns,
-    }, None
+    }
+    try:
+        engine.validate_contract(contract, name=contract["name"], check_patterns=True)
+    except ValueError as exc:
+        return None, str(exc)
+    return contract, None
 
 
 def login_required(view):
@@ -526,6 +535,20 @@ def create_app(db_path=None):
     # Edge behavior first, so the HTTPS redirect runs before CSRF body
     # parsing and security headers wrap every response. See edge.py.
     edge.register_edge(app)
+
+    @app.before_request
+    def _remember_authenticated_request():
+        g.authenticated_request = bool(session.get("user_id"))
+
+    @app.after_request
+    def _private_responses(response):
+        if request.endpoint != "static" and (
+            g.get("authenticated_request") or session.get("user_id")
+            or request.path.startswith("/api/")
+        ):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     csrf = CSRFProtect(app)
     login_limiter = LoginRateLimiter()
     app.register_blueprint(checker.bp)
@@ -594,46 +617,82 @@ def create_app(db_path=None):
             recent_alerts=recent_alerts,
         )
 
+    signup_lock = threading.Lock()
+    signup_gate = app.extensions["signup_gate"] = {"active": 0, "times": deque()}
+
     @app.route("/register", methods=["GET", "POST"])
     def register():
+        if request.method == "GET":
+            return render_template("auth.html", mode="register", error=None)
+        raw_username = request.form.get("username", "")
+        username = store.normalize_identity(raw_username) if len(raw_username) <= 256 else ""
+        password = request.form.get("password", "")
+        if len(raw_username) > 256:
+            error = "Username input can have up to 256 characters."
+        elif not 3 <= len(username) <= 64:
+            error = "Normalized username must be 3 to 64 characters."
+        elif not auth.valid_new_password(password):
+            error = auth.NEW_PASSWORD_ERROR
+        else:
+            error = None
+        if error:
+            return render_template("auth.html", mode="register", error=error)
+        now = time.time()
+        recent = [hit for hit in session.get("signup_times", []) if hit > now - 3600]
+        if len(recent) >= app.config.get("SIGNUP_RATE_LIMIT", 5):
+            return render_template("auth.html", mode="register",
+                                   error="Too many signup attempts this hour."), 429
+        session["signup_times"] = recent + [now]
+        with signup_lock:
+            now = time.monotonic()
+            times = signup_gate["times"]
+            while times and times[0] <= now - 3600:
+                times.popleft()
+            if (len(times) >= app.config.get("SIGNUP_GLOBAL_HOURLY", 120)
+                    or signup_gate["active"] >= app.config.get("SIGNUP_MAX_CONCURRENT", 2)):
+                return render_template("auth.html", mode="register",
+                                       error="Signup is busy. Try again later."), 429
+            signup_gate["active"] += 1
+            times.append(now)
+        try:
+            return _register_user(username, password)
+        finally:
+            with signup_lock:
+                signup_gate["active"] -= 1
+
+    def _register_user(username, password):
         error = None
-        if request.method == "POST":
-            username = store.normalize_identity(request.form.get("username", ""))
-            password = request.form.get("password", "")
-            if len(username) < 3 or len(password) < 8:
-                error = "Username must be at least 3 characters and password at least 8 characters."
-            else:
-                try:
-                    user_id = store.create_user(
-                        db_path, username, auth.hash_password(password)
-                    )
-                    session["user_id"] = user_id
-                    session["username"] = username
-                    trust.stamp_session(store.get_user_by_id(db_path, user_id))
-                    attribution_at = session.get("measurement_template_at", 0)
-                    attribution_fresh = (
-                        isinstance(attribution_at, (int, float))
-                        and 0 <= time.time() - attribution_at <= 30 * 86400
-                    )
-                    measurement_emit(
-                        "signup_completed",
-                        {
-                            "signup_source": "checker_save"
-                            if session.get("pending_contract_token")
-                            else session.get("measurement_signup_source", "direct")
-                            if attribution_fresh
-                            else "direct",
-                            "template_slug": session.get("measurement_template_slug")
-                            if attribution_fresh
-                            or session.get("pending_contract_token")
-                            else None,
-                        },
-                        user_id=user_id,
-                    )
-                    pending = checker.claim_pending_contract(db_path, user_id)
-                    return redirect(pending or url_for("dashboard"))
-                except ValueError as e:
-                    error = str(e)
+        try:
+            user_id = store.create_user(
+                db_path, username, auth.hash_password(password)
+            )
+            session["user_id"] = user_id
+            session["username"] = username
+            trust.stamp_session(store.get_user_by_id(db_path, user_id))
+            attribution_at = session.get("measurement_template_at", 0)
+            attribution_fresh = (
+                isinstance(attribution_at, (int, float))
+                and 0 <= time.time() - attribution_at <= 30 * 86400
+            )
+            measurement_emit(
+                "signup_completed",
+                {
+                    "signup_source": "checker_save"
+                    if session.get("pending_contract_token")
+                    else session.get("measurement_signup_source", "direct")
+                    if attribution_fresh
+                    else "direct",
+                    "template_slug": session.get("measurement_template_slug")
+                    if attribution_fresh
+                    or session.get("pending_contract_token")
+                    else None,
+                },
+                user_id=user_id,
+            )
+            pending = checker.claim_pending_contract(db_path, user_id)
+            return redirect(pending or url_for("dashboard"))
+        except ValueError as e:
+            error = str(e)
         return render_template("auth.html", mode="register", error=error)
 
     @app.route("/login", methods=["GET", "POST"])
@@ -642,7 +701,8 @@ def create_app(db_path=None):
         if request.method == "POST":
             username = store.normalize_identity(request.form.get("username", ""))
             password = request.form.get("password", "")
-            if login_limiter.is_locked(username):
+            limiter_key = hashlib.sha256(username.encode("utf-8")).digest()
+            if login_limiter.is_locked(limiter_key):
                 app.logger.info("event=login_rate_limited")
                 return render_template(
                     "auth.html",
@@ -651,11 +711,11 @@ def create_app(db_path=None):
                 ), 429
             user = store.get_user(db_path, username)
             if user is None or not auth.verify_password(password, user["password_hash"]):
-                login_limiter.record_failure(username)
+                login_limiter.record_failure(limiter_key)
                 app.logger.info("event=login_failed")
                 error = "Wrong username or password."
             else:
-                login_limiter.reset(username)
+                login_limiter.reset(limiter_key)
                 app.logger.info("event=login_success")
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
@@ -664,7 +724,7 @@ def create_app(db_path=None):
                 return redirect(pending or url_for("dashboard"))
         return render_template("auth.html", mode="login", error=error)
 
-    @app.route("/logout")
+    @app.post("/logout")
     def logout():
         session.clear()
         return redirect(url_for("login"))
@@ -686,7 +746,7 @@ def create_app(db_path=None):
                 "dataset_new.html",
                 error=error,
                 prefill=ORDERS_CONTRACT["columns"],
-                dataset_name=request.form.get("dataset_name", "").strip() or "orders",
+                dataset_name=request.form.get("dataset_name", "").strip()[:engine.MAX_NAME] or "orders",
             )
 
         if not contract["columns"]:
@@ -694,13 +754,35 @@ def create_app(db_path=None):
                 "dataset_new.html",
                 error="A dataset needs at least one column.",
                 prefill=ORDERS_CONTRACT["columns"],
-                dataset_name=request.form.get("dataset_name", "").strip() or "orders",
+                dataset_name=request.form.get("dataset_name", "").strip()[:engine.MAX_NAME] or "orders",
             )
 
         dataset_id = store.create_dataset(db_path, session["user_id"], contract["name"], contract)
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     def _render_dataset(dataset, error=None):
+        try:
+            engine.validate_contract(dataset["contract"])
+        except ValueError as exc:
+            error = error or (
+                "This legacy contract exceeds current limits and cannot run. "
+                f"Edit it to replace the contract. {exc}"
+            )
+            dataset = dict(dataset)
+            columns = dataset["contract"].get("columns", [])
+            dataset["contract"] = {"columns": [
+                {
+                    **column,
+                    "name": engine.shorten(str(column.get("name", "")), engine.MAX_COLUMN_NAME),
+                    "pattern": engine.shorten(column.get("pattern"), 500),
+                    "allowed": [
+                        engine.shorten(str(value), engine.MAX_ALLOWED_VALUE)
+                        for value in (column.get("allowed") or [])[:engine.MAX_ALLOWED]
+                    ] or None,
+                }
+                for column in columns[:engine.MAX_COLUMNS]
+                if isinstance(column, dict)
+            ]}
         runs = store.list_runs(db_path, dataset["id"])
         trend_svg = charts.score_trend_svg(list(reversed(runs))) if runs else ""
         return render_template(
@@ -711,7 +793,7 @@ def create_app(db_path=None):
             schedule=store.get_schedule(db_path, dataset["id"]),
             alert_rules=store.get_alert_rules(db_path, dataset["id"]),
             versions=store.list_contract_versions(
-                db_path, dataset["id"], dataset["user_id"]
+                db_path, dataset["id"], dataset["user_id"], limit=100
             ),
             error=error,
         )
@@ -748,8 +830,8 @@ def create_app(db_path=None):
             uploaded = request.files["csv_file"]
             text = uploaded.read().decode("utf-8-sig", errors="replace")
             filename = uploaded.filename
-        elif request.form.get("csv_text", "").strip():
-            text = request.form.get("csv_text").strip()
+        elif request.form.get("csv_text"):
+            text = request.form["csv_text"]
             filename = "pasted.csv"
 
         if text is None:
@@ -758,13 +840,13 @@ def create_app(db_path=None):
             )
 
         try:
-            rows = engine.parse_csv_text(text)
-        except ValueError as e:
-            return _render_dataset(dataset, str(e))
-        if not rows:
-            return _render_dataset(dataset, "That CSV has no data rows.")
-
-        run_id, _result = monitor.execute_run(db_path, dataset, text, filename)
+            run_id, _result = monitor.execute_run(
+                db_path, dataset, text, filename, require_data_rows=True
+            )
+        except engine.ValidationBusy as exc:
+            return _render_dataset(dataset, str(exc)), 429
+        except (ValueError, csv.Error) as exc:
+            return _render_dataset(dataset, str(exc))
         return redirect(url_for("run_detail", run_id=run_id))
 
     VALID_INTERVALS = (15, 60, 360, 1440)
@@ -802,7 +884,9 @@ def create_app(db_path=None):
                 db_path, dataset, stored["text"], stored["filename"],
                 source="scheduled",
             )
-        except ValueError as e:
+        except engine.ValidationBusy as exc:
+            return _render_dataset(dataset, str(exc)), 429
+        except (ValueError, csv.Error) as e:
             return _render_dataset(dataset, str(e))
         return redirect(url_for("run_detail", run_id=run_id))
 
@@ -873,7 +957,7 @@ def create_app(db_path=None):
             "run.html",
             run=run,
             dataset_name=dataset["name"],
-            show_truncated=(len(run["violations"]) > 200),
+            show_truncated=(run["violations_total"] > 200),
             new_share_url=new_share_url,
         )
 
@@ -893,6 +977,8 @@ def create_app(db_path=None):
         writer.writerow([recurring._csv_safe(field) for field in fields])
         for v in run["violations"]:
             writer.writerow([recurring._csv_safe(v.get(field, "")) for field in fields])
+        if run["violations_truncated"]:
+            writer.writerow(["", "truncated", "", engine.truncation_notice(run), ""])
 
         return Response(
             output.getvalue(),

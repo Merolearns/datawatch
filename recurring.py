@@ -10,6 +10,7 @@ import collections
 import csv
 import datetime
 import functools
+import hashlib
 import io
 import math
 import re
@@ -32,6 +33,8 @@ from flask import (
     session,
     url_for,
 )
+
+import regex
 
 import engine
 import monitor
@@ -80,11 +83,16 @@ def _owned_run(run_id):
     return run
 
 
+_CSV_IGNORABLE = regex.compile(r"[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]")
+
+
 def _csv_safe(value):
     if isinstance(value, str):
-        normalized = unicodedata.normalize("NFKC", value).lstrip(" ")
-        if normalized.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
-            return "'" + value
+        for char in unicodedata.normalize("NFKC", value):
+            if char in "=+-@\t\r\n\v\f":
+                return "'" + value
+            if not _CSV_IGNORABLE.fullmatch(char):
+                break
     return value
 
 
@@ -250,8 +258,17 @@ class KeyRateLimiter:
 ingest_limiter = KeyRateLimiter()
 account_ingest_limiter = KeyRateLimiter(limit=120)
 _ingest_slots = threading.BoundedSemaphore(2)
-_ingest_in_flight = set()
+_ingest_in_flight = {}
 _ingest_lock = threading.Lock()
+
+
+def _invalid_attempt(kind):
+    limit = current_app.config.get("INVALID_TOKEN_LIMIT", 60)
+    window = current_app.config.get("INVALID_TOKEN_WINDOW", 900)
+    limiter = current_app.extensions.setdefault(
+        f"invalid_{kind}_limiter", KeyRateLimiter(limit=limit, window=window, max_tracked=1)
+    )
+    return limiter.hit(kind)
 
 
 def _json_error(message, status, **headers):
@@ -283,11 +300,14 @@ def _safe_filename(name):
 def ingest(dataset_id):
     unauthorized = {"WWW-Authenticate": "Bearer"}
     raw_key = _api_key_from_request()
-    if not raw_key:
-        return _json_error("Missing API key.", 401, **unauthorized)
-    key = store.authenticate_api_key(_db(), raw_key)
+    key = store.authenticate_api_key(_db(), raw_key) if raw_key else None
     if key is None:
-        return _json_error("Invalid or revoked API key.", 401, **unauthorized)
+        retry_after = _invalid_attempt("api")
+        if retry_after:
+            return _json_error("Too many invalid API key attempts.", 429,
+                               **{"Retry-After": str(retry_after)})
+        message = "Invalid or revoked API key." if raw_key else "Missing API key."
+        return _json_error(message, 401, **unauthorized)
     retry_after = ingest_limiter.hit(key["id"])
     if retry_after:
         return _json_error(
@@ -309,32 +329,10 @@ def ingest(dataset_id):
     request_key = request.headers.get("Idempotency-Key")
     if request_key is not None and not 1 <= len(request_key) <= 200:
         return _json_error("Idempotency-Key must be 1 to 200 characters.", 400)
-    scope = None
-    if request_key is not None:
-        scope = (_db(), key["user_id"], dataset_id, request_key)
-        with _ingest_lock:
-            if scope in _ingest_in_flight:
-                return _json_error("An ingest with this Idempotency-Key is in progress.", 409)
-            _ingest_in_flight.add(scope)
-    try:
-        if scope is not None:
-            replay = store.get_ingest_replay(_db(), scope[1:])
-            if replay is not None:
-                store.touch_api_key(_db(), key["id"])
-                return jsonify(replay), 201, {"Idempotency-Replayed": "true"}
-        if not _ingest_slots.acquire(blocking=False):
-            return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
-        try:
-            return _validate_ingest(dataset, key["id"], scope[1:] if scope else None)
-        finally:
-            _ingest_slots.release()
-    finally:
-        if scope is not None:
-            with _ingest_lock:
-                _ingest_in_flight.remove(scope)
+    scope = (_db(), key["user_id"], dataset_id, request_key) if request_key is not None else None
+    return _read_ingest(dataset, key["id"], scope)
 
-
-def _validate_ingest(dataset, key_id, scope):
+def _read_ingest(dataset, key_id, scope):
     # Only multipart bodies are parsed as forms; anything else (including
     # curl's default form content type) is read as raw CSV.
     upload = None
@@ -350,32 +348,67 @@ def _validate_ingest(dataset, key_id, scope):
         filename = _safe_filename(request.headers.get("X-Filename"))
     if len(data) > MAX_INGEST_BYTES:
         return _json_error("Body is larger than the 5 MB limit.", 413)
+    # Hash the exact file bytes (including any BOM) and the effective
+    # stored filename. The multipart envelope has no effect on the run.
+    payload_hash = hashlib.sha256(filename.encode("ascii") + b"\0" + data).hexdigest()
+    if scope is None:
+        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash)
+    with _ingest_lock:
+        if scope in _ingest_in_flight:
+            if _ingest_in_flight[scope] != payload_hash:
+                return _json_error("This Idempotency-Key is bound to a different payload.", 409)
+            return _json_error("An ingest with this Idempotency-Key is in progress.", 409)
+        _ingest_in_flight[scope] = payload_hash
     try:
-        text = data.decode("utf-8-sig")
-        rows = engine.parse_csv_text(text)
-    except UnicodeDecodeError:
-        return _json_error("CSV must be UTF-8 text.", 400)
-    except (ValueError, csv.Error) as exc:
-        return _json_error(f"Could not parse the CSV: {exc}", 400)
-    if not rows:
-        return _json_error("The CSV has no data rows.", 400)
+        replay = store.get_ingest_replay(_db(), scope[1:])
+        if replay is not None:
+            stored_hash, response = replay
+            if stored_hash is None:
+                # Pre-migration replays cannot prove payload identity.
+                return _json_error("This legacy Idempotency-Key cannot be verified. Use a new key.", 409)
+            if stored_hash != payload_hash:
+                return _json_error("This Idempotency-Key is bound to a different payload.", 409)
+            store.touch_api_key(_db(), key_id)
+            return jsonify(response), 201, {"Idempotency-Replayed": "true"}
+        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash)
+    finally:
+        with _ingest_lock:
+            del _ingest_in_flight[scope]
 
+
+def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash):
+    if not _ingest_slots.acquire(blocking=False):
+        return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
+    try:
+        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash)
+    finally:
+        _ingest_slots.release()
+
+
+def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash):
     response = None
 
     def on_save(conn, run_id, result):
         nonlocal response
         response = _ingest_response(dataset["id"], run_id, result)
         if scope is not None:
-            store.save_ingest_replay(conn, scope, run_id, response)
+            store.save_ingest_replay(conn, scope, run_id, response, payload_hash)
 
-    monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
+    try:
+        text = data.decode("utf-8-sig")
+        monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
+    except UnicodeDecodeError:
+        return _json_error("CSV must be UTF-8 text.", 400)
+    except engine.ValidationBusy as exc:
+        return _json_error(str(exc), 429, **{"Retry-After": "1"})
+    except (ValueError, csv.Error) as exc:
+        return _json_error(f"Could not validate the CSV: {exc}", 400)
     store.touch_api_key(_db(), key_id)
     return jsonify(response), 201
 
 
 def _ingest_response(dataset_id, run_id, result):
     violations = result["violations"]
-    grouped = collections.Counter((v.get("column"), v["rule"]) for v in violations)
     report_path = url_for("run_detail", run_id=run_id)
     return {
         "run_id": run_id,
@@ -386,12 +419,13 @@ def _ingest_response(dataset_id, run_id, result):
         "warnings": result["summary"]["warnings"],
         "total_rows": result["total_rows"],
         "checks_run": result["checks_run"],
-        "violations_summary": [
-            {"column": column, "rule": rule, "count": count}
-            for (column, rule), count in grouped.most_common()
-        ],
+        "violations_summary": result["violations_summary"],
+        "violations_total": result["violations_total"],
+        "violations_stored": len(violations),
         "violations": violations[:API_VIOLATION_LIMIT],
-        "violations_truncated": len(violations) > API_VIOLATION_LIMIT,
+        # True if the response omits any violations, even when storage has all.
+        "violations_truncated": result["violations_total"] > API_VIOLATION_LIMIT,
+        "violations_storage_truncated": result["violations_truncated"],
         "report_url": monitor.public_origin() + report_path,
     }
 
@@ -480,15 +514,13 @@ def fetch_now(dataset_id):
             )
         try:
             text = netguard.fetch_https_csv(source_url)
-            if not engine.parse_csv_text(text):
-                return _dataset_page_with_error(
-                    dataset_id, "The fetched CSV has no data rows."
-                )
             run_id, _result = monitor.execute_run(
                 _db(), dataset, text, monitor.URL_FILENAME, source="url"
             )
         except netguard.NetGuardError as exc:
             return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")
+        except engine.ValidationBusy as exc:
+            return _dataset_page_with_error(dataset_id, str(exc), 429)
         except (ValueError, csv.Error) as exc:
             return _dataset_page_with_error(
                 dataset_id, f"Could not parse the fetched CSV: {exc}"
@@ -544,7 +576,12 @@ def _shared_run(token):
     return link, store.get_run(_db(), link["run_id"])
 
 
-def _unavailable():
+def _unavailable(*, invalid_token=False):
+    retry_after = _invalid_attempt("share") if invalid_token else None
+    if retry_after:
+        response = _public("Too many unavailable share link requests. Try again later.", 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
     return _public(render_template("share_unavailable.html"), 404)
 
 
@@ -552,12 +589,13 @@ def _unavailable():
 def share_page(token):
     link, run = _shared_run(token)
     if run is None:
-        return _unavailable()
+        return _unavailable(invalid_token=True)
     store.record_share_open(_db(), link["id"])
     dataset = store.get_dataset(_db(), run["dataset_id"])
-    grouped = collections.Counter(
-        (v["column"] or "", v["rule"]) for v in run["violations"]
-    )
+    grouped = [
+        ((group["column"] or "", group["rule"]), group["count"])
+        for group in run["violations_summary"]
+    ]
     return _public(
         render_template(
             "share.html",
@@ -565,7 +603,7 @@ def share_page(token):
             link=link,
             run=run,
             dataset_name=dataset["name"] if dataset else "Dataset",
-            grouped=grouped.most_common(),
+            grouped=grouped,
             violations=run["violations"][:SHARE_VIOLATION_LIMIT],
             limit=SHARE_VIOLATION_LIMIT,
             has_source=store.run_has_source_text(_db(), run["id"]),
@@ -591,19 +629,15 @@ def split_rows(text, bad_row_numbers):
     """Split CSV text into (header, clean rows, bad rows).
 
     Row numbers are 1-based data rows, counted the way engine.parse_csv_text
-    counts them (blank lines skipped), so they match violation rows.
+    counts them (blank lines skipped), so they match violation rows. The
+    shared parser caps bound legacy stored source text as well.
     """
-    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
-    header = next(reader, [])
+    records = engine.csv_records(text)
+    header = next(records, [])
     clean, bad = [], []
-    row_no = 0
-    for row in reader:
-        if not row:
-            continue
-        row_no += 1
+    for row_no, row in enumerate(records, 1):
         (bad if row_no in bad_row_numbers else clean).append(row)
     return header, clean, bad
-
 
 @bp.route("/share/<token>/<kind>.csv")
 def share_download(token, kind):
@@ -611,7 +645,7 @@ def share_download(token, kind):
         return _unavailable()
     link, run = _shared_run(token)
     if run is None:
-        return _unavailable()
+        return _unavailable(invalid_token=True)
     if kind == "violations":
         rows = [["row", "column", "rule", "severity", "value"]]
         rows += [
@@ -624,6 +658,8 @@ def share_download(token, kind):
             ]
             for v in run["violations"]
         ]
+        if run["violations_truncated"]:
+            rows.append(["", "", "truncated", "", engine.truncation_notice(run)])
         return _csv_download(rows, f"run-{run['id']}-violations.csv")
     text = store.get_run_source_text(_db(), run["id"])
     if text is None:
@@ -635,8 +671,11 @@ def share_download(token, kind):
                 mimetype="text/plain",
             )
         )
-    bad_numbers = {v["row"] for v in run["violations"] if v["row"] is not None}
-    header, clean, bad = split_rows(text, bad_numbers)
+    bad_numbers = set(run["bad_rows"])
+    try:
+        header, clean, bad = split_rows(text, bad_numbers)
+    except (ValueError, csv.Error) as exc:
+        return _public(Response(str(exc), status=413, mimetype="text/plain"))
     return _csv_download(
         [header, *(clean if kind == "clean" else bad)],
         f"run-{run['id']}-{kind}-rows.csv",
