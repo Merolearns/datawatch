@@ -1383,7 +1383,12 @@ def example_contract(slug):
     ex = EXAMPLES.get(slug)
     if ex is None:
         return None
-    return {"name": ex["name"], "columns": [dict(c) for c in ex["columns"]]}
+    # The saved dataset keeps the example label so nobody later
+    # mistakes the invented rules for an agreed standard.
+    return {
+        "name": ex["name"] + " (example)",
+        "columns": [dict(c) for c in ex["columns"]],
+    }
 
 
 def _entry(slug):
@@ -1860,7 +1865,7 @@ def run_check(template_slug, filename, header, rows, contract=None):
         absent = [c["name"] for c in tpl["columns"] if c["name"] not in present]
         extra = [h for i, h in enumerate(header) if i not in mapping]
         if absent:
-            info.append("Template columns not in this file: " + ", ".join(absent))
+            info.append("Contract columns not in this file, so not checked: " + ", ".join(absent))
         if extra:
             info.append("File columns the template does not check: " + ", ".join(extra))
         limit, note = tpl.get("row_note", (None, None))
@@ -1960,6 +1965,10 @@ def sanitize_contract(raw):
             column["date_format"] = raw_column["date_format"]
     if not columns:
         return None
+    for column in columns:
+        low, high = column["min"], column["max"]
+        if low is not None and high is not None and low > high:
+            return None
     contract = {
         "name": str(raw.get("name") or "").strip()[:engine.MAX_NAME] or "Checked file",
         "columns": columns,

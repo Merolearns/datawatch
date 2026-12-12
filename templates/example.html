@@ -35,8 +35,9 @@
   <section aria-labelledby="validates">
     <h2 id="validates">What this example validates</h2>
     <p>{{ ex.description }}</p>
-    <p class="muted small">Column names match case-insensitively. Columns your file does not include are left out of the check, except columns marked needed, which must be present.</p>
+    <p class="muted small">Column names match case-insensitively. "Needed" means the column must be present in the file; "required on every row" means no blank values. Columns your file does not include are left out of the check, except needed columns, and the result says which columns were not checked.</p>
     <table class="table">
+      <caption class="muted small">{{ ex.name }} example contract columns and rules</caption>
       <thead><tr><th scope="col">Column</th><th scope="col">Rule</th></tr></thead>
       <tbody>
         {% for c in ex.columns %}
@@ -69,7 +70,10 @@
       the latest file on a schedule, or send it through the API. Edit the
       columns and rules after saving so they match what your client
       actually sends; a contract column missing from a delivery counts
-      as an error.
+      as an error. The caps and allowed-value lists in this example are
+      invented placeholders, so review them before the first real
+      delivery: starting in the builder below is the safer path. The
+      saved dataset keeps "(example)" in its name until you rename it.
     </p>
     <p class="muted small">
       Saving stores the contract (column names and rules), never your rows.

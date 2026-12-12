@@ -164,7 +164,7 @@ def test_checker_example_missing_needed_column_flags(client):
     )
     body = resp.get_data(as_text=True)
     assert "due_date" in body
-    assert "Template columns not in this file" in body
+    assert "Contract columns not in this file, so not checked" in body
     assert "tax_amount" in body
 
 
@@ -191,7 +191,7 @@ def test_save_example_logged_out_then_register(client, db):
     datasets = store.list_datasets(db, user["id"])
     assert len(datasets) == 1
     contract = store.get_dataset(db, datasets[0]["id"])["contract"]
-    assert contract["name"] == "Payroll hours sheet"
+    assert contract["name"] == "Payroll hours sheet (example)"
     by_name = {c["name"]: c for c in contract["columns"]}
     # Max rules survive the pending-contract round trip.
     assert by_name["regular_hours"]["max"] == 80
@@ -215,7 +215,7 @@ def test_save_example_logged_in_rebuilds_server_side(authed, db):
     datasets = store.list_datasets(db, user["id"])
     assert len(datasets) == 1
     saved = store.get_dataset(db, datasets[0]["id"])["contract"]
-    assert saved["name"] == "Inventory count"
+    assert saved["name"] == "Inventory count (example)"
     by_name = {c["name"]: c for c in saved["columns"]}
     assert by_name["sku"]["pattern"] == "[A-Za-z0-9-]+"
 
@@ -359,3 +359,60 @@ def test_measurement_contract_saved_origin_example(client, db):
     assert saved
     assert saved[-1]["properties"]["origin"] == "example"
     assert saved[-1]["properties"]["template_slug"] == "ad-spend-export"
+
+
+def _builder_form(contract, slug):
+    cols = contract["columns"]
+    return {
+        "dataset_name": contract["name"],
+        "contract_origin": "example",
+        "example_slug": slug,
+        "template_slug": "",
+        "template_variant": "full",
+        "col_name": [c["name"] for c in cols],
+        "col_type": [c["type"] for c in cols],
+        "col_required": ["yes" if c["required"] else "no" for c in cols],
+        "col_unique": ["yes" if c["unique"] else "no" for c in cols],
+        "col_min": ["" if c["min"] is None else str(c["min"]) for c in cols],
+        "col_max": ["" if c["max"] is None else str(c["max"]) for c in cols],
+        "col_pattern": [c["pattern"] or "" for c in cols],
+        "col_allowed": [", ".join(c["allowed"] or []) for c in cols],
+        "col_aliases": ["" for _ in cols],
+    }
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_builder_round_trip_matches_direct_save(authed, db, slug):
+    # Saving through the builder must preserve every rule the direct
+    # save keeps: unique, allowed, pattern, min, max, required.
+    contract = checker.example_contract(slug)
+    resp = authed.post("/datasets/new", data=_builder_form(contract, slug))
+    assert resp.status_code == 302
+    user = store.get_user(db, "example-user")
+    datasets = store.list_datasets(db, user["id"])
+    saved = store.get_dataset(db, datasets[-1]["id"])["contract"]
+    assert saved["name"] == contract["name"]
+    expected = [{**c, "aliases": None} for c in contract["columns"]]
+    assert saved["columns"] == expected
+
+
+def test_sanitize_rejects_inverted_ranges():
+    assert checker.sanitize_contract(
+        {
+            "name": "Bad",
+            "columns": [{"name": "n", "type": "number", "min": 10, "max": 5}],
+        }
+    ) is None
+    assert checker.sanitize_contract(
+        {
+            "name": "Bad",
+            "columns": [
+                {
+                    "name": "d",
+                    "type": "date",
+                    "min": "2026-12-31",
+                    "max": "2026-01-01",
+                }
+            ],
+        }
+    ) is None

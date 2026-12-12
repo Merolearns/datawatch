@@ -197,7 +197,7 @@ def test_shopify_blank_status_only_when_column_present(client):
 def test_hubspot_missing_email_column(client):
     resp = check(client, "First name\nAna\n", template="hubspot-contacts")
     assert "missing_column" in rules(resp)
-    assert b"Template columns not in this file" in resp.data
+    assert b"Contract columns not in this file, so not checked" in resp.data
 
 
 def test_quickbooks_rules(client):
