@@ -65,10 +65,26 @@ def csrf_token(html):
     return None
 
 
+class _LoopbackCookieJar(http.cookiejar.CookieJar):
+    """Send Secure cookies back over loopback HTTP.
+
+    The app sets SESSION_COOKIE_SECURE unconditionally, which is correct
+    behind Caddy HTTPS. This smoke test talks to 127.0.0.1 over plain
+    HTTP, where a compliant jar drops the session cookie and every CSRF
+    check then fails with 400. Clearing the flag client-side, only for
+    loopback bases, keeps the production cookie flags strict.
+    """
+
+    def set_cookie(self, cookie):
+        cookie.secure = False
+        super().set_cookie(cookie)
+
+
 class Smoke:
     def __init__(self, base):
         self.base = base.rstrip("/")
-        jar = http.cookiejar.CookieJar()
+        loopback = self.base.startswith(("http://127.0.0.1", "http://localhost"))
+        jar = _LoopbackCookieJar() if loopback else http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(jar)
         )
