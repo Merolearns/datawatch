@@ -459,6 +459,8 @@ def _measurement_hooks(app):
 
     @app.before_request
     def measurement_context():
+        if request.endpoint in ("static", "healthz", "favicon"):
+            return
         try:
             prepare_measurement_context()
         except Exception as exc:
@@ -713,11 +715,40 @@ def create_app(db_path=None):
     app.config["SECRET_KEY"] = secret
     app.config["DB_PATH"] = db_path
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+    # Static assets are referenced through versioned URLs (static_url),
+    # so they can cache for a year; a changed file gets a new URL.
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 31536000
     app.config.update(
         SESSION_COOKIE_SECURE=True,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
+    _static_versions = {}
+
+    def static_url(filename):
+        """Versioned static URL: /static/style.css?v=<content hash>.
+
+        Paired with the one-year SEND_FILE_MAX_AGE_DEFAULT, browsers
+        cache assets across pages and deploys, and a changed file is
+        picked up immediately because its URL changes. A content hash
+        (not mtime) keeps the URL stable across container rebuilds
+        that reset file timestamps.
+        """
+        version = _static_versions.get(filename)
+        if version is None:
+            try:
+                with open(os.path.join(app.static_folder, filename),
+                          "rb") as fh:
+                    version = hashlib.sha256(fh.read()).hexdigest()[:12]
+            except OSError:
+                version = "0"
+            _static_versions[filename] = version
+        return url_for("static", filename=filename, v=version)
+
+    @app.context_processor
+    def _static_context():
+        return {"static_url": static_url}
+
     # Edge behavior first, so the HTTPS redirect runs before CSRF body
     # parsing and security headers wrap every response. See edge.py.
     edge.register_edge(app)
@@ -764,6 +795,8 @@ def create_app(db_path=None):
     @app.before_request
     def _load_unread_alerts():
         g.unread_alerts = 0
+        if request.endpoint in ("static", "healthz", "favicon"):
+            return
         if session.get("user_id"):
             try:
                 g.unread_alerts = store.unread_alert_count(db_path, session["user_id"])

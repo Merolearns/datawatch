@@ -6,8 +6,8 @@
   <title>DataWatch — {% block title %}{% endblock %}</title>
   {% block meta_description %}{% endblock %}
   {% block canonical %}{% endblock %}
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}">
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

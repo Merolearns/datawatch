@@ -26,6 +26,11 @@ EXPOSE 5001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5001/healthz', timeout=4)"
 
-# One worker keeps a single scheduler thread (monitor.start_scheduler);
-# threads serve requests.
-CMD ["gunicorn", "--bind", "0.0.0.0:5001", "--workers", "1", "--threads", "4", "--timeout", "120", "app:app"]
+# One worker keeps a single scheduler thread (monitor.start_scheduler)
+# and keeps the process-local gates and rate limiters authoritative.
+# Eight request threads (load proof, Dec 12 2026): validation and
+# checker work is capped at two concurrent jobs, so extra threads
+# mostly wait on gates and the database; eight threads measurably
+# reduced head-of-line blocking versus four at 16-32 concurrent
+# clients for about 15 MB more RSS, far under the container limit.
+CMD ["gunicorn", "--bind", "0.0.0.0:5001", "--workers", "1", "--threads", "8", "--timeout", "120", "app:app"]

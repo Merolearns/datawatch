@@ -463,6 +463,21 @@ configures the hook. Prove a snapshot before trusting it:
 it to scratch, verifies it, runs migrations against the copy, and
 counts users, datasets, and runs without touching the snapshot.
 
+Capacity, measured locally Dec 12, 2026 (`scripts/load_test.py`,
+scratch instance on loopback, never production): with the production
+shape (one gunicorn worker, eight threads, SQLite WAL) and a seeded
+10-account database, a mixed workload of page views, anonymous
+checks, API ingests, and share opens sustained about 19 requests per
+second at 8 concurrent clients with p95 near 1 second and no errors,
+on a test VM heavily contended by unrelated work, so treat that as a
+floor. Past that, the two-job validation gate sheds load with 429s
+by design and page latency grows by queueing on the single Python
+core. Memory peaked near 121 MB of the 512 MB container limit.
+Static assets are versioned and cached for a year. Scaling past one
+worker requires moving the process-local gates, rate limiters, and
+scheduler leadership to shared storage first; until then one worker
+is a correctness requirement, not just a size choice.
+
 ## Tests
 
 ```bash
@@ -470,7 +485,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 788 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 793 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

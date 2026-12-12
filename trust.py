@@ -33,6 +33,10 @@ def stamp_session(user):
 
 def validate_session(db_path):
     def _check():
+        # Static assets and the health check never read the session;
+        # skip the per-request user lookup for them.
+        if request.endpoint in ("static", "healthz", "favicon"):
+            return
         user_id = session.get("user_id")
         if not user_id:
             return

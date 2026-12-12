@@ -193,7 +193,11 @@ def register_edge(app):
 
     @app.route("/favicon.ico")
     def favicon():
-        return app.send_static_file("favicon.svg")
+        response = app.send_static_file("favicon.svg")
+        # The .ico URL is unversioned, so it gets a day, not the
+        # one-year cache versioned static URLs get.
+        response.cache_control.max_age = 86400
+        return response
 
     @app.errorhandler(404)
     def _not_found(error):
