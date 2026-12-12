@@ -143,14 +143,13 @@ def _parse_contract_form(form):
             "pattern": pattern,
             "allowed": None,
             "aliases": None,
-            "date_format": (
-                date_formats[i].strip()
-                if i < len(date_formats)
-                and col_type == "date"
-                and date_formats[i].strip() in engine.DATE_FORMATS
-                else None
-            ),
         }
+        if (
+            i < len(date_formats)
+            and col_type == "date"
+            and date_formats[i].strip() in engine.DATE_FORMATS
+        ):
+            col["date_format"] = date_formats[i].strip()
 
         if i < len(aliases_list):
             raw_aliases = aliases_list[i]
