@@ -86,6 +86,12 @@
 </table>
 {% endif %}
 
+<h3>Export contract</h3>
+<p>
+  <a href="/datasets/{{ dataset.id }}/contract.json" class="btn">Download contract JSON</a>
+</p>
+<p class="muted">The same rules can be imported from the dashboard to create a dataset for another client. Runs, schedules, and alert rules are not included.</p>
+
 <h3>Clone</h3>
 <form method="post" action="/datasets/{{ dataset.id }}/clone">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

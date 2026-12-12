@@ -66,13 +66,22 @@
   {% endif %}
 
   {% if datasets %}
+    {% if problem_count %}
+    <p class="note" role="status">
+      <strong>{{ problem_count }} dataset{{ 's' if problem_count != 1 }} need{{ '' if problem_count != 1 else 's' }} attention</strong>
+      (late or failing). Problems are listed first.
+    </p>
+    {% endif %}
     <table class="table">
       <thead>
         <tr>
           <th scope="col">Dataset</th>
-          <th scope="col">Runs</th>
+          <th scope="col">Status</th>
           <th scope="col">Last score</th>
-          <th scope="col">Created</th>
+          <th scope="col">Last delivery</th>
+          <th scope="col">Freshness</th>
+          <th scope="col">Alerts</th>
+          <th scope="col">Schedule</th>
           <th scope="col"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
@@ -82,8 +91,17 @@
             <td>
               <a href="/datasets/{{ ds.id }}">{{ ds.name }}</a>
               {% if ds.is_sample %}<span class="badge">Sample</span>{% endif %}
+              <span class="muted small">{{ ds.run_count }} run{{ 's' if ds.run_count != 1 }}</span>
             </td>
-            <td>{{ ds.run_count }}</td>
+            <td>
+              {% if ds.status == 'Healthy' %}
+                <span class="score-good">Healthy</span>
+              {% elif ds.status == 'Failing' or ds.status == 'Late' %}
+                <span class="score-bad">{{ ds.status }}</span>
+              {% else %}
+                <span class="score-warn">{{ ds.status }}</span>
+              {% endif %}
+            </td>
             <td>
               {% if ds.last_score is not none %}
                 {% set score_class = 'score-bad' %}
@@ -93,11 +111,44 @@
                   {% set score_class = 'score-warn' %}
                 {% endif %}
                 <span class="{{ score_class }}">{{ "%.1f"|format(ds.last_score) }}/100</span>
+                {% if ds.last_run_at %}<span class="muted small">{{ ds.last_run_at[:16]|replace('T', ' ') }}</span>{% endif %}
               {% else %}
                 <span class="muted">&mdash;</span>
               {% endif %}
             </td>
-            <td>{{ ds.created_at[:16]|replace('T', ' ') }}</td>
+            <td>
+              {% if ds.last_delivery_at %}
+                {{ ds.last_delivery_at[:16]|replace('T', ' ') }}
+              {% else %}
+                <span class="muted">None yet</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if ds.freshness_state == 'not set' %}
+                <span class="muted">Not set</span>
+              {% elif ds.freshness_state == 'late' %}
+                <span class="score-bad">Late</span>
+              {% elif ds.freshness_state == 'due soon' %}
+                <span class="score-warn">Due soon</span>
+              {% else %}
+                <span class="score-good">OK</span>
+              {% endif %}
+              {% if ds.freshness_time %}<span class="muted small">by {{ ds.freshness_time }}</span>{% endif %}
+            </td>
+            <td>
+              {% if ds.open_alerts %}
+                <a href="/alerts">{{ ds.open_alerts }} open</a>
+              {% else %}
+                <span class="muted">0</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if ds.schedule_enabled %}
+                Every {{ ds.schedule_interval_minutes }} min
+              {% else %}
+                <span class="muted">Off</span>
+              {% endif %}
+            </td>
             <td>
               {% if ds.is_sample %}
               <form method="post" action="/datasets/{{ ds.id }}/sample-delete">
@@ -110,7 +161,31 @@
         {% endfor %}
       </tbody>
     </table>
+    <p class="muted small">
+      Status: Late means no delivery arrived by the freshness deadline.
+      Failing means the latest run has errors. Healthy means the latest
+      run passed and nothing is late.
+    </p>
   {% endif %}
+
+  <h2>Import a contract</h2>
+  <p class="muted">
+    Reuse a contract across clients: export one from any dataset page as
+    JSON, then import it here to create a new dataset with the same rules.
+    Runs, schedules, and alert rules are not copied.
+  </p>
+  <form method="post" action="/datasets/import-contract" enctype="multipart/form-data" class="check-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="contract_file">Contract JSON file</label>
+      <input type="file" id="contract_file" name="contract_file" accept=".json,application/json">
+    </div>
+    <div class="field">
+      <label for="contract_json">Or paste contract JSON</label>
+      <textarea id="contract_json" name="contract_json" rows="4" placeholder='{"name": "Weekly orders", "columns": [{"name": "order_id", "type": "integer", "required": true, "unique": true}]}'></textarea>
+    </div>
+    <button type="submit" class="btn">Import contract</button>
+  </form>
 
   <h2>Recent runs</h2>
 

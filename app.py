@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -32,6 +33,7 @@ import checker
 import edge
 import engine
 import events
+import health
 import mailer
 import monitor
 import onboarding
@@ -154,6 +156,66 @@ def _parse_contract_form(form):
     }
     try:
         engine.validate_contract(contract, name=contract["name"], check_patterns=True)
+    except ValueError as exc:
+        return None, str(exc)
+    return contract, None
+
+
+
+CONTRACT_EXPORT_FORMAT = "datawatch-contract"
+CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
+_CONTRACT_COLUMN_KEYS = (
+    "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
+)
+
+
+def _sanitize_contract_name(raw):
+    """Dataset name from an import: plain text, no controls, bounded."""
+    if not isinstance(raw, str):
+        return None
+    name = "".join(
+        ch for ch in raw if ord(ch) >= 32 and ord(ch) != 127
+    ).strip()
+    return name[:engine.MAX_NAME] or None
+
+
+def _parse_contract_import(text):
+    """Parse an exported contract JSON into a validated contract.
+
+    Accepts the export envelope or a bare contract object. Embedded
+    IDs and unknown keys are dropped, the sample marker never carries
+    over, and the result goes through the same validation as builder
+    entry, pattern safety included. Returns (contract, error).
+    """
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return None, "That is not valid JSON."
+    if not isinstance(payload, dict):
+        return None, "Contract JSON must be an object."
+    contract_in = payload.get("contract", payload)
+    if not isinstance(contract_in, dict):
+        return None, "Contract JSON must contain a contract object."
+    columns_in = contract_in.get("columns")
+    if not isinstance(columns_in, list) or not columns_in:
+        return None, "A contract needs at least one column."
+    columns = []
+    for column in columns_in:
+        if not isinstance(column, dict):
+            return None, "Invalid contract column."
+        cleaned = {key: column.get(key) for key in _CONTRACT_COLUMN_KEYS}
+        for flag in ("required", "unique"):
+            if cleaned[flag] is None:
+                cleaned[flag] = False
+        if cleaned["type"] is None:
+            cleaned["type"] = "string"
+        columns.append(cleaned)
+    name = _sanitize_contract_name(
+        payload.get("name") or contract_in.get("name")
+    ) or "Imported contract"
+    contract = {"name": name, "columns": columns}
+    try:
+        engine.validate_contract(contract, name=name, check_patterns=True)
     except ValueError as exc:
         return None, str(exc)
     return contract, None
@@ -660,7 +722,9 @@ def create_app(db_path=None):
         return jsonify({"status": "ok"})
 
     def _render_dashboard(error=None, status=200):
-        datasets = store.list_datasets(db_path, session["user_id"])
+        datasets = health.sort_health(
+            store.dataset_health(db_path, session["user_id"])
+        )
         recent_runs = store.latest_runs(db_path, session["user_id"])
         alerts = store.list_alerts(db_path, session["user_id"], limit=50)
         recent_alerts = [a for a in alerts if not a["acknowledged"]][:5]
@@ -685,6 +749,7 @@ def create_app(db_path=None):
             recent_alerts=recent_alerts,
             sample_dataset=sample_dataset,
             sample_run=sample_run,
+            problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             error=error,
         ), status
@@ -746,6 +811,75 @@ def create_app(db_path=None):
         if not store.delete_dataset(db_path, dataset_id, session["user_id"]):
             abort(404)
         return redirect(url_for("dashboard"))
+
+
+    @app.route("/datasets/<int:dataset_id>/contract.json")
+    @login_required
+    def dataset_contract_export(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        contract = {
+            "name": dataset["name"],
+            "columns": [
+                {key: column.get(key) for key in _CONTRACT_COLUMN_KEYS}
+                for column in dataset["contract"].get("columns", [])
+                if isinstance(column, dict)
+            ],
+        }
+        payload = {
+            "format": CONTRACT_EXPORT_FORMAT,
+            "version": 1,
+            "name": dataset["name"],
+            "contract": contract,
+        }
+        filename = re.sub(r"[^A-Za-z0-9._-]+", "-", dataset["name"]).strip("-")
+        resp = Response(
+            json.dumps(payload, indent=2) + "\n",
+            mimetype="application/json",
+        )
+        resp.headers["Content-Disposition"] = (
+            f'attachment; filename="{filename or "contract"}-contract.json"'
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/datasets/import-contract")
+    @login_required
+    def dataset_contract_import():
+        upload = request.files.get("contract_file")
+        if upload is not None and upload.filename:
+            raw = upload.read(CONTRACT_IMPORT_MAX_BYTES + 1)
+            if len(raw) > CONTRACT_IMPORT_MAX_BYTES:
+                return _render_dashboard(
+                    "Contract JSON is larger than the 1 MB limit.", 400
+                )
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                return _render_dashboard(
+                    "Contract file is not UTF-8 text.", 400
+                )
+        else:
+            text = request.form.get("contract_json", "")
+            if len(text.encode("utf-8", "ignore")) > CONTRACT_IMPORT_MAX_BYTES:
+                return _render_dashboard(
+                    "Contract JSON is larger than the 1 MB limit.", 400
+                )
+        if not text.strip():
+            return _render_dashboard(
+                "Choose a contract JSON file or paste the JSON.", 400
+            )
+        contract, error = _parse_contract_import(text)
+        if error:
+            return _render_dashboard(f"Could not import contract: {error}", 400)
+        try:
+            dataset_id = store.create_dataset(
+                db_path, session["user_id"], contract["name"], contract
+            )
+        except store.QuotaExceeded as exc:
+            return _render_dashboard(str(exc), 400)
+        return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     signup_lock = threading.Lock()
     signup_gate = app.extensions["signup_gate"] = {"active": 0, "times": deque()}

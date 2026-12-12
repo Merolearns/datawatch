@@ -26,6 +26,17 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 - **Validation engine** — checks every row against the contract: required
   values, types, ranges, patterns, allowed values, uniqueness, and missing
   columns. Every violation names its row, column, rule, and offending value.
+- **Dashboard health overview** - every dataset shows one status word
+  (Late, Failing, No data yet, Healthy), last score and delivery,
+  freshness state, open alerts, and schedule state, problems first.
+  Late mirrors the freshness alert rule, so the dashboard and the alert
+  agree. The sample dataset is labeled, sorts last, and never counts
+  as a problem.
+- **Contract portability** - download any dataset contract as JSON and
+  import it from the dashboard to create a dataset with the same rules
+  for another client. Imports go through the same validation as builder
+  entry, pattern safety included; embedded IDs are ignored and the
+  dataset quota applies.
 - **Run history** — every run is stored in SQLite with its score, error
   count, and violations. The dataset page shows a score-trend chart and a
   run history table.
@@ -374,7 +385,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 581 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 601 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
