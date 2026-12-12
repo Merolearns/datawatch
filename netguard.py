@@ -124,20 +124,34 @@ def resolve_public_ips(hostname, resolver=socket.getaddrinfo, *, deadline=None):
     if not _DNS_SLOTS.acquire(blocking=False):
         raise NetGuardError("DNS resolution is busy.")
     result = queue.Queue(maxsize=1)
+    release_lock = threading.Lock()
+    released = False
+
+    def release_once():
+        # Thread.start can raise after the OS thread is already running,
+        # so the caller error path and the resolver thread can both try
+        # to release. Only the first one may.
+        nonlocal released
+        with release_lock:
+            if released:
+                return
+            released = True
+        _DNS_SLOTS.release()
 
     def resolve():
         try:
             answers = resolver(hostname, 443, type=socket.SOCK_STREAM)
         except Exception:
             answers = None
-        finally:
-            _DNS_SLOTS.release()
+        # Deliver before releasing: a release failure must never starve
+        # the caller waiting on the result queue.
         result.put(answers)
+        release_once()
 
     try:
         threading.Thread(target=resolve, daemon=True).start()
     except RuntimeError:
-        _DNS_SLOTS.release()
+        release_once()
         raise NetGuardError("Could not start DNS resolution.") from None
     try:
         answers = result.get(timeout=_remaining(deadline))
