@@ -228,3 +228,164 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* Public front door: landing, free checker, template pages */
+
+.hero {
+  padding: 3rem 0 2rem;
+}
+
+.hero h1 {
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.1;
+  margin: 0 0 1rem;
+}
+
+.lede {
+  font-size: 1.25rem;
+  color: #c9d4e0;
+  max-width: 40rem;
+  margin: 0 0 1rem;
+}
+
+section {
+  margin-bottom: 2.5rem;
+}
+
+.panel {
+  background: #171e28;
+  border: 1px solid #26303d;
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.panel h2 {
+  margin-top: 0;
+}
+
+.check-form .field {
+  margin-bottom: 1rem;
+}
+
+.check-form label {
+  font-size: 0.875rem;
+}
+
+.check-form input[type="file"],
+.check-form select {
+  min-height: 44px;
+  font-size: 1rem;
+  background: #0f141b;
+}
+
+.btn {
+  min-height: 44px;
+  box-sizing: border-box;
+  font-size: 1rem;
+  line-height: 1.75;
+}
+
+.btn-large {
+  padding: 0.625rem 1.5rem;
+  font-size: 1.0625rem;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid #e8a33d;
+  outline-offset: 2px;
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.steps {
+  padding-left: 1.25rem;
+  font-size: 1.0625rem;
+}
+
+.steps li {
+  margin-bottom: 0.75rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: #171e28;
+  border: 1px solid #26303d;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  color: #e6edf3;
+}
+
+a.card:hover {
+  text-decoration: none;
+  border-color: #e8a33d;
+}
+
+.card-title {
+  font-weight: 600;
+  font-size: 1.0625rem;
+}
+
+.price {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.price .muted {
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.note {
+  background: #171e28;
+  border-left: 3px solid #e8a33d;
+  padding: 0.75rem 1rem;
+  border-radius: 0.375rem;
+}
+
+.plain-list {
+  list-style: none;
+  padding: 0;
+}
+
+.plain-list li {
+  padding: 0.5rem 0;
+}
+
+.table code {
+  word-break: break-all;
+}
+
+@media (max-width: 720px) {
+  .table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a.card {
+    transition: border-color 150ms ease;
+  }
+}

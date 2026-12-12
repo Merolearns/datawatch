@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}Check recurring CSV files against a data contract{% endblock %}
+{% block meta_description %}<meta name="description" content="Free CSV and XLSX checker. DataWatch validates recurring client and partner files against an agreed data contract and returns a row-level fix list. No signup needed.">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ request.url_root }}">{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <h1>Catch bad rows before they reach your report.</h1>
+    <p class="lede">
+      Your client or partner sends the same CSV every week. DataWatch checks it
+      against the agreed contract before it breaks your report, import, or
+      operations, and sends back a row-level fix list.
+    </p>
+  </section>
+
+  <section class="panel" aria-labelledby="try">
+    <h2 id="try">Try it now, free</h2>
+    {% include "_check_form.html" %}
+  </section>
+
+  <section aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <ol class="steps">
+      <li><strong>Upload the file.</strong> CSV or XLSX, straight from your inbox.</li>
+      <li><strong>Pick a contract.</strong> Use a vendor template or let DataWatch infer one from the headers.</li>
+      <li><strong>Get the fix list.</strong> Every failing row, the rule it broke, and clean and bad rows as downloads.</li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="templates">
+    <h2 id="templates">Template checkers</h2>
+    <div class="cards">
+      {% for key, t in templates.items() %}
+        <a class="card" href="{{ url_for('checker.template_page', slug=key) }}">
+          <span class="card-title">{{ t.name }}</span>
+          <span class="muted">{{ t.summary }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section aria-labelledby="pricing">
+    <h2 id="pricing">Pricing</h2>
+    <p class="lede">Free during beta. Planned pricing.</p>
+    <div class="cards">
+      <div class="card">
+        <span class="card-title">Free checker</span>
+        <span class="price">$0</span>
+        <span class="muted">One-off checks, no account.</span>
+      </div>
+      <div class="card">
+        <span class="card-title">Solo</span>
+        <span class="price">$29<span class="muted">/mo</span></span>
+        <span class="muted">Planned. Recurring contracts and scheduled checks.</span>
+      </div>
+      <div class="card">
+        <span class="card-title">Agency</span>
+        <span class="price">$79<span class="muted">/mo</span></span>
+        <span class="muted">Planned. For teams checking many clients' files.</span>
+      </div>
+    </div>
+  </section>
+
+  <p class="cta-row">
+    <a href="/register" class="btn btn-primary">Create a free account</a>
+    <a href="/login" class="btn">Log in</a>
+  </p>
+{% endblock %}

@@ -41,8 +41,12 @@ def authed_client(client):
 
 def test_dashboard_requires_login(client):
     resp = client.get("/")
-    assert resp.status_code == 302
-    assert "/login" in resp.location
+    assert resp.status_code == 200
+    assert b"Free during beta. Planned pricing." in resp.data
+    assert b"Your datasets" not in resp.data
+    gated = client.get("/datasets/new")
+    assert gated.status_code == 302
+    assert "/login" in gated.location
 
 
 def test_register_and_dashboard(client):
@@ -73,8 +77,7 @@ def test_register_short_password_no_login(client):
     )
     assert resp.status_code == 200
     home = client.get("/")
-    assert home.status_code == 302
-    assert "/login" in home.location
+    assert b"Your datasets" not in home.data
 
 
 def test_logout_and_login(authed_client):

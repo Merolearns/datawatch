@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import sqlite3
@@ -82,14 +83,18 @@ def init_db(db_path) -> None:
                 created_at TEXT NOT NULL,
                 acknowledged INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS pending_contracts (
+                token TEXT PRIMARY KEY,
+                contract_json TEXT NOT NULL,
+                expires_at REAL NOT NULL
+            );
             """
         )
         # Migrate databases created before Phase 2: add the new columns
         # when they are missing. Existing data is left untouched.
         _add_column_if_missing(conn, "runs", "profile_json", "TEXT")
-        _add_column_if_missing(
-            conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'"
-        )
+        _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
         _add_column_if_missing(conn, "datasets", "last_csv_text", "TEXT")
         _add_column_if_missing(conn, "datasets", "last_filename", "TEXT")
         _add_column_if_missing(
@@ -196,6 +201,39 @@ def create_dataset(db_path, user_id, name, contract) -> int:
         return cur.lastrowid
 
 
+def _token_key(token):
+    # Only a hash is stored, so a leaked database cannot claim a pending contract.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def add_pending_contract(db_path, token, contract, expires_at, now, max_live):
+    """Hold a checked contract until its owner signs up. Returns False when
+    max_live unexpired records already exist."""
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM pending_contracts WHERE expires_at <= ?", (now,))
+        live = conn.execute("SELECT COUNT(*) FROM pending_contracts").fetchone()[0]
+        if live >= max_live:
+            return False
+        conn.execute(
+            "INSERT INTO pending_contracts (token, contract_json, expires_at) VALUES (?, ?, ?)",
+            (_token_key(token), json.dumps(contract), expires_at),
+        )
+        return True
+
+
+def take_pending_contract(db_path, token, now):
+    """One-time claim: delete the record and return its contract, or None
+    when it is missing or expired."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "DELETE FROM pending_contracts WHERE token = ? RETURNING contract_json, expires_at",
+            (_token_key(token),),
+        ).fetchone()
+    if row is None or row["expires_at"] <= now:
+        return None
+    return json.loads(row["contract_json"])
+
+
 def list_datasets(db_path, user_id):
     with _connect(db_path) as conn:
         rows = conn.execute(
@@ -260,7 +298,9 @@ def is_pattern_blocked(db_path, dataset_id):
         return bool(row and row["pattern_blocked"])
 
 
-def save_run(db_path, dataset_id, filename, result, profile=None, source="manual") -> int:
+def save_run(
+    db_path, dataset_id, filename, result, profile=None, source="manual"
+) -> int:
     summary = result.get("summary", {})
     errors = summary.get("errors", 0)
     warnings = summary.get("warnings", 0)

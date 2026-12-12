@@ -5,3 +5,5 @@ gunicorn==27.0.1
 # module's in-thread timeout= as the ReDoS wall-clock guard, and the
 # guard's behavior was verified against this exact version.
 regex==2026.11.9
+# XLSX parsing for the free checker (read-only, values-only mode).
+openpyxl==3.1.5

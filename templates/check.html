@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}{% if tpl %}Free {{ tpl.name }} CSV checker{% else %}Free CSV and XLSX checker{% endif %}{% endblock %}
+{% block meta_description %}<meta name="description" content="{% if tpl %}{{ tpl.summary }} Free, no signup, row-level fix list.{% else %}Check a CSV or XLSX file against a data contract. Free, no signup, row-level fix list.{% endif %}">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ request.url_root.rstrip('/') }}{{ request.path }}">{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <h1>{% if tpl %}{{ tpl.name }} checker{% else %}Free file checker{% endif %}</h1>
+    <p class="lede">
+      {% if tpl %}{{ tpl.summary }}{% else %}Upload a CSV or XLSX file and get a row-level fix list in seconds.{% endif %}
+    </p>
+  </section>
+
+  {% if error %}
+    <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <section class="panel" aria-label="Check a file">
+    {% include "_check_form.html" %}
+  </section>
+
+  {% if tpl %}
+    <section aria-labelledby="validates">
+      <h2 id="validates">What this template validates</h2>
+      <p>{{ tpl.description }}</p>
+      <p class="muted small">Based on <a href="{{ tpl.source }}" rel="noopener">{{ tpl.vendor }}'s documentation</a>. Column names match case-insensitively.</p>
+      <table class="table">
+        <thead><tr><th scope="col">Column</th><th scope="col">Rule</th></tr></thead>
+        <tbody>
+          {% for c in tpl.columns %}
+            <tr>
+              <td>{{ c.name }}{% if c.name in tpl.must_have %} <span class="badge">needed</span>{% endif %}</td>
+              <td class="muted">
+                {%- if c.allowed %}One of: {{ c.allowed|join(', ') }}
+                {%- elif c.pattern %}Letters, numbers, and dashes only
+                {%- elif c.type != 'string' %}{{ c.type }}{% if c.min is not none %}, at least {{ c.min|int }}{% endif %}
+                {%- else %}Text{% endif %}
+                {%- if c.required %}, required on every row{% endif %}
+                {%- if c.unique %}, unique{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% else %}
+    <section aria-labelledby="tpls">
+      <h2 id="tpls">Vendor templates</h2>
+      <ul class="plain-list">
+        {% for key, t in templates.items() %}
+          <li><a href="{{ url_for('checker.template_page', slug=key) }}">{{ t.name }}</a> <span class="muted">{{ t.summary }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  <section aria-labelledby="privacy">
+    <h2 id="privacy">Privacy</h2>
+    <p class="muted">Your file is checked in memory and its rows are not stored on our server. No account is needed. Downloads are built in your browser from the result page. If you choose to save a contract, only the contract (column names and rules) is stored: held for up to 30 minutes until you create an account or log in, then kept with your account.</p>
+  </section>
+{% endblock %}

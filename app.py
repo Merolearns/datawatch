@@ -25,6 +25,7 @@ from flask_wtf.csrf import CSRFProtect
 
 import auth
 import charts
+import checker
 import engine
 import monitor
 import redos
@@ -237,6 +238,7 @@ def create_app(db_path=None):
     )
     CSRFProtect(app)
     login_limiter = LoginRateLimiter()
+    app.register_blueprint(checker.bp)
 
     # Create tables on first request, not at import time, so importing the
     # app (e.g. during test collection) leaves no database file behind.
@@ -278,8 +280,9 @@ def create_app(db_path=None):
         return jsonify({"status": "ok"})
 
     @app.route("/")
-    @login_required
     def dashboard():
+        if not session.get("user_id"):
+            return checker.landing()
         datasets = store.list_datasets(db_path, session["user_id"])
         recent_runs = store.latest_runs(db_path, session["user_id"])
         alerts = store.list_alerts(db_path, session["user_id"], limit=50)
@@ -307,7 +310,8 @@ def create_app(db_path=None):
                     )
                     session["user_id"] = user_id
                     session["username"] = username
-                    return redirect(url_for("dashboard"))
+                    pending = checker.claim_pending_contract(db_path, user_id)
+                    return redirect(pending or url_for("dashboard"))
                 except ValueError as e:
                     error = str(e)
         return render_template("auth.html", mode="register", error=error)
@@ -335,7 +339,8 @@ def create_app(db_path=None):
                 app.logger.info("event=login_success")
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
-                return redirect(url_for("dashboard"))
+                pending = checker.claim_pending_contract(db_path, user["id"])
+                return redirect(pending or url_for("dashboard"))
         return render_template("auth.html", mode="login", error=error)
 
     @app.route("/logout")

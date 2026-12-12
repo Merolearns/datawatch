@@ -1,0 +1,26 @@
+<form class="check-form" method="post" action="{{ url_for('checker.check') }}" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="field">
+    <label for="file">CSV or XLSX file</label>
+    <input type="file" id="file" name="file" accept=".csv,.xlsx" required>
+  </div>
+  {% if tpl %}
+    <input type="hidden" name="template" value="{{ slug }}">
+    <p class="muted">Checking against the {{ tpl.name }} template.</p>
+  {% else %}
+    <div class="field">
+      <label for="template">Contract</label>
+      <select id="template" name="template">
+        <option value="infer">Infer a contract from the file's headers and values</option>
+        {% for key, t in templates.items() %}
+          <option value="{{ key }}">{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  {% endif %}
+  <button type="submit" class="btn btn-primary btn-large">Check file</button>
+  <p class="muted small">
+    Up to 5 MB and {{ max_rows }} data rows. No account needed. Your file is
+    checked in memory and its rows are not stored.
+  </p>
+</form>

@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DataWatch — {% block title %}{% endblock %}</title>
+  {% block meta_description %}{% endblock %}
+  {% block canonical %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -13,6 +15,7 @@
       <span class="tagline">data observability</span>
     </div>
     <nav class="topbar-right">
+      <a href="/check">Free checker</a>
       {% if session.username %}
         <span class="user">{{ session.username }}</span>
         <a href="/alerts">Alerts{% if g.unread_alerts %} ({{ g.unread_alerts }}){% endif %}</a>
