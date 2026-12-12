@@ -101,6 +101,15 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _source_header(settings):
+    """(name, value) auth header for source fetch, or None."""
+    name = settings.get("source_header_name")
+    value = settings.get("source_header_value")
+    if name and value:
+        return (name, value)
+    return None
+
+
 def _host(url):
     try:
         return urlsplit(url).hostname or "unknown host"
@@ -128,6 +137,11 @@ def _partials():
             "source_host": _host(settings["source_url"])
             if settings["source_url"]
             else None,
+            "source_header_name": settings.get("source_header_name") or "",
+            "has_source_header": bool(
+                settings.get("source_header_name")
+                and settings.get("source_header_value")
+            ),
             "webhook_host": _host(settings["webhook_url"])
             if settings["webhook_url"]
             else None,
@@ -506,6 +520,40 @@ def recurring_settings(dataset_id):
                 return _dataset_page_with_error(dataset_id, f"{label}: {exc}")
             settings[field] = new_value
 
+    # Optional source auth header: name from an allowlist, value
+    # write-only like the URLs (blank keeps, clear removes). Choosing
+    # "none" removes both. The value is never rendered back.
+    header_name = (form.get("source_header_name") or "").strip()
+    header_value = form.get("source_header_value") or ""
+    if form.get("source_header_clear") == "on" or header_name == "":
+        if form.get("source_header_clear") == "on":
+            settings["source_header_name"] = None
+            settings["source_header_value"] = None
+        elif "source_header_name" in form and header_name == "":
+            settings["source_header_name"] = None
+            settings["source_header_value"] = None
+    elif header_name not in store.SOURCE_HEADER_NAMES:
+        return _dataset_page_with_error(
+            dataset_id, "Source header name is not allowed."
+        )
+    else:
+        settings["source_header_name"] = header_name
+        if header_value:
+            if len(header_value) > store.SOURCE_HEADER_VALUE_MAX or any(
+                ord(ch) < 32 or ord(ch) == 127 for ch in header_value
+            ):
+                return _dataset_page_with_error(
+                    dataset_id,
+                    "Source header value is too long or contains "
+                    "control characters.",
+                )
+            settings["source_header_value"] = header_value
+        elif not settings.get("source_header_value"):
+            return _dataset_page_with_error(
+                dataset_id,
+                "Enter the source header value, or choose no header.",
+            )
+
     freshness_time = (form.get("freshness_time") or "").strip()
     if freshness_time and not _TIME_RE.match(freshness_time):
         return _dataset_page_with_error(
@@ -566,7 +614,8 @@ def recurring_settings(dataset_id):
 @_login_required
 def fetch_now(dataset_id):
     dataset = _owned_dataset(dataset_id)
-    source_url = store.get_dataset_settings(_db(), dataset_id)["source_url"]
+    settings = store.get_dataset_settings(_db(), dataset_id)
+    source_url = settings["source_url"]
     if not source_url:
         return _dataset_page_with_error(dataset_id, "Set a source URL first.")
     with monitor.fetch_slot(dataset["user_id"]) as admitted:
@@ -575,7 +624,9 @@ def fetch_now(dataset_id):
                 dataset_id, "Too many fetches are in progress. Try again shortly.", 429
             )
         try:
-            body, content_type = netguard.fetch_https_file(source_url)
+            body, content_type = netguard.fetch_https_file(
+                source_url, extra_header=_source_header(settings)
+            )
             text, xlsx_bytes, filename = monitor.fetched_file(body, content_type)
             run_id, _result = monitor.execute_run(
                 _db(), dataset, text, filename, source="url",

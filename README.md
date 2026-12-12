@@ -172,6 +172,12 @@ server starts again.
 
 ## Recurring delivery, API keys, share links, webhooks
 
+Public API documentation lives at `/api-docs`. A dataset source URL may
+carry one optional auth header (`Authorization` or `X-API-Key`) for source
+systems that need a key; the value is stored server-side like the source
+URL, never displayed or exported, sent only to the source host, and
+stripped on a redirect to a different host.
+
 - **API keys and ingest.** The Account page shows usage counts (datasets,
   contracts with monitoring on, runs this UTC month, active keys, active share
   links) and manages API keys. A new key (`dw_live_...`) is shown once; only its
@@ -361,7 +367,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 549 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 564 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

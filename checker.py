@@ -1903,10 +1903,18 @@ def _public_urls():
             "/",
             "/check",
             *(f"/check/{s}" for s in TEMPLATES),
+            "/api-docs",
             "/privacy",
             "/terms",
         )
     ]
+
+
+@bp.route("/api-docs")
+def api_docs():
+    return render_template(
+        "api_docs.html", canonical_url=public_base() + "/api-docs"
+    )
 
 
 @bp.route("/robots.txt")

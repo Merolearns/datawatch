@@ -162,6 +162,7 @@ def init_db(db_path) -> None:
         _migrate_trust(conn)
         _init_recurring(conn)
         _init_email(conn)
+        _init_fetch_auth(conn)
         events.init_schema(conn)
 
 
@@ -1654,7 +1655,7 @@ def export_account(db_path, user_id):
                 (dataset_id,),
             ).fetchone()
             settings = conn.execute(
-                "SELECT source_url, webhook_url, freshness_time,"
+                "SELECT source_url, source_header_name, webhook_url, freshness_time,"
                 " freshness_utc_offset_minutes, row_count_change_pct, email_alerts"
                 " FROM dataset_settings WHERE dataset_id = ?",
                 (dataset_id,),
@@ -1896,6 +1897,8 @@ def record_share_open(db_path, link_id):
 
 SETTINGS_FIELDS = (
     "source_url",
+    "source_header_name",
+    "source_header_value",
     "webhook_url",
     "freshness_time",
     "freshness_utc_offset_minutes",
@@ -2087,6 +2090,25 @@ def _init_email(conn):
             ON users (email) WHERE email IS NOT NULL;
         """
     )
+
+
+
+# --- Authenticated source fetch (track G) ---
+#
+# A dataset may carry one optional request header (Authorization or
+# X-API-Key) sent when the source URL is fetched, for source systems
+# that need a key. The value is stored server-side like the source URL
+# itself: never rendered, never exported, never logged, deleted with
+# the dataset. It is not encrypted at rest; the UI and privacy page
+# say so plainly.
+
+SOURCE_HEADER_NAMES = ("Authorization", "X-API-Key")
+SOURCE_HEADER_VALUE_MAX = 4096
+
+
+def _init_fetch_auth(conn):
+    _add_column_if_missing(conn, "dataset_settings", "source_header_name", "TEXT")
+    _add_column_if_missing(conn, "dataset_settings", "source_header_value", "TEXT")
 
 
 def get_user_by_email(db_path, email):

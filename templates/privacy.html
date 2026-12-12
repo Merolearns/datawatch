@@ -25,7 +25,7 @@
   <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
   <li>API keys as SHA-256 hashes with the name you gave each key. The key itself is shown once when created and cannot be recovered.</li>
   <li>Share links as token hashes, with expiry dates and open counts. The link itself is shown once when created.</li>
-  <li>If you set them, a source URL to fetch a dataset's CSV or XLSX file from and a webhook URL for alert delivery. These URLs are stored as entered and only their host is ever displayed back. Treat the database and its backups as sensitive: saved URLs and file data are not encrypted at rest.</li>
+  <li>If you set them, a source URL to fetch a dataset's CSV or XLSX file from and a webhook URL for alert delivery. These URLs are stored as entered and only their host is ever displayed back. If you set the optional source auth header, its value is stored the same way, never displayed back, never included in your account export, sent only to the source host when the file is fetched, and deleted with the dataset. Treat the database and its backups as sensitive: saved URLs and file data are not encrypted at rest.</li>
   <li>Recurring settings you choose, such as a freshness deadline, a fixed UTC offset, and a row-count alert threshold.</li>
   <li>An audit log of account and dataset events. Audit entries record IDs, version numbers, and counts, not your data values, file names, or usernames.</li>
 </ul>

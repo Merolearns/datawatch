@@ -266,12 +266,41 @@ def _redirect_url(url, location):
         raise NetGuardError("Source redirect is malformed.") from None
 
 
+EXTRA_HEADER_NAMES = ("Authorization", "X-API-Key")
+EXTRA_HEADER_VALUE_MAX = 4096
+
+
+def _validated_extra_header(extra_header):
+    """Canonical (name, value) for the optional source auth header.
+
+    Only allowlisted header names, no control characters in the value
+    (header injection), bounded length. Raises NetGuardError.
+    """
+    if extra_header is None:
+        return None
+    name, value = extra_header
+    canonical = next(
+        (allowed for allowed in EXTRA_HEADER_NAMES
+         if allowed.lower() == (name or "").strip().lower()),
+        None,
+    )
+    if canonical is None:
+        raise NetGuardError("Source header name is not allowed.")
+    value = value or ""
+    if not value or len(value) > EXTRA_HEADER_VALUE_MAX:
+        raise NetGuardError("Source header value is empty or too long.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise NetGuardError("Source header value contains control characters.")
+    return canonical, value
+
+
 def fetch_https_file(
     url,
     max_bytes=DEFAULT_MAX_BYTES,
     timeout=10,
     resolver=socket.getaddrinfo,
     connector=pinned_connection,
+    extra_header=None,
 ):
     """GET a CSV or XLSX file over pinned HTTPS.
 
@@ -279,27 +308,32 @@ def fetch_https_file(
     which format the body really is (magic bytes over declared type) is
     the caller's job; this layer only refuses content types that are
     neither CSV nor XLSX.
+
+    extra_header is an optional (name, value) auth header sent only to
+    the original host; a redirect to a different host strips it, so a
+    source credential never leaks to a third party.
     """
+    extra_header = _validated_extra_header(extra_header)
+    original_host = validate_https_url(url)[0]
     deadline = time.monotonic() + timeout
     for _hop in range(MAX_REDIRECTS + 1):
         conn, target = _open(url, resolver, connector, deadline)
         resp = None
         try:
             _remaining(deadline)
-            conn.request(
-                "GET",
-                target,
-                headers={
-                    "Accept": (
-                        "text/csv, "
-                        "application/vnd.openxmlformats-officedocument."
-                        "spreadsheetml.sheet, text/plain;q=0.9, */*;q=0.1"
-                    ),
-                    "Accept-Encoding": "identity",
-                    "User-Agent": USER_AGENT,
-                    "Connection": "close",
-                },
-            )
+            headers = {
+                "Accept": (
+                    "text/csv, "
+                    "application/vnd.openxmlformats-officedocument."
+                    "spreadsheetml.sheet, text/plain;q=0.9, */*;q=0.1"
+                ),
+                "Accept-Encoding": "identity",
+                "User-Agent": USER_AGENT,
+                "Connection": "close",
+            }
+            if extra_header and validate_https_url(url)[0] == original_host:
+                headers[extra_header[0]] = extra_header[1]
+            conn.request("GET", target, headers=headers)
             _remaining(deadline)
             resp = conn.getresponse()
             _remaining(deadline)

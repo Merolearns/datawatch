@@ -531,7 +531,8 @@ def run_due_checks(db_path, now=None):
                     next_run_at,
                 )
                 continue
-            source_url = store.get_dataset_settings(db_path, dataset_id)["source_url"]
+            settings = store.get_dataset_settings(db_path, dataset_id)
+            source_url = settings["source_url"]
             xlsx_bytes = None
             if source_url:
                 # A failed fetch raises into the except below: no run is
@@ -539,7 +540,17 @@ def run_due_checks(db_path, now=None):
                 with fetch_slot() as admitted:
                     if not admitted:
                         continue
-                    body, content_type = netguard.fetch_https_file(source_url)
+                    header = None
+                    if settings.get("source_header_name") and settings.get(
+                        "source_header_value"
+                    ):
+                        header = (
+                            settings["source_header_name"],
+                            settings["source_header_value"],
+                        )
+                    body, content_type = netguard.fetch_https_file(
+                        source_url, extra_header=header
+                    )
                 text, xlsx_bytes, filename = fetched_file(body, content_type)
                 stored = {"text": text, "filename": filename}
                 source = "url"

@@ -349,7 +349,7 @@ def test_fetch_now_xlsx_by_magic_and_content_type(client, db, monkeypatch):
     # Workbook bytes served as octet-stream: magic bytes decide.
     monkeypatch.setattr(
         netguard, "fetch_https_file",
-        lambda url: (CLEAN_XLSX, "application/octet-stream"),
+        lambda url, **kw: (CLEAN_XLSX, "application/octet-stream"),
     )
     resp = client.post(f"/datasets/{dataset_id}/fetch-now")
     assert resp.status_code == 302
@@ -359,7 +359,7 @@ def test_fetch_now_xlsx_by_magic_and_content_type(client, db, monkeypatch):
     # Declared XLSX but not a workbook: clear error, no run.
     monkeypatch.setattr(
         netguard, "fetch_https_file",
-        lambda url: (b"order_id,amount\n1,10\n", XLSX_CTYPE),
+        lambda url, **kw: (b"order_id,amount\n1,10\n", XLSX_CTYPE),
     )
     before = len(store.list_runs(db, dataset_id))
     resp = client.post(f"/datasets/{dataset_id}/fetch-now")
@@ -375,7 +375,7 @@ def test_scheduler_fetches_xlsx_source(client, db, monkeypatch):
         db, dataset_id, {"source_url": "https://d.example.com/x"}
     )
     monkeypatch.setattr(
-        netguard, "fetch_https_file", lambda url: (DIRTY_XLSX, XLSX_CTYPE)
+        netguard, "fetch_https_file", lambda url, **kw: (DIRTY_XLSX, XLSX_CTYPE)
     )
     made = monitor.run_due_checks(db, now="2999-01-01T00:00:00+00:00")
     assert len(made) == 1

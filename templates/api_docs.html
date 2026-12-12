@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+
+{% block title %}API documentation{% endblock %}
+{% block meta_description %}<meta name="description" content="DataWatch API: send recurring CSV or XLSX deliveries to a data contract with an API key, get scores, violations, and run-to-run diffs back as JSON.">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
+
+{% block content %}
+<h1>API documentation</h1>
+<p class="muted">
+  The API exists for one job: a system sends each recurring file delivery to a
+  dataset's contract and gets the verdict back as JSON. Everything below
+  describes what the beta actually does today.
+</p>
+
+<h2>Authentication</h2>
+<p>
+  Create an API key on your <a href="/account">account page</a> (up to 10 active
+  keys). The key is shown once; only a hash is stored. Send it as a bearer
+  token or in the <code>X-API-Key</code> header:
+</p>
+<pre><code>Authorization: Bearer dw_your_key_here
+X-API-Key: dw_your_key_here</code></pre>
+<p>
+  A missing, invalid, or revoked key returns <code>401</code>. Repeated invalid
+  attempts are throttled with <code>429</code>. Keys can be revoked on the
+  account page at any time.
+</p>
+
+<h2>Send a delivery</h2>
+<p><code>POST /api/datasets/&lt;dataset_id&gt;/ingest</code></p>
+<p>
+  The dataset id is in the dataset page URL. Send the file as the raw request
+  body, or as a multipart <code>file</code> (or <code>csv_file</code>) part.
+  CSV and XLSX are both accepted; XLSX is detected by content, and only the
+  first sheet is checked. The body limit is 5 MB.
+</p>
+<pre><code>curl -X POST https://your-datawatch-host/api/datasets/42/ingest \
+  -H "Authorization: Bearer dw_your_key_here" \
+  -H "Content-Type: text/csv" \
+  -H "X-Filename: weekly-orders.csv" \
+  --data-binary @weekly-orders.csv</code></pre>
+<pre><code>curl -X POST https://your-datawatch-host/api/datasets/42/ingest \
+  -H "Authorization: Bearer dw_your_key_here" \
+  -F file=@weekly-orders.xlsx</code></pre>
+<p>
+  A successful ingest returns <code>201</code> with the run verdict:
+</p>
+<pre><code>{
+  "run_id": 123,
+  "dataset_id": 42,
+  "score": 98.7,
+  "passed": false,
+  "errors": 3,
+  "warnings": 1,
+  "total_rows": 240,
+  "checks_run": 1440,
+  "violations_summary": {"date:required": 2, "amount:type": 1},
+  "violations_total": 3,
+  "violations_stored": 3,
+  "violations": [ ... ],
+  "violations_truncated": false,
+  "violations_storage_truncated": false,
+  "diff": { ... },
+  "report_url": "https://your-datawatch-host/runs/123"
+}</code></pre>
+<ul>
+  <li><code>score</code> is 0 to 100 across every check. <code>passed</code> is true only when <code>errors</code> is 0.</li>
+  <li><code>violations</code> lists at most 100 entries in the response. <code>violations_total</code> is always the exact count; <code>violations_truncated</code> tells you the response omitted some, and <code>violations_storage_truncated</code> tells you stored detail was capped (totals stay exact).</li>
+  <li><code>diff</code> compares this run with the previous completed run of the same dataset: score, row count, and violation deltas, new and resolved violation types, and the columns whose error counts moved most. It is <code>null</code> on the first run.</li>
+  <li><code>report_url</code> opens the run page for a logged-in owner. To share a report with someone without an account, create a share link from the run page (see below).</li>
+</ul>
+
+<h2>Idempotency</h2>
+<p>
+  Send an <code>Idempotency-Key</code> header (1 to 200 characters) to make
+  retries safe. Repeating the same key with the same file within 7 days
+  returns the original <code>201</code> response with an
+  <code>Idempotency-Replayed: true</code> header and creates no new run.
+  Reusing the key with a different file returns <code>409</code>. A new
+  delivery should always use a new key.
+</p>
+
+<h2>Rate limits and errors</h2>
+<ul>
+  <li>60 ingests per hour per key, 120 per hour per account. Over the limit: <code>429</code> with <code>Retry-After</code>.</li>
+  <li>At most 2 validations run at once across the service; a busy service returns <code>429</code> and the delivery can be retried.</li>
+  <li>Errors are JSON: <code>{"error": "message"}</code>. Common statuses: <code>400</code> malformed file or header, <code>401</code> bad key, <code>404</code> dataset not found or not yours, <code>409</code> idempotency conflict, <code>413</code> body over 5 MB, <code>429</code> rate limit.</li>
+  <li>Files are capped at 20,000 data rows and 200 contract columns; oversize input is rejected with no run created.</li>
+</ul>
+
+<h2>Recent runs</h2>
+<p>
+  <code>GET /api/datasets/&lt;dataset_id&gt;/runs</code> returns the latest 20
+  runs with their diffs. Today this endpoint uses your browser login session,
+  not an API key; API-key access to run history is not available yet.
+</p>
+
+<h2>Share links</h2>
+<p>
+  From any run page you can create a share link (1, 7, 30, or 90 days) and send
+  it to the person who sent the file. Anyone with the link can view that run's
+  fix list and download the clean, problem, and violations files until the
+  link expires or you revoke it. No account is needed on their side. Treat the
+  link like the data it shows.
+</p>
+
+<h2>Webhook alerts</h2>
+<p>
+  Set a webhook URL on the dataset page and each new alert is posted as JSON.
+  The <code>text</code> field makes the same payload work as a Slack incoming
+  webhook message:
+</p>
+<pre><code>{
+  "text": "DataWatch alert for Weekly orders: score 82.0 below threshold 95",
+  "event": "alert.created",
+  "dataset": {"id": 42, "name": "Weekly orders"},
+  "alert": {"id": 7, "rule": "score_below", "message": "..."},
+  "run": {"id": 123, "score": 82.0, "errors": 9, "total_rows": 240,
+          "report_path": "/runs/123", "report_url": "https://.../runs/123"},
+  "created_at": "2026-12-12T00:00:00+00:00"
+}</code></pre>
+<p>
+  Delivery is best-effort: a failed webhook post does not retry indefinitely,
+  and the in-app alert always remains. The webhook URL must be HTTPS on port
+  443 and resolve to a public address.
+</p>
+
+<h2>Scheduled fetch</h2>
+<p>
+  Instead of pushing files, a dataset can pull a CSV or XLSX from an HTTPS URL
+  on a schedule. If the source needs a key, set the optional source auth
+  header (<code>Authorization</code> or <code>X-API-Key</code>) on the dataset
+  page. The header is sent only to the source host and stripped on a redirect
+  to a different host.
+</p>
+{% endblock %}

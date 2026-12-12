@@ -24,6 +24,26 @@
   </fieldset>
 
   <fieldset>
+    <legend>Source auth header (optional)</legend>
+    <p class="muted small">
+      {% if rv.has_source_header %}Saved: a <strong>{{ rv.source_header_name }}</strong> header is sent when the source URL is fetched. The value is never shown again.{% else %}Not set.{% endif %}
+      For source systems that need an API key. The header is sent only to the source host and is stripped if the source redirects elsewhere.
+      The value is stored on the server and is not encrypted at rest, like the source URL itself. Use a read-only key scoped to this file if your source supports one.
+    </p>
+    <label for="source_header_name">Header name</label>
+    <select name="source_header_name" id="source_header_name">
+      <option value=""{% if not rv.source_header_name %} selected{% endif %}>No header</option>
+      <option value="Authorization"{% if rv.source_header_name == "Authorization" %} selected{% endif %}>Authorization</option>
+      <option value="X-API-Key"{% if rv.source_header_name == "X-API-Key" %} selected{% endif %}>X-API-Key</option>
+    </select>
+    <label for="source_header_value">{% if rv.has_source_header %}Replace header value{% else %}Header value{% endif %}</label>
+    <input type="password" name="source_header_value" id="source_header_value" autocomplete="off" spellcheck="false" placeholder="Bearer ... or your API key">
+    {% if rv.has_source_header %}
+    <label class="inline"><input type="checkbox" name="source_header_clear"> Clear saved header</label>
+    {% endif %}
+  </fieldset>
+
+  <fieldset>
     <legend>Webhook URL</legend>
     <p class="muted small">
       {% if rv.webhook_host %}Saved: a URL on <strong>{{ rv.webhook_host }}</strong>. Type a new URL to replace it, or tick clear.{% else %}Not set.{% endif %}
