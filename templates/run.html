@@ -8,6 +8,7 @@
     Dataset: <a href="/datasets/{{ run.dataset_id }}">{{ dataset_name }}</a>
     &middot;
     {{ run.created_at[:16]|replace('T', ' ') }}
+    {% if run.contract_version_no %}&middot; contract v{{ run.contract_version_no }}{% endif %}
   </p>
 
   <div class="score-banner">

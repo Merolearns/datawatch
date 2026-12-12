@@ -4,10 +4,18 @@
 
 {% block content %}
 <h1>{{ dataset.name }}</h1>
-<p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }}</p>
+<p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }} &middot; current contract version {{ dataset.current_contract_version_no }}</p>
 <p><a href="/">Back to dashboard</a></p>
 
+{% if dataset.pattern_blocked %}
+<p class="error" role="alert">This dataset is blocked from scheduled runs because a pattern tripped the safety guard. Edit the contract to use a simpler pattern, then run a fresh check that passes. Editing alone does not lift the block.</p>
+{% endif %}
+
 <h2>Contract</h2>
+<p>
+  <a href="/datasets/{{ dataset.id }}/edit" class="btn">Edit contract</a>
+  <a href="/datasets/{{ dataset.id }}/delete" class="btn">Delete dataset</a>
+</p>
 <table class="table">
   <thead>
     <tr>
@@ -36,6 +44,39 @@
     {% endfor %}
   </tbody>
 </table>
+
+<h3>Version history</h3>
+{% if versions %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>Version</th>
+      <th>Created</th>
+      <th>Change summary</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for v in versions %}
+    <tr>
+      <td>v{{ v.version_no }}{% if v.id == dataset.current_contract_version_id %} (current){% endif %}</td>
+      <td>{{ v.created_at[:16]|replace('T', ' ') }}</td>
+      <td>{{ v.change_summary or "" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h3>Clone</h3>
+<form method="post" action="/datasets/{{ dataset.id }}/clone">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <label for="new_name">New dataset name (optional)</label>
+    <input type="text" id="new_name" name="new_name" maxlength="100" placeholder="Copy of {{ dataset.name }}">
+    <button type="submit" class="btn">Clone contract</button>
+  </p>
+  <p class="muted">Copies the current contract and any pattern block. Runs, schedules, alert rules, and the stored file are not copied. Edit a blocked clone and run a fresh passing check to unblock it.</p>
+</form>
 
 <h2>Run a check</h2>
 {% if error %}
@@ -110,6 +151,26 @@
   </p>
 </form>
 
+<h2>Run retention</h2>
+<form method="post" action="/datasets/{{ dataset.id }}/retention">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <label><input type="radio" name="retention_mode" value="all" {% if dataset.retention_max_runs is none and dataset.retention_days is none %}checked{% endif %}> Keep all runs</label>
+  </p>
+  <p>
+    <label><input type="radio" name="retention_mode" value="runs" {% if dataset.retention_max_runs is not none %}checked{% endif %}> Keep the last</label>
+    <input type="number" name="retention_runs" min="1" max="10000" aria-label="Number of runs to keep" value="{{ dataset.retention_max_runs if dataset.retention_max_runs is not none else '' }}"> runs
+  </p>
+  <p>
+    <label><input type="radio" name="retention_mode" value="days" {% if dataset.retention_days is not none %}checked{% endif %}> Keep runs for</label>
+    <input type="number" name="retention_days" min="1" max="3650" aria-label="Number of days to keep runs" value="{{ dataset.retention_days if dataset.retention_days is not none else '' }}"> days
+  </p>
+  <p>
+    <button type="submit" class="btn btn-primary">Save retention</button>
+    <span class="muted">Saving applies immediately and permanently deletes runs outside the selected limit, along with their violations and any alerts tied to those runs. The scheduler continues to remove runs outside the limit. Run retention keeps the stored last CSV used for scheduled re-checks.</span>
+  </p>
+</form>
+
 <h2>Score trend</h2>
 {% if trend_svg %}
 {{ trend_svg | safe }}
@@ -126,6 +187,7 @@
       <th>Score</th>
       <th>Errors</th>
       <th>Rows</th>
+      <th>Contract</th>
       <th>When</th>
     </tr>
   </thead>
@@ -136,6 +198,7 @@
       <td><a href="/runs/{{ run.id }}">{{ "%.1f"|format(run.score) }}</a></td>
       <td>{{ run.errors }}</td>
       <td>{{ run.total_rows }}</td>
+      <td>{% if run.contract_version_no %}v{{ run.contract_version_no }}{% endif %}</td>
       <td>{{ run.created_at[:16]|replace('T', ' ') }}</td>
     </tr>
     {% endfor %}

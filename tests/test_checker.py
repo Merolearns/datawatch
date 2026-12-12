@@ -149,7 +149,7 @@ def test_template_pages_render(client, slug, title):
     body = resp.get_data(as_text=True)
     assert title in body.split("</title>")[0]
     assert 'name="description"' in body
-    assert f'href="http://localhost/check/{slug}"' in body
+    assert f'href="https://localhost/check/{slug}"' in body
     assert f'name="template" value="{slug}"' in body
 
 
@@ -450,7 +450,7 @@ def test_zip_bomb_rejected(client):
 
 
 def test_robots_and_sitemap(client):
-    assert b"Sitemap: http://localhost/sitemap.xml" in client.get("/robots.txt").data
+    assert b"Sitemap: https://localhost/sitemap.xml" in client.get("/robots.txt").data
     body = client.get("/sitemap.xml").get_data(as_text=True)
     for path in (
         "/",
@@ -459,7 +459,7 @@ def test_robots_and_sitemap(client):
         "/check/hubspot-contacts",
         "/check/quickbooks-journal",
     ):
-        assert f"<loc>http://localhost{path}</loc>" in body
+        assert f"<loc>https://localhost{path}</loc>" in body
 
 
 # ---- process-wide abuse control ------------------------------------------------

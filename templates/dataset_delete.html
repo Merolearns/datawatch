@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Delete {{ dataset.name }}{% endblock %}
+
+{% block content %}
+<h1>Delete {{ dataset.name }}?</h1>
+<p>This permanently removes the dataset, every contract version, all runs and their violations, alerts, alert rules, the monitoring schedule, and the stored file. It cannot be undone.</p>
+<form method="post" action="/datasets/{{ dataset.id }}/delete">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <button type="submit" class="btn btn-primary">Delete dataset</button>
+    <a href="/datasets/{{ dataset.id }}" class="btn">Cancel</a>
+  </p>
+</form>
+{% endblock %}

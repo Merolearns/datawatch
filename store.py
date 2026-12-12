@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import secrets
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -101,9 +102,175 @@ def init_db(db_path) -> None:
             conn, "datasets", "pattern_blocked", "INTEGER NOT NULL DEFAULT 0"
         )
         _normalize_existing_usernames(conn)
+        _migrate_trust(conn)
 
 
 log = logging.getLogger(__name__)
+
+
+def _migrate_trust(conn) -> None:
+    """Workspaces, contract versions, audit log, retention. Idempotent.
+
+    Multi-tenant readiness: every user owns one personal workspace and
+    every dataset belongs to a workspace. Authorization is still checked
+    against datasets.user_id (owner only); membership rows record the
+    owner role and nothing reads them for access decisions yet.
+    """
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS workspaces (
+            id INTEGER PRIMARY KEY,
+            owner_user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS workspace_members (
+            workspace_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS contract_versions (
+            id INTEGER PRIMARY KEY,
+            dataset_id INTEGER NOT NULL,
+            version_no INTEGER NOT NULL,
+            contract_json TEXT NOT NULL,
+            created_by_user_id INTEGER,
+            change_summary TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (dataset_id, version_no)
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY,
+            actor_user_id INTEGER,
+            workspace_id INTEGER,
+            dataset_id INTEGER,
+            event_type TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    _add_column_if_missing(
+        conn, "users", "session_version", "INTEGER NOT NULL DEFAULT 0"
+    )
+    _add_column_if_missing(conn, "users", "session_epoch", "TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        "UPDATE users SET session_epoch = lower(hex(randomblob(32)))"
+        " WHERE session_epoch = ''"
+    )
+    for column in (
+        "workspace_id",
+        "current_contract_version_id",
+        "retention_max_runs",
+        "retention_days",
+    ):
+        _add_column_if_missing(conn, "datasets", column, "INTEGER")
+    _add_column_if_missing(conn, "runs", "contract_version_id", "INTEGER")
+    conn.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_contract_versions_dataset
+            ON contract_versions (dataset_id, version_no);
+        CREATE INDEX IF NOT EXISTS idx_runs_dataset_created
+            ON runs (dataset_id, created_at, id);
+        CREATE INDEX IF NOT EXISTS idx_audit_actor
+            ON audit_log (actor_user_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_audit_dataset
+            ON audit_log (dataset_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_datasets_user ON datasets (user_id);
+        CREATE INDEX IF NOT EXISTS idx_datasets_workspace ON datasets (workspace_id);
+        """
+    )
+    # Backfill legacy rows. Each step only touches rows still missing data,
+    # so repeated init_db calls add nothing.
+    for (user_id,) in conn.execute(
+        "SELECT id FROM users WHERE id NOT IN (SELECT owner_user_id FROM workspaces)"
+    ).fetchall():
+        _personal_workspace_id(conn, user_id)
+    for row in conn.execute(
+        "SELECT id, user_id FROM datasets WHERE workspace_id IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE datasets SET workspace_id = ? WHERE id = ?",
+            (_personal_workspace_id(conn, row["user_id"]), row["id"]),
+        )
+    now = _utc_now()
+    conn.execute(
+        """
+        INSERT INTO contract_versions
+            (dataset_id, version_no, contract_json, created_by_user_id,
+             change_summary, created_at)
+        SELECT d.id, 1, d.contract_json, d.user_id, 'Initial version', ?
+        FROM datasets d
+        WHERE NOT EXISTS (SELECT 1 FROM contract_versions v WHERE v.dataset_id = d.id)
+        """,
+        (now,),
+    )
+    conn.execute(
+        """
+        UPDATE datasets SET current_contract_version_id = (
+            SELECT v.id FROM contract_versions v WHERE v.dataset_id = datasets.id
+            ORDER BY v.version_no DESC LIMIT 1
+        ) WHERE current_contract_version_id IS NULL
+        """
+    )
+    conn.execute(
+        """
+        UPDATE runs SET contract_version_id = (
+            SELECT v.id FROM contract_versions v
+            WHERE v.dataset_id = runs.dataset_id AND v.version_no = 1
+        ) WHERE contract_version_id IS NULL
+        """
+    )
+
+
+def _personal_workspace_id(conn, user_id) -> int:
+    """The user's personal workspace, created with owner membership if missing."""
+    row = conn.execute(
+        "SELECT id FROM workspaces WHERE owner_user_id = ? ORDER BY id LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    if row:
+        return row[0]
+    now = _utc_now()
+    workspace_id = conn.execute(
+        "INSERT INTO workspaces (owner_user_id, name, created_at) VALUES (?, 'Personal', ?)",
+        (user_id, now),
+    ).lastrowid
+    conn.execute(
+        "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role, created_at)"
+        " VALUES (?, ?, 'owner', ?)",
+        (workspace_id, user_id, now),
+    )
+    return workspace_id
+
+
+def _audit(
+    conn,
+    event_type,
+    summary,
+    actor_user_id=None,
+    workspace_id=None,
+    dataset_id=None,
+    **metadata,
+):
+    # Callers pass IDs, version numbers, counts, and booleans only: never
+    # names, filenames, patterns, values, or credentials.
+    conn.execute(
+        "INSERT INTO audit_log (actor_user_id, workspace_id, dataset_id, event_type,"
+        " summary, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            actor_user_id,
+            workspace_id,
+            dataset_id,
+            event_type,
+            summary,
+            json.dumps(metadata, sort_keys=True),
+            _utc_now(),
+        ),
+    )
 
 
 def normalize_identity(value: str) -> str:
@@ -174,31 +341,84 @@ def create_user(db_path, username, password_hash) -> int:
     with _connect(db_path) as conn:
         try:
             cur = conn.execute(
-                "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-                (username, password_hash, _utc_now()),
+                "INSERT INTO users (username, password_hash, created_at, session_epoch)"
+                " VALUES (?, ?, ?, ?)",
+                (username, password_hash, _utc_now(), secrets.token_hex(32)),
             )
-            return cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError("username taken")
+        _personal_workspace_id(conn, cur.lastrowid)
+        return cur.lastrowid
 
 
 def get_user(db_path, username):
     username = normalize_identity(username)
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, created_at FROM users WHERE username = ?",
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch"
+            " FROM users WHERE username = ?",
             (username,),
         ).fetchone()
         return dict(row) if row else None
 
 
+def get_user_by_id(db_path, user_id):
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch"
+            " FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def _insert_dataset(
+    conn,
+    user_id,
+    name,
+    contract,
+    actor_user_id,
+    event_type,
+    change_summary="Initial version",
+    pattern_blocked=False,
+    **metadata,
+) -> int:
+    workspace_id = _personal_workspace_id(conn, user_id)
+    contract_json = json.dumps(contract)
+    now = _utc_now()
+    dataset_id = conn.execute(
+        "INSERT INTO datasets (user_id, name, contract_json, created_at, workspace_id,"
+        " pattern_blocked) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, name, contract_json, now, workspace_id, pattern_blocked),
+    ).lastrowid
+    version_id = conn.execute(
+        "INSERT INTO contract_versions (dataset_id, version_no, contract_json,"
+        " created_by_user_id, change_summary, created_at) VALUES (?, 1, ?, ?, ?, ?)",
+        (dataset_id, contract_json, actor_user_id, change_summary, now),
+    ).lastrowid
+    conn.execute(
+        "UPDATE datasets SET current_contract_version_id = ? WHERE id = ?",
+        (version_id, dataset_id),
+    )
+    _audit(
+        conn,
+        event_type,
+        "Contract version 1 created",
+        actor_user_id,
+        workspace_id,
+        dataset_id,
+        version_no=1,
+        column_count=len(contract.get("columns", [])),
+        **metadata,
+    )
+    return dataset_id
+
+
 def create_dataset(db_path, user_id, name, contract) -> int:
     with _connect(db_path) as conn:
-        cur = conn.execute(
-            "INSERT INTO datasets (user_id, name, contract_json, created_at) VALUES (?, ?, ?, ?)",
-            (user_id, name, json.dumps(contract), _utc_now()),
+        return _insert_dataset(
+            conn, user_id, name, contract, user_id, "contract_created"
         )
-        return cur.lastrowid
 
 
 def _token_key(token):
@@ -264,8 +484,13 @@ def list_datasets(db_path, user_id):
 def get_dataset(db_path, dataset_id):
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, user_id, name, contract_json, created_at,"
-            " pattern_blocked FROM datasets WHERE id = ?",
+            "SELECT d.id, d.user_id, d.name, d.contract_json, d.created_at,"
+            " d.pattern_blocked, d.workspace_id, d.current_contract_version_id,"
+            " v.version_no AS current_contract_version_no,"
+            " d.retention_max_runs, d.retention_days"
+            " FROM datasets d"
+            " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
+            " WHERE d.id = ?",
             (dataset_id,),
         ).fetchone()
         if not row:
@@ -276,17 +501,41 @@ def get_dataset(db_path, dataset_id):
         return result
 
 
-def set_pattern_blocked(db_path, dataset_id, blocked):
+def set_pattern_blocked(db_path, dataset_id, blocked, contract_version_id=None):
     """Flag a dataset whose pattern tripped the ReDoS guard.
 
-    The scheduler never re-runs a blocked dataset; a successful manual
-    run clears the flag.
+    The scheduler never re-runs a blocked dataset. Clearing the flag with
+    contract_version_id given only succeeds while that version is still
+    the dataset's current contract, so a run against a stale snapshot
+    cannot unblock an edited dataset. Transitions are audit-logged.
+    Returns True when the flag changed.
     """
     with _connect(db_path) as conn:
-        conn.execute(
-            "UPDATE datasets SET pattern_blocked = ? WHERE id = ?",
-            (1 if blocked else 0, dataset_id),
+        cur = conn.execute(
+            "UPDATE datasets SET pattern_blocked = ?"
+            " WHERE id = ? AND pattern_blocked != ?"
+            " AND (? IS NULL OR current_contract_version_id = ?)",
+            (
+                1 if blocked else 0,
+                dataset_id,
+                1 if blocked else 0,
+                contract_version_id,
+                contract_version_id,
+            ),
         )
+        if cur.rowcount == 0:
+            return False
+        row = conn.execute(
+            "SELECT workspace_id FROM datasets WHERE id = ?", (dataset_id,)
+        ).fetchone()
+        event = "dataset_blocked" if blocked else "dataset_unblocked"
+        summary = (
+            "Dataset blocked by the pattern guard"
+            if blocked
+            else "Dataset unblocked after a passing check"
+        )
+        _audit(conn, event, summary, None, row["workspace_id"], dataset_id)
+        return True
 
 
 def is_pattern_blocked(db_path, dataset_id):
@@ -299,18 +548,32 @@ def is_pattern_blocked(db_path, dataset_id):
 
 
 def save_run(
-    db_path, dataset_id, filename, result, profile=None, source="manual"
+    db_path,
+    dataset_id,
+    filename,
+    result,
+    profile=None,
+    source="manual",
+    contract_version_id=None,
 ) -> int:
+    """contract_version_id pins the contract the run validated; when it is
+    not given, the dataset's current version at save time is pinned."""
     summary = result.get("summary", {})
     errors = summary.get("errors", 0)
     warnings = summary.get("warnings", 0)
 
     with _connect(db_path) as conn:
+        if contract_version_id is None:
+            row = conn.execute(
+                "SELECT current_contract_version_id FROM datasets WHERE id = ?",
+                (dataset_id,),
+            ).fetchone()
+            contract_version_id = row[0] if row else None
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -324,6 +587,7 @@ def save_run(
                 json.dumps(profile) if profile is not None else None,
                 source,
                 _utc_now(),
+                contract_version_id,
             ),
         )
         run_id = cur.lastrowid
@@ -353,10 +617,13 @@ def list_runs(db_path, dataset_id, limit=20):
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT id, filename, score, errors, warnings, total_rows, created_at
-            FROM runs
-            WHERE dataset_id = ?
-            ORDER BY created_at DESC, id DESC
+            SELECT r.id, r.filename, r.score, r.errors, r.warnings, r.total_rows,
+                   r.created_at, r.contract_version_id,
+                   v.version_no AS contract_version_no
+            FROM runs r
+            LEFT JOIN contract_versions v ON v.id = r.contract_version_id
+            WHERE r.dataset_id = ?
+            ORDER BY r.created_at DESC, r.id DESC
             LIMIT ?
             """,
             (dataset_id, limit),
@@ -368,10 +635,13 @@ def get_run(db_path, run_id):
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, dataset_id, filename, score, errors, warnings, total_rows,
-                   checks_run, column_stats_json, profile_json, source, created_at
-            FROM runs
-            WHERE id = ?
+            SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
+                   r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
+                   r.source, r.created_at, r.contract_version_id,
+                   v.version_no AS contract_version_no
+            FROM runs r
+            LEFT JOIN contract_versions v ON v.id = r.contract_version_id
+            WHERE r.id = ?
             """,
             (run_id,),
         ).fetchone()
@@ -602,3 +872,413 @@ def acknowledge_alert(db_path, alert_id, user_id) -> bool:
             (alert_id, user_id),
         )
         return cur.rowcount > 0
+
+
+# ---- contract versions, clone, delete, retention, account (T2) ---------------
+
+
+def _owned_dataset(conn, dataset_id, user_id):
+    return conn.execute(
+        "SELECT id, user_id, name, contract_json, workspace_id,"
+        " current_contract_version_id, pattern_blocked FROM datasets"
+        " WHERE id = ? AND user_id = ?",
+        (dataset_id, user_id),
+    ).fetchone()
+
+
+def _column_diff(old_columns, new_columns):
+    old = {c["name"]: c for c in old_columns}
+    new = {c["name"]: c for c in new_columns}
+    return {
+        "columns_added": len(new.keys() - old.keys()),
+        "columns_removed": len(old.keys() - new.keys()),
+        "columns_changed": sum(1 for k in old.keys() & new.keys() if old[k] != new[k]),
+    }
+
+
+def update_dataset_contract(
+    db_path, dataset_id, user_id, name, contract, change_summary=None
+):
+    """Save an edited contract as a new immutable version and make it current.
+
+    Old version rows are never updated. Editing alone leaves pattern_blocked
+    as it is: only a passing run against the new version clears it.
+    Returns the new version number, or None when the user does not own it.
+    """
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return None
+        prev_no = conn.execute(
+            "SELECT MAX(version_no) FROM contract_versions WHERE dataset_id = ?",
+            (dataset_id,),
+        ).fetchone()[0] or 0
+        new_no = prev_no + 1
+        contract_json = json.dumps(contract)
+        version_id = conn.execute(
+            "INSERT INTO contract_versions (dataset_id, version_no, contract_json,"
+            " created_by_user_id, change_summary, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                dataset_id,
+                new_no,
+                contract_json,
+                user_id,
+                (change_summary or "").strip()[:200] or None,
+                _utc_now(),
+            ),
+        ).lastrowid
+        conn.execute(
+            "UPDATE datasets SET name = ?, contract_json = ?,"
+            " current_contract_version_id = ? WHERE id = ?",
+            (name, contract_json, version_id, dataset_id),
+        )
+        old_columns = json.loads(row["contract_json"]).get("columns", [])
+        _audit(
+            conn,
+            "contract_edited",
+            f"Contract version {new_no} created",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            previous_version_no=prev_no,
+            new_version_no=new_no,
+            name_changed=name != row["name"],
+            **_column_diff(old_columns, contract.get("columns", [])),
+        )
+        return new_no
+
+
+def list_contract_versions(db_path, dataset_id, user_id):
+    """Newest first, or None when the user does not own the dataset."""
+    with _connect(db_path) as conn:
+        if _owned_dataset(conn, dataset_id, user_id) is None:
+            return None
+        rows = conn.execute(
+            "SELECT id, dataset_id, version_no, contract_json, created_by_user_id,"
+            " change_summary, created_at FROM contract_versions"
+            " WHERE dataset_id = ? ORDER BY version_no DESC",
+            (dataset_id,),
+        ).fetchall()
+    versions = []
+    for row in rows:
+        version = dict(row)
+        version["contract"] = json.loads(version.pop("contract_json"))
+        versions.append(version)
+    return versions
+
+
+def get_contract_version(db_path, version_id, user_id):
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT v.id, v.dataset_id, v.version_no, v.contract_json,"
+            " v.created_by_user_id, v.change_summary, v.created_at"
+            " FROM contract_versions v JOIN datasets d ON d.id = v.dataset_id"
+            " WHERE v.id = ? AND d.user_id = ?",
+            (version_id, user_id),
+        ).fetchone()
+    if row is None:
+        return None
+    version = dict(row)
+    version["contract"] = json.loads(version.pop("contract_json"))
+    return version
+
+
+def clone_dataset(db_path, dataset_id, user_id, new_name=None):
+    """Copy the current contract and pattern block into a new dataset.
+    Returns the new id, or None when the user does not own the source."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return None
+        name = (new_name or "").strip()[:100] or f"Copy of {row['name']}"[:100]
+        contract = json.loads(row["contract_json"])
+        contract["name"] = name
+        return _insert_dataset(
+            conn,
+            user_id,
+            name,
+            contract,
+            user_id,
+            "contract_cloned",
+            change_summary=f"Cloned from dataset {dataset_id}",
+            pattern_blocked=row["pattern_blocked"],
+            source_dataset_id=dataset_id,
+        )
+
+
+def _delete_dataset_rows(conn, dataset_id):
+    run_ids = "SELECT id FROM runs WHERE dataset_id = ?"
+    conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
+    for table in ("alerts", "alert_rules", "schedules", "runs", "contract_versions"):
+        conn.execute(f"DELETE FROM {table} WHERE dataset_id = ?", (dataset_id,))
+    conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+
+
+def delete_dataset(db_path, dataset_id, user_id) -> bool:
+    """Owner only: remove the dataset and everything hanging off it in one
+    transaction. Returns False (and deletes nothing) for anyone else."""
+    with _connect(db_path) as conn:
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False
+        run_count = conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE dataset_id = ?", (dataset_id,)
+        ).fetchone()[0]
+        _delete_dataset_rows(conn, dataset_id)
+        _audit(
+            conn,
+            "dataset_deleted",
+            "Dataset deleted",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            runs_deleted=run_count,
+        )
+        return True
+
+
+def list_audit_log(db_path, actor_user_id=None, dataset_id=None, event_type=None):
+    """Audit rows, oldest first, optionally filtered. Not exposed in the UI."""
+    clauses, params = [], []
+    for column, value in (
+        ("actor_user_id", actor_user_id),
+        ("dataset_id", dataset_id),
+        ("event_type", event_type),
+    ):
+        if value is not None:
+            clauses.append(f"{column} = ?")
+            params.append(value)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM audit_log{where} ORDER BY id", params
+        ).fetchall()
+    result = []
+    for row in rows:
+        entry = dict(row)
+        entry["metadata"] = json.loads(entry.pop("metadata_json"))
+        result.append(entry)
+    return result
+
+
+def set_retention(db_path, dataset_id, user_id, max_runs=None, days=None) -> bool:
+    """Store at most one of max_runs / days (both None keeps every run)."""
+    if max_runs is not None and days is not None:
+        raise ValueError("choose one retention rule")
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE datasets SET retention_max_runs = ?, retention_days = ?"
+            " WHERE id = ? AND user_id = ?",
+            (max_runs, days, dataset_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def prune_runs(db_path, dataset_id, now=None) -> int:
+    """Delete runs beyond the dataset's retention rule, with their violations
+    and alerts. Newest runs (created_at, then id) are kept. Returns the count."""
+    from datetime import timedelta
+
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT workspace_id, retention_max_runs, retention_days"
+            " FROM datasets WHERE id = ?",
+            (dataset_id,),
+        ).fetchone()
+        if row is None:
+            return 0
+        if row["retention_max_runs"] is not None:
+            ids = conn.execute(
+                "SELECT id FROM runs WHERE dataset_id = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?",
+                (dataset_id, row["retention_max_runs"]),
+            ).fetchall()
+        elif row["retention_days"] is not None:
+            now_dt = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+            cutoff = (now_dt - timedelta(days=row["retention_days"])).isoformat()
+            ids = conn.execute(
+                "SELECT id FROM runs WHERE dataset_id = ? AND created_at < ?",
+                (dataset_id, cutoff),
+            ).fetchall()
+        else:
+            return 0
+        ids = [r[0] for r in ids]
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            for table, column in (
+                ("violations", "run_id"),
+                ("alerts", "run_id"),
+                ("runs", "id"),
+            ):
+                conn.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", chunk)
+        if ids:
+            _audit(
+                conn,
+                "retention_pruned",
+                f"{len(ids)} runs removed by retention",
+                None,
+                row["workspace_id"],
+                dataset_id,
+                runs_deleted=len(ids),
+            )
+        return len(ids)
+
+
+def list_retention_dataset_ids(db_path):
+    with _connect(db_path) as conn:
+        return [
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM datasets WHERE retention_max_runs IS NOT NULL"
+                " OR retention_days IS NOT NULL ORDER BY id"
+            )
+        ]
+
+
+def change_password(db_path, user_id, new_hash) -> int:
+    """Store the new hash and bump session_version so every other session
+    is rejected. Returns the new session_version."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "UPDATE users SET password_hash = ?, session_version = session_version + 1"
+            " WHERE id = ? RETURNING session_version",
+            (new_hash, user_id),
+        ).fetchone()
+        _audit(conn, "account_password_changed", "Password changed", user_id)
+        return row[0]
+
+
+def export_account(db_path, user_id):
+    """Everything the account owns, minus credentials, session data, and the
+    stored CSV text. Scoped to user_id by construction."""
+    with _connect(db_path) as conn:
+        user = conn.execute(
+            "SELECT id, username, created_at FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user is None:
+            return None
+        workspace = conn.execute(
+            "SELECT id, name, created_at FROM workspaces WHERE owner_user_id = ?"
+            " ORDER BY id LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        datasets = []
+        for d in conn.execute(
+            "SELECT d.id, d.name, d.contract_json, d.created_at, d.workspace_id,"
+            " d.pattern_blocked, d.retention_max_runs, d.retention_days,"
+            " d.last_filename, v.version_no AS current_contract_version_no"
+            " FROM datasets d"
+            " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
+            " WHERE d.user_id = ? ORDER BY d.id",
+            (user_id,),
+        ).fetchall():
+            dataset_id = d["id"]
+            versions = [
+                {
+                    "version_no": v["version_no"],
+                    "created_at": v["created_at"],
+                    "change_summary": v["change_summary"],
+                    "contract": json.loads(v["contract_json"]),
+                }
+                for v in conn.execute(
+                    "SELECT version_no, created_at, change_summary, contract_json"
+                    " FROM contract_versions WHERE dataset_id = ? ORDER BY version_no",
+                    (dataset_id,),
+                )
+            ]
+            schedule = conn.execute(
+                "SELECT interval_minutes, enabled, last_run_at, next_run_at"
+                " FROM schedules WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()
+            rules = conn.execute(
+                "SELECT score_below, errors_above FROM alert_rules WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()
+            runs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT r.id, r.filename, r.score, r.errors, r.warnings,"
+                    " r.total_rows, r.checks_run, r.source, r.created_at,"
+                    " v.version_no AS contract_version_no"
+                    " FROM runs r"
+                    " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"
+                    " WHERE r.dataset_id = ? ORDER BY r.created_at, r.id",
+                    (dataset_id,),
+                )
+            ]
+            datasets.append(
+                {
+                    "id": dataset_id,
+                    "name": d["name"],
+                    "created_at": d["created_at"],
+                    "workspace_id": d["workspace_id"],
+                    "pattern_blocked": bool(d["pattern_blocked"]),
+                    "current_contract_version_no": d["current_contract_version_no"],
+                    "contract": json.loads(d["contract_json"]),
+                    "contract_versions": versions,
+                    "retention": {
+                        "max_runs": d["retention_max_runs"],
+                        "days": d["retention_days"],
+                    },
+                    "last_filename": d["last_filename"],
+                    "schedule": dict(schedule) if schedule else None,
+                    "alert_rules": dict(rules) if rules else None,
+                    "runs": runs,
+                }
+            )
+    return {
+        "exported_at": _utc_now(),
+        "account": dict(user),
+        "workspace": dict(workspace) if workspace else None,
+        "datasets": datasets,
+    }
+
+
+def delete_account(db_path, user_id) -> bool:
+    """Remove the user and everything they own in one transaction. Prior
+    audit rows keep their IDs but lose the actor link."""
+    with _connect(db_path) as conn:
+        if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
+            return False
+        dataset_ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM datasets WHERE user_id = ? OR workspace_id IN"
+                " (SELECT id FROM workspaces WHERE owner_user_id = ?)",
+                (user_id, user_id),
+            )
+        ]
+        for dataset_id in dataset_ids:
+            _delete_dataset_rows(conn, dataset_id)
+        conn.execute(
+            "DELETE FROM workspace_members WHERE user_id = ? OR workspace_id IN"
+            " (SELECT id FROM workspaces WHERE owner_user_id = ?)",
+            (user_id, user_id),
+        )
+        conn.execute("DELETE FROM workspaces WHERE owner_user_id = ?", (user_id,))
+        conn.execute(
+            "UPDATE audit_log SET actor_user_id = NULL WHERE actor_user_id = ?",
+            (user_id,),
+        )
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        _audit(
+            conn,
+            "account_deleted",
+            "Account deleted",
+            datasets_deleted=len(dataset_ids),
+        )
+        return True
+
+
+def get_personal_workspace(db_path, user_id):
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, name, created_at FROM workspaces WHERE owner_user_id = ?"
+            " ORDER BY id LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None

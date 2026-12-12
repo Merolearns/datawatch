@@ -24,18 +24,29 @@ def execute_run(db_path, dataset, text, filename, source="manual"):
     to the caller. A PatternUnsafeError from the pattern guard does not
     propagate: the dataset is flagged pattern_blocked and a failed run
     (score 0) is saved instead, so the run page explains what happened.
-    A later successful manual run clears the flag; the scheduler never
-    re-runs a blocked dataset (see run_due_checks).
+    Only a later run that passes (zero errors) against the current
+    contract version clears the flag, and only an unsafe run against the
+    current version sets it; the scheduler never re-runs a blocked
+    dataset (see run_due_checks). Every run is pinned to the
+    contract version whose snapshot it validated.
     """
+    if not dataset.get("current_contract_version_id"):
+        # Reload so the contract and the version used by pinning and both
+        # block guards come from the same current row.
+        dataset = store.get_dataset(db_path, dataset["id"])
+    version_id = dataset["current_contract_version_id"]
     rows = engine.parse_csv_text(text)
     try:
         result = engine.validate(rows, dataset["contract"])
     except redos.PatternUnsafeError as exc:
-        store.set_pattern_blocked(db_path, dataset["id"], True)
+        # Block only when this snapshot is still the current contract.
+        store.set_pattern_blocked(
+            db_path, dataset["id"], True, contract_version_id=version_id
+        )
         message = (
             f"Pattern for column {exc.column!r} is unsafe: {exc}. "
-            "The dataset is blocked from scheduled runs -- create a new "
-            "dataset with a simpler pattern."
+            "The dataset is blocked from scheduled runs. Edit the contract "
+            "to use a simpler pattern, then run a fresh check that passes."
         )
         result = {
             "score": 0.0,
@@ -57,19 +68,22 @@ def execute_run(db_path, dataset, text, filename, source="manual"):
         }
         run_id = store.save_run(
             db_path, dataset["id"], filename, result, profile=None,
-            source=source,
+            source=source, contract_version_id=version_id,
         )
         store.set_last_csv(db_path, dataset["id"], text, filename)
         evaluate_alerts(db_path, dataset, result, run_id)
         return run_id, result
     columns = profile.profile_columns(rows, dataset["contract"])
     run_id = store.save_run(
-        db_path, dataset["id"], filename, result, profile=columns, source=source
+        db_path, dataset["id"], filename, result, profile=columns,
+        source=source, contract_version_id=version_id,
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
-    # A clean run clears a previous block: a manual retry is the unblock
-    # path for a dataset that timed out once.
-    store.set_pattern_blocked(db_path, dataset["id"], False)
+    if result["passed"]:
+        # Unblock only when this snapshot is still the current contract.
+        store.set_pattern_blocked(
+            db_path, dataset["id"], False, contract_version_id=version_id
+        )
     evaluate_alerts(db_path, dataset, result, run_id)
     return run_id, result
 
@@ -193,7 +207,27 @@ def run_due_checks(db_path, now=None):
                     type(touch_exc).__name__,
                 )
 
+    _retention_cleanup(db_path, now)
     return made
+
+
+def _retention_cleanup(db_path, now):
+    """Apply each dataset's retention rule, blocked or not, with or without
+    a schedule. One failing dataset must not stop the others."""
+    try:
+        dataset_ids = store.list_retention_dataset_ids(db_path)
+    except Exception as exc:
+        logger.warning("event=retention_list_error error_type=%s", type(exc).__name__)
+        return
+    for dataset_id in dataset_ids:
+        try:
+            store.prune_runs(db_path, dataset_id, now=now)
+        except Exception as exc:
+            logger.warning(
+                "event=retention_skip dataset_id=%s error_type=%s",
+                dataset_id,
+                type(exc).__name__,
+            )
 
 
 def start_scheduler(db_path, interval_seconds=60):

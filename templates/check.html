@@ -2,7 +2,7 @@
 
 {% block title %}{% if tpl %}Free {{ tpl.name }} CSV checker{% else %}Free CSV and XLSX checker{% endif %}{% endblock %}
 {% block meta_description %}<meta name="description" content="{% if tpl %}{{ tpl.summary }} Free, no signup, row-level fix list.{% else %}Check a CSV or XLSX file against a data contract. Free, no signup, row-level fix list.{% endif %}">{% endblock %}
-{% block canonical %}<link rel="canonical" href="{{ request.url_root.rstrip('/') }}{{ request.path }}">{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ public_base() }}{{ request.path }}">{% endblock %}
 
 {% block content %}
   <section class="hero">

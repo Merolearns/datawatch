@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Privacy notice{% endblock %}
+
+{% block content %}
+<h1>Privacy notice</h1>
+<p class="muted">Draft for the DataWatch beta. It has not yet been reviewed by an attorney; that review is planned before any paid launch.</p>
+
+<h2>What DataWatch is</h2>
+<p>DataWatch is a beta product that checks CSV and XLSX files against a data contract. This notice describes what the service stores today.</p>
+
+<h2>The free checker</h2>
+<ul>
+  <li>Rows you upload to the free checker are processed to build the response you see and are not stored on our server.</li>
+  <li>If you choose to save the checked contract before you have an account, the contract (column rules, not your rows) is held for up to 30 minutes waiting for you to sign up or log in, then discarded.</li>
+</ul>
+
+<h2>What we store for accounts</h2>
+<p>When you create an account, the following is stored in a SQLite database on our VPS:</p>
+<ul>
+  <li>Your username, a salted password hash, and when the account was created.</li>
+  <li>Your datasets, their contracts, and every contract version.</li>
+  <li>The last CSV you ran against a dataset, so scheduled re-checks can run.</li>
+  <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
+  <li>An audit log of account and dataset events. Audit entries record IDs, version numbers, and counts, not your data values, file names, or usernames.</li>
+</ul>
+
+<h2>Cookies, analytics, and sharing</h2>
+<ul>
+  <li>DataWatch sets one session cookie to keep you signed in. There are no third-party analytics or advertising trackers.</li>
+  <li>We do not sell personal data.</li>
+  <li>DataWatch does not send email yet.</li>
+</ul>
+
+<h2>Your controls</h2>
+<ul>
+  <li>Export: download your account data as JSON from the account page.</li>
+  <li>Retention: each dataset can keep all runs, the last N runs, or runs from the last N days.</li>
+  <li>Delete: you can delete a dataset, or your whole account, at any time. Deletion removes the active database records. Backups may retain copies until they are overwritten or expire.</li>
+</ul>
+
+<h2>Security</h2>
+<p>Passwords are stored as salted PBKDF2 hashes, never in plain text. The site is served over HTTPS, the session cookie is marked Secure and HttpOnly, forms are protected against cross-site request forgery, and each account can only see its own datasets. No system is perfectly secure, and we cannot promise that a breach will never happen.</p>
+
+<h2>Changes</h2>
+<p>This notice will change as the product changes. The version on this page is the current one.</p>
+{% endblock %}

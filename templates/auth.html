@@ -22,6 +22,9 @@
         <span class="muted">At least 8 characters.</span>
       {% endif %}
     </p>
+    {% if mode == "register" %}
+    <p class="muted">By creating an account you agree to the <a href="/terms">Terms</a> and acknowledge the <a href="/privacy">Privacy notice</a>.</p>
+    {% endif %}
     <p>
       <button type="submit" class="btn btn-primary">{{ "Log in" if mode == "login" else "Create account" }}</button>
     </p>

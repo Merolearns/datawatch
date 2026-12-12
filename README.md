@@ -30,6 +30,22 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 - **Alerts** — rules that fire when a run scores below a threshold or
   has too many errors; unread alerts show in the nav bar, and each alert
   can be acknowledged from the Alerts page.
+- **Contract versions** - editing a contract saves a new immutable
+  version; each run records the version it was checked against, and the
+  dataset page lists the version history. Cloning copies the current contract
+  and any pattern block. A fresh passing check can unblock the clone after
+  editing. Dataset deletion requires confirmation.
+- **Run retention** - per dataset, keep all runs, the last N runs, or runs
+  from the last N days. Older runs are pruned on save and on each
+  scheduler tick.
+- **Account controls** - an account page to change the password (which
+  signs out other sessions), download a JSON export, or delete the account
+  and everything it owns. Sessions issued before account epochs were added
+  require a fresh sign-in.
+- **Privacy and terms** - draft beta privacy notice and terms at
+  `/privacy` and `/terms`, linked from every page footer.
+- **Audit log** - contract, dataset, retention, and account events are
+  recorded with IDs and counts only, never data values or names.
 
 ## Example output
 
@@ -84,6 +100,9 @@ Environment variables:
 | `DATAWATCH_SECRET` | Flask session secret. Required in production — the deploy script generates it on first install. Without it the app logs a warning and uses an ephemeral secret (sessions do not survive a restart). |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
+| `DATAWATCH_BASE_URL` | Canonical public origin for the sitemap, robots.txt, and canonical links, for example `https://datawatch.example`. Recommended in production. |
+| `DATAWATCH_URL_SCHEME` | Scheme used when `DATAWATCH_BASE_URL` is unset or invalid. Defaults to `https`. Public URLs ignore forwarded headers. |
+| `DATAWATCH_ALLOWED_HOSTS` | Comma-separated hostnames allowed in public URLs when there is no valid `DATAWATCH_BASE_URL`. Defaults to `datawatch.40.160.149.104.nip.io,localhost,127.0.0.1`. Allowed requests keep their port. Other requests use the first non-local entry, or the first entry if all are local. |
 
 Set `DATAWATCH_SECRET` to a long random value in production; without it the
 app generates an ephemeral secret at startup and sessions do not survive a
@@ -123,13 +142,16 @@ server starts again.
 python -m pytest tests/ -q
 ```
 
-The 184 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 215 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
 Phase 2 coverage for profiling math, the scheduler and alert rules, and
 the monitoring/alerts routes (including per-user isolation). The suite
-also covers login rate limiting, session cookie flags, and scheduler catch-up.
+also covers login rate limiting, session cookie flags, and scheduler catch-up,
+plus trust and control: legacy migration backfill, contract versions and
+run pinning, the pattern-block unblock rule, clone, delete, retention,
+password change, export, account deletion, legal pages, and https public URLs.
 
 ## Project layout
 
@@ -138,7 +160,8 @@ app.py            Flask app: routes, auth, CSRF, upload handling
 engine.py         contract validation (stdlib only)
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread
-store.py          SQLite persistence (datasets, runs, violations, schedules, alerts)
+store.py          SQLite persistence (datasets, versions, runs, violations, schedules, alerts, audit log)
+trust.py          contract edit/clone/delete, retention, account, and legal routes
 auth.py           PBKDF2 password hashing
 charts.py         SVG score-trend chart
 templates/        Jinja pages (dashboard, builder, dataset, run, auth, alerts)

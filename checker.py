@@ -13,10 +13,12 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import threading
 import time
 import zipfile
+from urllib.parse import urlsplit
 
 from flask import (
     Blueprint,
@@ -879,15 +881,79 @@ def save():
     return redirect(url_for("register"))
 
 
+_DEFAULT_PUBLIC_HOSTS = "datawatch.40.160.149.104.nip.io,localhost,127.0.0.1"
+_PUBLIC_HOSTNAME = r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.?"
+
+
+def public_base():
+    """Canonical origin for public URLs, without a trailing slash.
+
+    Caddy terminates TLS, so request.url_root says http. Forwarded headers
+    are deliberately not trusted. DATAWATCH_BASE_URL (for example
+    https://datawatch.example) wins when it is a valid http(s) origin;
+    otherwise use DATAWATCH_URL_SCHEME (default https) and an allowlisted host.
+    """
+    base = os.environ.get("DATAWATCH_BASE_URL", "").strip().rstrip("/")
+    if base:
+        try:
+            parts = urlsplit(base)
+            if (
+                parts.scheme in ("http", "https")
+                and parts.hostname
+                and parts.username is None
+                and not (parts.path or parts.query or parts.fragment)
+                and not any(char.isspace() or ord(char) < 32 for char in base)
+                and "\\" not in parts.netloc
+                and (parts.port is None or parts.port > 0)
+            ):
+                return base
+        except ValueError:
+            pass
+        current_app.logger.warning("event=invalid_base_url")
+    scheme = os.environ.get("DATAWATCH_URL_SCHEME", "https").strip().lower()
+    if scheme not in ("http", "https"):
+        scheme = "https"
+    configured = os.environ.get("DATAWATCH_ALLOWED_HOSTS", _DEFAULT_PUBLIC_HOSTS)
+    allowed = [
+        host for entry in configured.split(",")
+        if re.fullmatch(_PUBLIC_HOSTNAME, host := entry.strip().lower())
+    ] or _DEFAULT_PUBLIC_HOSTS.split(",")
+    host = request.headers.get("Host") or request.host
+    hostname, separator, port = host.lower().partition(":")
+    valid_port = not separator or (
+        re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) <= 65535
+    )
+    if hostname in allowed and valid_port:
+        return f"{scheme}://{host}"
+    fallback = next(
+        (host for host in allowed if host.rstrip(".") not in ("localhost", "127.0.0.1")),
+        allowed[0],
+    )
+    return f"{scheme}://{fallback}"
+
+
+@bp.app_context_processor
+def _public_base_context():
+    return {"public_base": public_base}
+
+
 def _public_urls():
-    root = request.url_root.rstrip("/")
-    return [root + p for p in ("/", "/check", *(f"/check/{s}" for s in TEMPLATES))]
+    root = public_base()
+    return [
+        root + p
+        for p in (
+            "/",
+            "/check",
+            *(f"/check/{s}" for s in TEMPLATES),
+            "/privacy",
+            "/terms",
+        )
+    ]
 
 
 @bp.route("/robots.txt")
 def robots():
-    root = request.url_root.rstrip("/")
-    body = f"User-agent: *\nAllow: /\nSitemap: {root}/sitemap.xml\n"
+    body = f"User-agent: *\nAllow: /\nSitemap: {public_base()}/sitemap.xml\n"
     return Response(body, mimetype="text/plain")
 
 

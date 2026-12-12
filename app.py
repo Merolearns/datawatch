@@ -30,6 +30,7 @@ import engine
 import monitor
 import redos
 import store
+import trust
 
 
 def _col(name, col_type, required=False, unique=False, min=None, max=None,
@@ -248,6 +249,10 @@ def create_app(db_path=None):
             store.init_db(db_path)
             app.config["_DB_READY"] = True
 
+    # Drop the login if the account is gone or its password changed since
+    # this session signed in. Runs before every other per-request hook.
+    app.before_request(trust.validate_session(db_path))
+
     # Unread alert count for the nav bar, on every page when logged in.
     @app.before_request
     def _load_unread_alerts():
@@ -310,6 +315,7 @@ def create_app(db_path=None):
                     )
                     session["user_id"] = user_id
                     session["username"] = username
+                    trust.stamp_session(store.get_user_by_id(db_path, user_id))
                     pending = checker.claim_pending_contract(db_path, user_id)
                     return redirect(pending or url_for("dashboard"))
                 except ValueError as e:
@@ -339,6 +345,7 @@ def create_app(db_path=None):
                 app.logger.info("event=login_success")
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
+                trust.stamp_session(user)
                 pending = checker.claim_pending_contract(db_path, user["id"])
                 return redirect(pending or url_for("dashboard"))
         return render_template("auth.html", mode="login", error=error)
@@ -389,6 +396,9 @@ def create_app(db_path=None):
             trend_svg=trend_svg,
             schedule=store.get_schedule(db_path, dataset["id"]),
             alert_rules=store.get_alert_rules(db_path, dataset["id"]),
+            versions=store.list_contract_versions(
+                db_path, dataset["id"], dataset["user_id"]
+            ),
             error=error,
         )
 
@@ -591,6 +601,9 @@ def create_app(db_path=None):
         if dataset is None or dataset["user_id"] != session["user_id"]:
             abort(404)
         return jsonify(store.list_runs(db_path, dataset_id))
+
+    trust.register_routes(app, db_path, login_required, _parse_contract_form,
+                          _render_dataset, LoginRateLimiter())
 
     # Scheduled monitoring runs while the server is running. One thread per
     # app, started once; skipped entirely when DATAWATCH_NO_SCHEDULER=1
