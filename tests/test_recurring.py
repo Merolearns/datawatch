@@ -329,7 +329,7 @@ def test_fetch_now_success_and_failure(client, db, monkeypatch):
     store.upsert_dataset_settings(
         db, dataset_id, {"source_url": "https://data.example.com/secret-path.csv"}
     )
-    monkeypatch.setattr(netguard, "fetch_https_csv", lambda url: CLEAN)
+    monkeypatch.setattr(netguard, "fetch_https_file", lambda url: (CLEAN.encode(), "text/csv"))
     resp = client.post(f"/datasets/{dataset_id}/fetch-now")
     assert resp.status_code == 302
     run = store.get_run(db, int(resp.headers["Location"].rsplit("/", 1)[1]))
@@ -338,7 +338,7 @@ def test_fetch_now_success_and_failure(client, db, monkeypatch):
     def boom(url):
         raise netguard.NetGuardError("Source returned HTTP 500.")
 
-    monkeypatch.setattr(netguard, "fetch_https_csv", boom)
+    monkeypatch.setattr(netguard, "fetch_https_file", boom)
     resp = client.post(f"/datasets/{dataset_id}/fetch-now")
     page = resp.get_data(as_text=True)
     assert resp.status_code == 400 and "Fetch failed: Source returned HTTP 500." in page
@@ -354,7 +354,7 @@ def test_scheduler_fetches_url_source(db, client, monkeypatch):
     store.upsert_dataset_settings(
         db, dataset_id, {"source_url": "https://d.example.com/x.csv"}
     )
-    monkeypatch.setattr(netguard, "fetch_https_csv", lambda url: CLEAN)
+    monkeypatch.setattr(netguard, "fetch_https_file", lambda url: (CLEAN.encode(), "text/csv"))
     far = "2999-01-01T00:00:00+00:00"
     made = monitor.run_due_checks(db, now=far)
     assert len(made) == 1
@@ -374,7 +374,7 @@ def test_scheduler_fetch_failure_makes_no_run_and_advances(
     def boom(url):
         raise netguard.NetGuardError("Could not resolve the host name.")
 
-    monkeypatch.setattr(netguard, "fetch_https_csv", boom)
+    monkeypatch.setattr(netguard, "fetch_https_file", boom)
     far = "2999-01-01T00:00:00+00:00"
     assert monitor.run_due_checks(db, now=far) == []
     assert store.list_runs(db, dataset_id) == []
@@ -933,7 +933,7 @@ def test_manual_fetch_account_and_global_cap_shared_with_scheduler(client, db, m
     dataset_id = make_dataset(db)
     store.upsert_dataset_settings(db, dataset_id, {"source_url": "https://data.example.com/x"})
     store.upsert_schedule(db, dataset_id, 60, True)
-    monkeypatch.setattr(netguard, "fetch_https_csv", lambda url: pytest.fail("unexpected fetch"))
+    monkeypatch.setattr(netguard, "fetch_https_file", lambda url: pytest.fail("unexpected fetch"))
     route = f"/datasets/{dataset_id}/fetch-now"
     with monitor.fetch_slot(run_owner(db)) as admitted:
         assert admitted
@@ -943,7 +943,7 @@ def test_manual_fetch_account_and_global_cap_shared_with_scheduler(client, db, m
         assert first and second
         assert client.post(route).status_code == 429
         assert monitor.run_due_checks(db, now="2999-01-01T00:00:00+00:00") == []
-    monkeypatch.setattr(netguard, "fetch_https_csv", lambda url: CLEAN)
+    monkeypatch.setattr(netguard, "fetch_https_file", lambda url: (CLEAN.encode(), "text/csv"))
     assert client.post(route).status_code == 302
 
 

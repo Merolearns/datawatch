@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 # Fixed name for URL-fetched runs: path segments of a source URL can carry
 # secrets, so the URL never becomes a visible filename.
 URL_FILENAME = "url-fetch.csv"
+URL_XLSX_FILENAME = "url-fetch.xlsx"
 
 
 _fetch_slots = threading.BoundedSemaphore(2)
@@ -79,9 +80,30 @@ def public_origin():
     return origin
 
 
+def fetched_file(body, content_type):
+    """Decide what a fetched source file is, by magic bytes first and the
+    declared content type second; the URL path and extension are never
+    trusted. Returns (text, xlsx_bytes, filename) with exactly one of the
+    first two set. Raises ValueError with a user-facing message."""
+    if engine.is_xlsx_bytes(body):
+        return None, body, URL_XLSX_FILENAME
+    if content_type == engine.XLSX_CONTENT_TYPE:
+        raise ValueError(
+            "Source declared XLSX but did not return a valid workbook."
+        )
+    try:
+        return body.decode("utf-8-sig"), None, URL_FILENAME
+    except UnicodeDecodeError:
+        raise ValueError("Source file is not UTF-8 text.") from None
+
+
 @engine.validation_job
-def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None, require_data_rows=False):
-    """Run the contract against CSV text and save everything.
+def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=None, require_data_rows=False, xlsx_bytes=None):
+    """Run the contract against CSV text or XLSX bytes and save everything.
+
+    XLSX is parsed under the same caps as CSV and stored as the CSV text
+    of its first sheet, so re-checks, quotas, retention, and downloads
+    behave exactly like a CSV run; the workbook itself is not kept.
 
     Returns (run_id, validate result). A ValueError from parsing propagates
     to the caller. A PatternUnsafeError from the pattern guard does not
@@ -102,10 +124,21 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     # work. QuotaExceeded is a ValueError with a user-facing message;
     # the scheduler treats it as a skip that moves the schedule forward.
     store.check_run_quota(db_path, dataset["user_id"])
-    store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
     engine.validate_contract(dataset["contract"])
-    rows = engine.parse_csv_text(text)
+    if xlsx_bytes is not None:
+        header, rows = engine.parse_xlsx_bytes(xlsx_bytes)
+        text = engine.table_to_csv_text(header, rows)
+    else:
+        # Source quota before parsing, so an over-quota account wastes no
+        # parse work. XLSX quota counts the stored CSV text, so it is
+        # checked after conversion below.
+        store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
+        rows = engine.parse_csv_text(text)
+    if xlsx_bytes is not None:
+        store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
     if not rows and (require_data_rows or source in ("api", "url")):
+        if xlsx_bytes is not None:
+            raise ValueError("The XLSX file has no data rows (first sheet).")
         raise ValueError("The CSV has no data rows.")
     filename = engine.shorten(filename, engine.MAX_FILENAME)
     try:
@@ -499,14 +532,16 @@ def run_due_checks(db_path, now=None):
                 )
                 continue
             source_url = store.get_dataset_settings(db_path, dataset_id)["source_url"]
+            xlsx_bytes = None
             if source_url:
                 # A failed fetch raises into the except below: no run is
                 # made and the schedule still moves forward.
                 with fetch_slot() as admitted:
                     if not admitted:
                         continue
-                    text = netguard.fetch_https_csv(source_url)
-                stored = {"text": text, "filename": URL_FILENAME}
+                    body, content_type = netguard.fetch_https_file(source_url)
+                text, xlsx_bytes, filename = fetched_file(body, content_type)
+                stored = {"text": text, "filename": filename}
                 source = "url"
             else:
                 stored = store.get_last_csv(db_path, dataset_id)
@@ -524,7 +559,7 @@ def run_due_checks(db_path, now=None):
             dataset = store.get_dataset(db_path, dataset_id)
             run_id, _result = execute_run(
                 db_path, dataset, stored["text"], stored["filename"],
-                source=source,
+                source=source, xlsx_bytes=xlsx_bytes,
             )
             store.touch_schedule(
                 db_path, schedule["id"], now, next_run_at

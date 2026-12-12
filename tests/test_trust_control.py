@@ -526,7 +526,7 @@ def test_retention_route_validation_and_isolation(app):
     page = client.get(f"/datasets/{dataset_id}").get_data(as_text=True)
     assert "Saving applies immediately and permanently deletes" in page
     assert "their violations and any alerts tied to those runs" in page
-    assert "Run retention keeps the stored last CSV used for scheduled re-checks" in page
+    assert "Run retention keeps the stored last file used for scheduled re-checks" in page
     for data in (
         {"retention_mode": "runs", "retention_runs": "0"},
         {"retention_mode": "runs", "retention_runs": "10001"},

@@ -29,6 +29,10 @@ CSV_CONTENT_TYPES = {
     "application/octet-stream",
     "application/vnd.ms-excel",
 }
+XLSX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+)
+FILE_CONTENT_TYPES = CSV_CONTENT_TYPES | {XLSX_CONTENT_TYPE}
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".localdomain")
 _DNS_SLOTS = threading.BoundedSemaphore(4)
@@ -262,14 +266,20 @@ def _redirect_url(url, location):
         raise NetGuardError("Source redirect is malformed.") from None
 
 
-def fetch_https_csv(
+def fetch_https_file(
     url,
     max_bytes=DEFAULT_MAX_BYTES,
     timeout=10,
     resolver=socket.getaddrinfo,
     connector=pinned_connection,
 ):
-    """GET a CSV over pinned HTTPS. Returns decoded text or raises NetGuardError."""
+    """GET a CSV or XLSX file over pinned HTTPS.
+
+    Returns (body bytes, content type) or raises NetGuardError. Deciding
+    which format the body really is (magic bytes over declared type) is
+    the caller's job; this layer only refuses content types that are
+    neither CSV nor XLSX.
+    """
     deadline = time.monotonic() + timeout
     for _hop in range(MAX_REDIRECTS + 1):
         conn, target = _open(url, resolver, connector, deadline)
@@ -280,7 +290,11 @@ def fetch_https_csv(
                 "GET",
                 target,
                 headers={
-                    "Accept": "text/csv, text/plain;q=0.9, */*;q=0.1",
+                    "Accept": (
+                        "text/csv, "
+                        "application/vnd.openxmlformats-officedocument."
+                        "spreadsheetml.sheet, text/plain;q=0.9, */*;q=0.1"
+                    ),
                     "Accept-Encoding": "identity",
                     "User-Agent": USER_AGENT,
                     "Connection": "close",
@@ -298,8 +312,10 @@ def fetch_https_csv(
             if resp.status != 200:
                 raise NetGuardError(f"Source returned HTTP {resp.status}.")
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype and ctype not in CSV_CONTENT_TYPES:
-                raise NetGuardError("Source did not return CSV (content type refused).")
+            if ctype and ctype not in FILE_CONTENT_TYPES:
+                raise NetGuardError(
+                    "Source did not return CSV or XLSX (content type refused)."
+                )
             encoding = (
                 (resp.getheader("Content-Encoding") or "identity").strip().lower()
             )
@@ -325,10 +341,7 @@ def fetch_https_csv(
                 body.extend(chunk)
             if len(body) > max_bytes:
                 raise NetGuardError("Source file is larger than the size limit.")
-            try:
-                return body.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                raise NetGuardError("Source file is not UTF-8 text.") from None
+            return bytes(body), ctype
         except (OSError, http.client.HTTPException) as exc:
             raise NetGuardError(
                 f"Could not fetch the source ({type(exc).__name__})."
@@ -338,6 +351,29 @@ def fetch_https_csv(
                 resp.close()
             conn.close()
     raise NetGuardError("Source redirected too many times.")
+
+
+def fetch_https_csv(
+    url,
+    max_bytes=DEFAULT_MAX_BYTES,
+    timeout=10,
+    resolver=socket.getaddrinfo,
+    connector=pinned_connection,
+):
+    """GET a CSV over pinned HTTPS. Returns decoded text or raises NetGuardError."""
+    body, ctype = fetch_https_file(
+        url,
+        max_bytes=max_bytes,
+        timeout=timeout,
+        resolver=resolver,
+        connector=connector,
+    )
+    if ctype == XLSX_CONTENT_TYPE:
+        raise NetGuardError("Source returned XLSX, not CSV.")
+    try:
+        return body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise NetGuardError("Source file is not UTF-8 text.") from None
 
 
 def post_https_json(

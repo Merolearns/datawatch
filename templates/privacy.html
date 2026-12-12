@@ -21,11 +21,11 @@
   <li>Your username, a salted password hash, and when the account was created.</li>
   <li>If you provide one, your email address and whether it is verified. Email is optional. Verification and password-reset links are stored only as SHA-256 token hashes, work once, and expire in 30 minutes.</li>
   <li>Your datasets, their contracts, and every contract version.</li>
-  <li>The last CSV you ran against a dataset, so scheduled re-checks can run.</li>
+  <li>The last file you ran against a dataset, stored as CSV text, so scheduled re-checks can run. XLSX uploads are converted to CSV text from the first sheet; the workbook itself is not kept.</li>
   <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
   <li>API keys as SHA-256 hashes with the name you gave each key. The key itself is shown once when created and cannot be recovered.</li>
   <li>Share links as token hashes, with expiry dates and open counts. The link itself is shown once when created.</li>
-  <li>If you set them, a source URL to fetch a dataset's CSV from and a webhook URL for alert delivery. These URLs are stored as entered and only their host is ever displayed back. Treat the database and its backups as sensitive: saved URLs and CSV data are not encrypted at rest.</li>
+  <li>If you set them, a source URL to fetch a dataset's CSV or XLSX file from and a webhook URL for alert delivery. These URLs are stored as entered and only their host is ever displayed back. Treat the database and its backups as sensitive: saved URLs and file data are not encrypted at rest.</li>
   <li>Recurring settings you choose, such as a freshness deadline, a fixed UTC offset, and a row-count alert threshold.</li>
   <li>An audit log of account and dataset events. Audit entries record IDs, version numbers, and counts, not your data values, file names, or usernames.</li>
 </ul>
@@ -34,7 +34,7 @@
 <ul>
   <li>A share link is read-only and expires after the period you choose, or when you revoke it. Anyone who has the link can see that run's violation values and download its clean and problem rows while the source file is available. Share links only with intended recipients.</li>
   <li>If you set a webhook URL, each new alert is posted to it as JSON with the alert message, score, error count, and a report path. Delivery goes to the address you configured, which may be a third-party service such as Slack.</li>
-  <li>If you set a source URL, DataWatch downloads that CSV on your schedule and checks it against the contract. Only HTTPS URLs on public hosts are fetched.</li>
+  <li>If you set a source URL, DataWatch downloads that CSV or XLSX file on your schedule and checks it against the contract. Only HTTPS URLs on public hosts are fetched.</li>
 </ul>
 
 <h2>Cookies, analytics, and sharing</h2>
@@ -54,7 +54,7 @@
 <ul>
   <li>Export: download your account data as JSON from the account page, including your bucketed measurement events and pilot record if one exists.</li>
   <li>Retention: each dataset can keep all runs, the last N runs, or runs from the last N days.</li>
-  <li>Stored source files: the CSV text kept with each run is removed after 90 days, and only the newest 100 MB of run source files per account is retained. Run summaries, scores, and violations stay until you delete them or a retention rule removes the run. Beta limits per account are 100 datasets, 10,000 stored runs, and 250 MB of retained source files; reaching a limit blocks new datasets or runs and never deletes what you already have.</li>
+  <li>Stored source files: the source text kept with each run is removed after 90 days, and only the newest 100 MB of run source files per account is retained. Run summaries, scores, and violations stay until you delete them or a retention rule removes the run. Beta limits per account are 100 datasets, 10,000 stored runs, and 250 MB of retained source files; reaching a limit blocks new datasets or runs and never deletes what you already have.</li>
   <li>Delete: you can delete a dataset, or your whole account, at any time. Deletion removes the active database records. Backups may retain copies until they are overwritten or expire.</li>
 </ul>
 

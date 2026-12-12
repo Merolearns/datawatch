@@ -1,7 +1,7 @@
 # DataWatch
 
-DataWatch validates CSV uploads against data contracts, profiles columns,
-runs scheduled re-checks, and raises threshold alerts.
+DataWatch validates CSV and XLSX uploads against data contracts, profiles
+columns, runs scheduled re-checks, and raises threshold alerts.
 
 DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 
@@ -25,9 +25,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   run history table.
 - **Accounts** — sign up and log in; each user only sees their own datasets
   and runs. Passwords are hashed with PBKDF2-HMAC-SHA256.
-- **Upload, paste, or sample** — run a check from a CSV file, pasted CSV
-  text, or one of the two bundled samples. Violations download as CSV, and
-  run history is available as JSON.
+- **Upload, paste, or sample** - run a check from a CSV or XLSX file
+  (first sheet; formula cells use their saved values, formulas are never
+  calculated, macros never run), pasted CSV text, or one of the two
+  bundled samples. Violations download as CSV, and run history is
+  available as JSON. XLSX runs store the sheet as CSV text, so re-checks
+  and downloads behave exactly like a CSV run; the workbook is not kept.
+- **Run diff** - the run page, share page, ingest response, and runs API
+  show what changed versus the previous completed run of the same
+  dataset: score, row count, and exact error deltas, new and resolved
+  problem types, and the columns whose error counts moved most. Computed
+  from stored exact aggregates, so violation-list truncation cannot skew
+  it. The first run of a dataset has no diff.
 - **Column profiling** — every run profiles each column (min/max/mean/
   median, null %, distinct count, top values, date ranges) on the run page.
 - **Scheduled monitoring** — re-check the latest uploaded file on a
@@ -132,8 +141,11 @@ never for auth, client IP, host allowlisting, or URL building.
 
 ## API
 
-- `GET /api/datasets/<id>/runs` — JSON list of runs for a dataset (login
-  required; 401 when logged out).
+- `GET /api/datasets/<id>/runs` - JSON list of the newest 20 runs for a
+  dataset (login required; 401 when logged out). Each run carries a
+  `diff` object versus the previous completed run (score, row, and exact
+  error deltas, new/resolved problem types, top column changes), or
+  `null` for the first run.
 
 ## Phase 2 — monitoring, alerts, profiling
 
@@ -163,7 +175,8 @@ server starts again.
 - **API keys and ingest.** The Account page shows usage counts (datasets,
   contracts with monitoring on, runs this UTC month, active keys, active share
   links) and manages API keys. A new key (`dw_live_...`) is shown once; only its
-  SHA-256 hash is stored. Up to 10 active keys per account. Send a CSV with:
+  SHA-256 hash is stored. Up to 10 active keys per account. Send a CSV
+  or XLSX file with:
 
   ```bash
   curl -X POST https://<host>/api/datasets/<id>/ingest \
@@ -171,19 +184,27 @@ server starts again.
     -H "X-Filename: orders.csv" --data-binary @orders.csv
   ```
 
-  A multipart `file` or `csv_file` part also works. The body limit is 5 MB.
+  For XLSX, send the workbook bytes raw with content type
+  `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+  (or an `.xlsx` `X-Filename`), or as a multipart `file` or `csv_file`
+  part. Only the first sheet is checked; formula cells use their saved
+  values. A file declared XLSX that is not a valid workbook is refused
+  with 400 and creates no run. The body limit is 5 MB.
   Requests are limited to 60 per hour per key and 120 per hour per account.
   At most two ingests can validate at a time. Rate and concurrency limits
   return 429 with `Retry-After`. An unknown, revoked, or missing key returns
   401. A dataset owned by someone else returns 404.
   The 201 response includes the run ID, score, pass/fail, counts, a
-  per-column violation summary, the first 100 violations, and `report_url`.
+  per-column violation summary, the first 100 violations, a `diff`
+  object versus the previous completed run (`null` on the first run),
+  and `report_url`.
   To retry safely, send an `Idempotency-Key` of 1 to 200 characters. Within
   seven days, the same account, dataset, and key replay the original 201
   with `Idempotency-Replayed: true`. An in-flight duplicate returns 409.
   Rejected uploads do not consume the idempotency key.
 - **Source URL.** Scheduled runs and "Fetch now" can download a dataset's
-  CSV from an HTTPS URL. They share two concurrent fetch slots. Each account
+  CSV or XLSX file from an HTTPS URL. The format is decided by the
+  file's magic bytes and declared content type, never by the URL path. They share two concurrent fetch slots. Each account
   can run one manual fetch at a time. Busy manual requests return 429, and
   a due scheduled fetch waits for a later tick if both slots are busy.
   Each fetch has a 10-second total budget, including DNS and redirects. A
@@ -205,10 +226,10 @@ server starts again.
   or 90 days. Anyone with the link can see violation values and download
   clean and problem rows while the source is available. Share only with
   intended recipients. DataWatch shows the URL once on the run page.
-  After runs, DataWatch purges run source CSVs older than 90 days and the
-  oldest per-account copies above 100 MB. Run metadata and violations
-  stay available. The separate latest CSV used for scheduled re-checks
-  is retained per dataset.
+  After runs, DataWatch purges run source files older than 90 days and
+  the oldest per-account copies above 100 MB. Run metadata and
+  violations stay available. The separate latest file used for scheduled
+  re-checks is retained per dataset.
 
 DataWatch uses `DATAWATCH_PUBLIC_ORIGIN` for absolute share and report URLs.
 When unset, share links use the request host with HTTPS for non-loopback
@@ -218,7 +239,7 @@ relative `report_path`.
 Outbound URLs must use HTTPS on port 443 with a public DNS name. Every DNS
 answer must be public. Connections use a checked IP on each redirect hop,
 up to three redirects. At most four DNS lookups can be in flight. Pages
-show URL hosts only. Saved source and webhook URLs and CSV data are
+show URL hosts only. Saved source and webhook URLs and file data are
 plaintext at rest. Restrict access to the database and its backups.
 Retention removes live run source fields and does not scrub existing backups.
 Rate limits, concurrency limits, and in-flight idempotency use process-local
@@ -340,7 +361,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 531 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 549 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -360,17 +381,19 @@ redirect with loopback and healthz exemptions, security headers and CSP
 nonces, custom error pages, and truthful-copy claims), and reliability
 (WAL and connection pragmas, legacy migration, aggregate quotas,
 export caps, bounded report queries, backup rotation and restore
-drill, and scheduler quota and busy-gate behavior), and email plumbing
+drill, and scheduler quota and busy-gate behavior), email plumbing
 (log and faked-Resend transports, optional verified address, token
 lifecycle and rate caps, enumeration-safe reset, session invalidation,
-and opt-in email alerts with single-send claiming).
+and opt-in email alerts with single-send claiming), and XLSX on every
+delivery path plus run diffs (upload, ingest, and URL fetch parsing
+caps, corrupt-workbook refusal, and diff math on run pairs).
 
 ## Project layout
 
 ```
 app.py            Flask app: routes, auth, CSRF, upload handling
 edge.py           HTTPS redirect, security headers, error pages, favicon
-engine.py         contract validation (stdlib only)
+engine.py         contract validation, CSV/XLSX parsing, run diff
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread
 mailer.py         email transport interface (log default, Resend ready)

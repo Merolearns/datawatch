@@ -833,6 +833,7 @@ def create_app(db_path=None):
             abort(404)
 
         text = None
+        xlsx_bytes = None
         filename = None
 
         sample = request.form.get("sample")
@@ -847,20 +848,32 @@ def create_app(db_path=None):
             filename = os.path.basename(sample_path)
         elif request.files.get("csv_file") and request.files["csv_file"].filename:
             uploaded = request.files["csv_file"]
-            text = uploaded.read().decode("utf-8-sig", errors="replace")
+            data = uploaded.read()
             filename = uploaded.filename
+            # Magic bytes decide; a .xlsx name without workbook magic is
+            # refused instead of being decoded as mangled CSV text.
+            if engine.is_xlsx_bytes(data):
+                xlsx_bytes = data
+            elif filename.lower().endswith(".xlsx"):
+                return _render_dataset(
+                    dataset, "That file is not a valid XLSX workbook."
+                )
+            else:
+                text = data.decode("utf-8-sig", errors="replace")
         elif request.form.get("csv_text"):
             text = request.form["csv_text"]
             filename = "pasted.csv"
 
-        if text is None:
+        if text is None and xlsx_bytes is None:
             return _render_dataset(
-                dataset, "Upload a CSV file, paste CSV text, or use a sample."
+                dataset,
+                "Upload a CSV or XLSX file, paste CSV text, or use a sample.",
             )
 
         try:
             run_id, _result = monitor.execute_run(
-                db_path, dataset, text, filename, require_data_rows=True
+                db_path, dataset, text, filename, require_data_rows=True,
+                xlsx_bytes=xlsx_bytes,
             )
         except engine.ValidationBusy as exc:
             return _render_dataset(dataset, str(exc)), 429
@@ -972,12 +985,14 @@ def create_app(db_path=None):
         dataset = store.get_dataset(db_path, run["dataset_id"])
         if dataset is None or dataset["user_id"] != session["user_id"]:
             abort(404)
+        previous = store.previous_run_summary(db_path, run["dataset_id"], run_id)
         return render_template(
             "run.html",
             run=run,
             dataset_name=dataset["name"],
             show_truncated=(run["violations_total"] > 200),
             new_share_url=new_share_url,
+            diff=engine.run_diff(run, previous),
         )
 
     @app.route("/runs/<int:run_id>/export")
@@ -1013,7 +1028,24 @@ def create_app(db_path=None):
         dataset = store.get_dataset(db_path, dataset_id)
         if dataset is None or dataset["user_id"] != session["user_id"]:
             abort(404)
-        return jsonify(store.list_runs(db_path, dataset_id))
+        # One extra summary so the oldest listed run still gets its diff.
+        summaries = store.run_summaries(db_path, dataset_id, limit=21)
+        runs = []
+        for index, summary in enumerate(summaries[:20]):
+            previous = summaries[index + 1] if index + 1 < len(summaries) else None
+            runs.append({
+                "id": summary["id"],
+                "filename": summary["filename"],
+                "score": summary["score"],
+                "errors": summary["errors"],
+                "warnings": summary["warnings"],
+                "total_rows": summary["total_rows"],
+                "created_at": summary["created_at"],
+                "contract_version_id": summary["contract_version_id"],
+                "contract_version_no": summary["contract_version_no"],
+                "diff": engine.run_diff(summary, previous),
+            })
+        return jsonify(runs)
 
     trust.register_routes(app, db_path, login_required, _parse_contract_form,
                           _render_dataset, LoginRateLimiter())

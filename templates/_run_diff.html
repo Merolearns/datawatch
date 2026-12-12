@@ -1,0 +1,50 @@
+{% if diff %}
+  <h2>What changed since the previous run</h2>
+  <p class="muted">
+    Compared with run #{{ diff.previous_run_id }}
+    ({{ diff.previous_created_at[:16]|replace('T', ' ') }} UTC).
+  </p>
+  <div class="stats">
+    <span class="stat">Score: {{ "%+.1f"|format(diff.score_delta) }}</span>
+    <span class="stat">Rows: {{ "%+d"|format(diff.total_rows_delta) }}</span>
+    <span class="stat">Errors: {{ "%+d"|format(diff.violations_total_delta) }}</span>
+  </div>
+  {% if diff.new_violation_types %}
+  <p>
+    New problem types:
+    {% for item in diff.new_violation_types %}{{ item.column or "Whole file" }} ({{ item.rule }}, {{ item.count }}){% if not loop.last %}, {% endif %}{% endfor %}.
+  </p>
+  {% endif %}
+  {% if diff.resolved_violation_types %}
+  <p>
+    Fixed since last time:
+    {% for item in diff.resolved_violation_types %}{{ item.column or "Whole file" }} ({{ item.rule }}, was {{ item.count }}){% if not loop.last %}, {% endif %}{% endfor %}.
+  </p>
+  {% endif %}
+  {% if diff.column_changes %}
+  <table class="table">
+    <caption class="sr-only">Per-column error count changes</caption>
+    <thead>
+      <tr>
+        <th scope="col">Column</th>
+        <th scope="col">Errors before</th>
+        <th scope="col">Errors now</th>
+        <th scope="col">Change</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for change in diff.column_changes %}
+      <tr>
+        <td>{{ change.column or "Whole file" }}</td>
+        <td>{{ change.before }}</td>
+        <td>{{ change.after }}</td>
+        <td>{{ "%+d"|format(change.delta) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if not diff.new_violation_types and not diff.resolved_violation_types and not diff.column_changes %}
+  <p class="muted">Same problem profile as the previous run.</p>
+  {% endif %}
+{% endif %}

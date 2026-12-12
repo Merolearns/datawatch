@@ -17,7 +17,6 @@ import re
 import secrets
 import threading
 import time
-import zipfile
 from urllib.parse import urlsplit
 
 from flask import (
@@ -49,8 +48,8 @@ MAX_RAW_WIDTH = 1000
 # cap, so any CSV that fits the upload fits here; it stops an XLSX whose
 # shared strings repeat one long value from inflating the result page.
 MAX_TEXT_CHARS = 5_000_000
-XLSX_MAX_UNCOMPRESSED = 50 * 1024 * 1024
-XLSX_MAX_ENTRIES = 1000
+XLSX_MAX_UNCOMPRESSED = engine.XLSX_MAX_UNCOMPRESSED
+XLSX_MAX_ENTRIES = engine.XLSX_MAX_ENTRIES
 PENDING_TTL = 30 * 60  # seconds an anonymous saved contract waits for sign-up
 PENDING_MAX_LIVE = 1000
 SAVE_FIELD_MAX = 200_000  # characters in the posted contract JSON
@@ -1443,51 +1442,19 @@ def read_csv(data):
     return header, rows, f"Encoding {encoding}, {DELIMITERS[delimiter]}-delimited"
 
 
-def _check_zip(data):
-    """Decompress every entry with a real byte budget; declared sizes in the
-    zip directory can lie."""
-    too_big = CheckError("That workbook expands too large to check safely.")
-    budget = XLSX_MAX_UNCOMPRESSED
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            infos = zf.infolist()
-            if len(infos) > XLSX_MAX_ENTRIES:
-                raise too_big
-            for info in infos:
-                with zf.open(info) as f:
-                    while chunk := f.read(min(1 << 20, budget + 1)):
-                        budget -= len(chunk)
-                        if budget < 0:
-                            raise too_big
-    except CheckError:
-        raise
-    except Exception:  # noqa: BLE001 - bad CRC, encryption, odd compression
-        raise CheckError("That file is not a valid XLSX workbook.") from None
-
-
 def read_xlsx(data):
-    import openpyxl  # only needed for XLSX uploads
-
-    _check_zip(data)
+    # Shared parser with the authenticated paths (engine.xlsx_sheet):
+    # decompression budget, first sheet only, read-only/data-only so
+    # formulas yield cached values and macros never run. The free checker
+    # then applies its own smaller table caps.
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception:  # noqa: BLE001 - any parser failure is a bad upload
-        raise CheckError("That file is not a valid XLSX workbook.") from None
-    try:
-        ws = wb.worksheets[0]
-        # Read-only iteration pads every row to the declared range and drops
-        # cells outside it. Ignore the declaration so rows follow the real
-        # cells: a crafted range cannot inflate them, a short one cannot hide
-        # extra values, and _table's row and width caps bound the rest.
-        ws.reset_dimensions()
-        header, rows = _table(ws.iter_rows(values_only=True))
-        return header, rows, f'Sheet "{ws.title}" (first sheet only)'
+        with engine.xlsx_sheet(data) as (title, raw_rows):
+            header, rows = _table(raw_rows)
     except CheckError:
         raise
-    except Exception:  # noqa: BLE001 - malformed sheet XML surfaces during iteration
-        raise CheckError("That file is not a valid XLSX workbook.") from None
-    finally:
-        wb.close()
+    except ValueError as exc:
+        raise CheckError(str(exc)) from None
+    return header, rows, f'Sheet "{title}" (first sheet only)'
 
 
 def read_upload(filename, data):

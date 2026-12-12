@@ -85,8 +85,12 @@
 <form method="post" action="/datasets/{{ dataset.id }}/run" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>
-    <label for="csv_file">CSV file</label>
-    <input type="file" id="csv_file" name="csv_file" accept=".csv">
+    <label for="csv_file">CSV or XLSX file</label>
+    <input type="file" id="csv_file" name="csv_file" accept=".csv,.xlsx">
+  </p>
+  <p class="muted small">
+    XLSX: the first sheet is checked. Formula cells use their saved
+    values; formulas are never calculated and macros never run.
   </p>
   <p>
     <label for="csv_text">Or paste CSV text</label>
@@ -171,7 +175,7 @@
   </p>
   <p>
     <button type="submit" class="btn btn-primary">Save retention</button>
-    <span class="muted">Saving applies immediately and permanently deletes runs outside the selected limit, along with their violations and any alerts tied to those runs. The scheduler continues to remove runs outside the limit. Run retention keeps the stored last CSV used for scheduled re-checks.</span>
+    <span class="muted">Saving applies immediately and permanently deletes runs outside the selected limit, along with their violations and any alerts tied to those runs. The scheduler continues to remove runs outside the limit. Run retention keeps the stored last file used for scheduled re-checks.</span>
   </p>
 </form>
 

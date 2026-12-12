@@ -14,7 +14,7 @@
     <legend>Source URL</legend>
     <p class="muted small">
       {% if rv.source_host %}Saved: a URL on <strong>{{ rv.source_host }}</strong>. Type a new URL to replace it, or tick clear.{% else %}Not set.{% endif %}
-      HTTPS on port 443 only. Scheduled runs fetch this URL instead of re-checking the stored file.
+      HTTPS on port 443 only. The URL must return a CSV or XLSX file (first sheet). Scheduled runs fetch this URL instead of re-checking the stored file.
     </p>
     <label for="source_url">{% if rv.source_host %}Replace source URL{% else %}Source URL{% endif %}</label>
     <input type="password" name="source_url" id="source_url" autocomplete="off" spellcheck="false" placeholder="https://example.com/export.csv">

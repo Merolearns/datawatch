@@ -300,10 +300,10 @@ def _api_key_from_request():
     return request.headers.get("X-API-Key", "").strip()
 
 
-def _safe_filename(name):
+def _safe_filename(name, default="api-upload.csv"):
     name = re.split(r"[\\/]", name or "")[-1]
     name = re.sub(r"[^A-Za-z0-9._ -]", "", name).strip(" .")[:100]
-    return name or "api-upload.csv"
+    return name or default
 
 
 @api_bp.route("/datasets/<int:dataset_id>/ingest", methods=["POST"])
@@ -344,25 +344,44 @@ def ingest(dataset_id):
 
 def _read_ingest(dataset, key_id, scope):
     # Only multipart bodies are parsed as forms; anything else (including
-    # curl's default form content type) is read as raw CSV.
+    # curl's default form content type) is read as a raw file. CSV and
+    # XLSX are both accepted: magic bytes decide, with the declared
+    # content type or .xlsx filename as the fallback signal, and a file
+    # declared XLSX without workbook magic is refused.
     upload = None
     if request.mimetype == "multipart/form-data":
         upload = request.files.get("file") or request.files.get("csv_file")
         if upload is None:
-            return _json_error("Send the CSV as a 'file' or 'csv_file' part.", 400)
+            return _json_error(
+                "Send the CSV or XLSX as a 'file' or 'csv_file' part.", 400
+            )
     if upload is not None:
         data = upload.read(MAX_INGEST_BYTES + 1)
-        filename = _safe_filename(upload.filename)
+        declared_xlsx = (
+            (upload.filename or "").lower().endswith(".xlsx")
+            or upload.mimetype == engine.XLSX_CONTENT_TYPE
+        )
+        raw_name = upload.filename
     else:
         data = request.get_data(cache=False)
-        filename = _safe_filename(request.headers.get("X-Filename"))
+        declared_xlsx = (
+            request.mimetype == engine.XLSX_CONTENT_TYPE
+            or (request.headers.get("X-Filename") or "").lower().endswith(".xlsx")
+        )
+        raw_name = request.headers.get("X-Filename")
     if len(data) > MAX_INGEST_BYTES:
         return _json_error("Body is larger than the 5 MB limit.", 413)
+    is_xlsx = engine.is_xlsx_bytes(data)
+    if declared_xlsx and not is_xlsx:
+        return _json_error("That file is not a valid XLSX workbook.", 400)
+    filename = _safe_filename(
+        raw_name, default="api-upload.xlsx" if is_xlsx else "api-upload.csv"
+    )
     # Hash the exact file bytes (including any BOM) and the effective
     # stored filename. The multipart envelope has no effect on the run.
     payload_hash = hashlib.sha256(filename.encode("ascii") + b"\0" + data).hexdigest()
     if scope is None:
-        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash)
+        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash, is_xlsx)
     with _ingest_lock:
         if scope in _ingest_in_flight:
             if _ingest_in_flight[scope] != payload_hash:
@@ -380,44 +399,55 @@ def _read_ingest(dataset, key_id, scope):
                 return _json_error("This Idempotency-Key is bound to a different payload.", 409)
             store.touch_api_key(_db(), key_id)
             return jsonify(response), 201, {"Idempotency-Replayed": "true"}
-        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash)
+        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash, is_xlsx)
     finally:
         with _ingest_lock:
             del _ingest_in_flight[scope]
 
 
-def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash):
+def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx):
     if not _ingest_slots.acquire(blocking=False):
         return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
     try:
-        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash)
+        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx)
     finally:
         _ingest_slots.release()
 
 
-def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash):
+def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx):
     response = None
 
     def on_save(conn, run_id, result):
         nonlocal response
-        response = _ingest_response(dataset["id"], run_id, result)
+        # Previous-run aggregates are already committed, so reading them
+        # on a second connection inside the save transaction is safe and
+        # the diff rides along in the stored idempotency replay.
+        previous = store.previous_run_summary(_db(), dataset["id"], run_id)
+        response = _ingest_response(dataset["id"], run_id, result, previous)
         if scope is not None:
             store.save_ingest_replay(conn, scope, run_id, response, payload_hash)
 
     try:
-        text = data.decode("utf-8-sig")
-        monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
+        if is_xlsx:
+            monitor.execute_run(
+                _db(), dataset, None, filename, source="api",
+                on_save=on_save, xlsx_bytes=data,
+            )
+        else:
+            text = data.decode("utf-8-sig")
+            monitor.execute_run(_db(), dataset, text, filename, source="api", on_save=on_save)
     except UnicodeDecodeError:
         return _json_error("CSV must be UTF-8 text.", 400)
     except engine.ValidationBusy as exc:
         return _json_error(str(exc), 429, **{"Retry-After": "1"})
     except (ValueError, csv.Error) as exc:
-        return _json_error(f"Could not validate the CSV: {exc}", 400)
+        kind = "XLSX file" if is_xlsx else "CSV"
+        return _json_error(f"Could not validate the {kind}: {exc}", 400)
     store.touch_api_key(_db(), key_id)
     return jsonify(response), 201
 
 
-def _ingest_response(dataset_id, run_id, result):
+def _ingest_response(dataset_id, run_id, result, previous=None):
     violations = result["violations"]
     report_path = url_for("run_detail", run_id=run_id)
     return {
@@ -436,6 +466,9 @@ def _ingest_response(dataset_id, run_id, result):
         # True if the response omits any violations, even when storage has all.
         "violations_truncated": result["violations_total"] > API_VIOLATION_LIMIT,
         "violations_storage_truncated": result["violations_truncated"],
+        # Change versus the previous completed run of this dataset, from
+        # exact aggregates; null on the first run.
+        "diff": engine.run_diff(result, previous),
         "report_url": monitor.public_origin() + report_path,
     }
 
@@ -542,9 +575,11 @@ def fetch_now(dataset_id):
                 dataset_id, "Too many fetches are in progress. Try again shortly.", 429
             )
         try:
-            text = netguard.fetch_https_csv(source_url)
+            body, content_type = netguard.fetch_https_file(source_url)
+            text, xlsx_bytes, filename = monitor.fetched_file(body, content_type)
             run_id, _result = monitor.execute_run(
-                _db(), dataset, text, monitor.URL_FILENAME, source="url"
+                _db(), dataset, text, filename, source="url",
+                xlsx_bytes=xlsx_bytes,
             )
         except netguard.NetGuardError as exc:
             return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")
@@ -552,7 +587,7 @@ def fetch_now(dataset_id):
             return _dataset_page_with_error(dataset_id, str(exc), 429)
         except (ValueError, csv.Error) as exc:
             return _dataset_page_with_error(
-                dataset_id, f"Could not parse the fetched CSV: {exc}"
+                dataset_id, f"Could not parse the fetched file: {exc}"
             )
         return redirect(url_for("run_detail", run_id=run_id))
 
@@ -625,12 +660,14 @@ def share_page(token):
         ((group["column"] or "", group["rule"]), group["count"])
         for group in run["violations_summary"]
     ]
+    previous = store.previous_run_summary(_db(), run["dataset_id"], run["id"])
     return _public(
         render_template(
             "share.html",
             token=token,
             link=link,
             run=run,
+            diff=engine.run_diff(run, previous),
             dataset_name=dataset["name"] if dataset else "Dataset",
             grouped=grouped,
             violations=run["violations"][:SHARE_VIOLATION_LIMIT],

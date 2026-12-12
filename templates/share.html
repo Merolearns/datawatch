@@ -25,6 +25,8 @@
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
 
+    {% include "_run_diff.html" %}
+
     <h2>Downloads</h2>
     <ul class="share-downloads">
       {% if has_source %}
