@@ -162,9 +162,14 @@ def _csv_safe(value):
 
 
 class LoginRateLimiter:
-    def __init__(self):
+    # In-memory and username-keyed by design: state resets on restart and
+    # is per-process, which is sound only because the Dockerfile runs a
+    # single gunicorn worker. Tracked usernames are capped so a flood of
+    # distinct usernames cannot grow the map without bound.
+    def __init__(self, max_tracked=10000):
         self._failures = {}
         self._lock = threading.Lock()
+        self._max_tracked = max_tracked
 
     def _prune(self, username, now):
         failures = self._failures.get(username)
@@ -184,8 +189,17 @@ class LoginRateLimiter:
     def record_failure(self, username, now=None):
         with self._lock:
             now = time.monotonic() if now is None else now
-            self._prune(username, now)
-            self._failures.setdefault(username, deque()).append(now)
+            failures = self._prune(username, now)
+            if failures:
+                # Already locked: extra failures must not extend the lock
+                # or grow the deque.
+                if len(failures) < 5:
+                    failures.append(now)
+                return
+            while len(self._failures) >= self._max_tracked:
+                # Evict the oldest-inserted entry to stay bounded.
+                del self._failures[next(iter(self._failures))]
+            self._failures[username] = deque([now])
 
     def reset(self, username):
         with self._lock:

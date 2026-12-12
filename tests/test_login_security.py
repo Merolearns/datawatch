@@ -107,3 +107,19 @@ def test_limiter_expiration_and_reset():
     assert limiter.is_locked("tester", now=1005)
     limiter.reset("tester")
     assert not limiter.is_locked("tester", now=1005)
+
+
+def test_limiter_caps_tracked_usernames_and_deque():
+    limiter = LoginRateLimiter(max_tracked=3)
+    for index in range(10):
+        limiter.record_failure(f"user{index}", now=index)
+    assert len(limiter._failures) == 3
+    assert "user9" in limiter._failures
+    assert "user0" not in limiter._failures
+
+    for now in range(20, 30):
+        limiter.record_failure("user9", now=now)
+    assert len(limiter._failures["user9"]) == 5
+    assert limiter.is_locked("user9", now=29)
+    # Failures recorded while locked do not extend the lock.
+    assert not limiter.is_locked("user9", now=920)

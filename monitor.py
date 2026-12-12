@@ -138,18 +138,18 @@ def run_due_checks(db_path, now=None):
         dataset_id = schedule["dataset_id"]
         interval = schedule["interval_minutes"]
         next_run_at = _add_minutes(now, interval)
-        if store.is_pattern_blocked(db_path, dataset_id):
-            # Quarantined after a pattern timeout: the scheduler must
-            # never re-run it. Keep the schedule moving so it does not
-            # spin every tick; a manual run is the only unblock path.
-            store.touch_schedule(
-                db_path,
-                schedule["id"],
-                schedule["last_run_at"],
-                next_run_at,
-            )
-            continue
         try:
+            if store.is_pattern_blocked(db_path, dataset_id):
+                # Quarantined after a pattern timeout: the scheduler must
+                # never re-run it. Keep the schedule moving so it does not
+                # spin every tick; a manual run is the only unblock path.
+                store.touch_schedule(
+                    db_path,
+                    schedule["id"],
+                    schedule["last_run_at"],
+                    next_run_at,
+                )
+                continue
             stored = store.get_last_csv(db_path, dataset_id)
             if stored is None:
                 # Nothing to re-check yet; move the next run forward so the
@@ -184,8 +184,14 @@ def run_due_checks(db_path, now=None):
                     schedule["last_run_at"],
                     next_run_at,
                 )
-            except Exception:
-                pass
+            except Exception as touch_exc:
+                # The schedule stays overdue and retries next tick; log it
+                # instead of swallowing so the churn is visible.
+                logger.warning(
+                    "event=scheduler_touch_error dataset_id=%s error_type=%s",
+                    dataset_id,
+                    type(touch_exc).__name__,
+                )
 
     return made
 

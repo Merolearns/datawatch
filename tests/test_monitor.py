@@ -167,3 +167,40 @@ def test_run_due_checks_advances_overdue_schedule_from_now(db, file_state):
 
     assert monitor.run_due_checks(path, now=now) == []
     assert len(store.list_runs(path, dataset_id)) == expected_count
+
+
+def test_run_due_checks_blocked_check_error_still_advances(db, monkeypatch):
+    path, _user_id, dataset = db
+    store.set_last_csv(path, dataset["id"], CLEAN_CSV, "clean.csv")
+    store.upsert_schedule(path, dataset["id"], 60, True)
+    schedule = store.get_schedule(path, dataset["id"])
+    store.touch_schedule(path, schedule["id"], None, "2026-11-09T09:00:00+00:00")
+
+    def boom(_path, _dataset_id):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(monitor.store, "is_pattern_blocked", boom)
+    assert monitor.run_due_checks(path, now="2026-11-09T10:00:00+00:00") == []
+    assert store.list_runs(path, dataset["id"]) == []
+    schedule = store.get_schedule(path, dataset["id"])
+    assert schedule["next_run_at"] == "2026-11-09T11:00:00+00:00"
+
+
+def test_run_due_checks_touch_failure_is_logged(db, monkeypatch, caplog):
+    import logging
+
+    path, _user_id, dataset = db
+    store.set_last_csv(path, dataset["id"], "a,a\n1,2\n", "bad.csv")
+    store.upsert_schedule(path, dataset["id"], 60, True)
+    schedule = store.get_schedule(path, dataset["id"])
+    store.touch_schedule(path, schedule["id"], None, "2026-11-09T09:00:00+00:00")
+
+    def boom(*_args):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(monitor.store, "touch_schedule", boom)
+    with caplog.at_level(logging.WARNING, logger="monitor"):
+        assert monitor.run_due_checks(path, now="2026-11-09T10:00:00+00:00") == []
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("event=scheduler_touch_error" in message for message in messages)
+    assert all("db hiccup" not in message for message in messages)
