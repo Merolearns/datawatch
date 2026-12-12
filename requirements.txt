@@ -1,7 +1,7 @@
-Flask
-Flask-WTF
-gunicorn
-# Pinned on purpose (the other deps float): redos.py uses the regex
+Flask==3.1.3
+Flask-WTF==1.3.0
+gunicorn==27.0.1
+# Pinned on purpose: redos.py uses the regex
 # module's in-thread timeout= as the ReDoS wall-clock guard, and the
 # guard's behavior was verified against this exact version.
 regex==2026.11.9

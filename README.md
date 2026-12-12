@@ -1,13 +1,9 @@
 # DataWatch
 
-A data observability platform: define a **data contract** (the schema and rules
-a dataset should follow), run it against a CSV upload, and get a violation
-report with a quality score — then watch that score over time.
+DataWatch validates CSV uploads against data contracts, profiles columns,
+runs scheduled re-checks, and raises threshold alerts.
 
-This is a data observability platform in two shipped phases. Phase 1
-covers contracts, validation runs, run history with a score trend, and
-accounts. Phase 2 adds per-column profiling, scheduled monitoring, and
-in-app alerts. Live deployment is in progress — see [Deployment](#deployment).
+DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 
 ## What it does
 
@@ -70,9 +66,10 @@ prefilled with the orders contract), and run the dirty sample.
 
 ## Deployment
 
-DataWatch deploys as a Docker container on the shared VPS behind Caddy
-(`datawatch.40.160.149.104.nip.io`), following the agent-platform
-pattern. Everything needed lives in `deploy/` — see
+The deployed address is <https://datawatch.40.160.149.104.nip.io/>.
+
+DataWatch runs as a Docker container on the shared VPS behind Caddy,
+following the agent-platform pattern. For deployment details, see
 [deploy/README.md](deploy/README.md) and the first-deploy
 [deploy/CHECKLIST.md](deploy/CHECKLIST.md). Deployments run from GitHub
 Actions (manual trigger) on the `slate-vps` self-hosted runner; no
@@ -126,12 +123,13 @@ server starts again.
 python -m pytest tests/ -q
 ```
 
-73 tests: engine rules (required/type/range/pattern/allowed/unique/missing
+The 136 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
 Phase 2 coverage for profiling math, the scheduler and alert rules, and
-the monitoring/alerts routes (including per-user isolation).
+the monitoring/alerts routes (including per-user isolation). The suite
+also covers login rate limiting, session cookie flags, and scheduler catch-up.
 
 ## Project layout
 
@@ -148,7 +146,3 @@ static/style.css  dark amber/teal theme
 data/             bundled clean/dirty order samples + generator
 tests/            pytest suite
 ```
-
-## Roadmap
-
-Live deployment next.

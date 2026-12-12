@@ -5,14 +5,16 @@ re-check behaves exactly like a manual run.
 """
 
 import datetime
+import logging
 import profile
-import sys
 import threading
 import time
 
 import engine
 import redos
 import store
+
+logger = logging.getLogger(__name__)
 
 
 def execute_run(db_path, dataset, text, filename, source="manual"):
@@ -135,7 +137,7 @@ def run_due_checks(db_path, now=None):
     for schedule in store.list_due_schedules(db_path, now):
         dataset_id = schedule["dataset_id"]
         interval = schedule["interval_minutes"]
-        base = schedule["next_run_at"] or now
+        next_run_at = _add_minutes(now, interval)
         if store.is_pattern_blocked(db_path, dataset_id):
             # Quarantined after a pattern timeout: the scheduler must
             # never re-run it. Keep the schedule moving so it does not
@@ -144,7 +146,7 @@ def run_due_checks(db_path, now=None):
                 db_path,
                 schedule["id"],
                 schedule["last_run_at"],
-                _add_minutes(base, interval),
+                next_run_at,
             )
             continue
         try:
@@ -156,7 +158,7 @@ def run_due_checks(db_path, now=None):
                     db_path,
                     schedule["id"],
                     schedule["last_run_at"],
-                    _add_minutes(base, interval),
+                    next_run_at,
                 )
                 continue
             dataset = store.get_dataset(db_path, dataset_id)
@@ -165,31 +167,22 @@ def run_due_checks(db_path, now=None):
                 source="scheduled",
             )
             store.touch_schedule(
-                db_path, schedule["id"], now, _add_minutes(now, interval)
+                db_path, schedule["id"], now, next_run_at
             )
             made.append({"dataset_id": dataset_id, "run_id": run_id})
-        except ValueError:
-            # Bad stored CSV: record nothing, just move the next run forward.
-            try:
-                store.touch_schedule(
-                    db_path,
-                    schedule["id"],
-                    schedule["last_run_at"],
-                    _add_minutes(base, interval),
-                )
-            except Exception:
-                pass
+            logger.info("event=scheduled_run dataset_id=%s run_id=%s", dataset_id, run_id)
         except Exception as exc:  # one dataset must not stop the others
-            print(
-                f"datawatch scheduler: skipping dataset {dataset_id}: {exc}",
-                file=sys.stderr,
+            logger.warning(
+                "event=scheduler_skip dataset_id=%s error_type=%s",
+                dataset_id,
+                type(exc).__name__,
             )
             try:
                 store.touch_schedule(
                     db_path,
                     schedule["id"],
                     schedule["last_run_at"],
-                    _add_minutes(base, interval),
+                    next_run_at,
                 )
             except Exception:
                 pass
@@ -202,15 +195,16 @@ def start_scheduler(db_path, interval_seconds=60):
 
     def _loop():
         while True:
-            time.sleep(interval_seconds)
             try:
                 run_due_checks(db_path)
             except Exception as exc:
-                print(f"datawatch scheduler: {exc}", file=sys.stderr)
+                logger.warning("event=scheduler_tick_error error_type=%s", type(exc).__name__)
+            time.sleep(interval_seconds)
 
-    thread = threading.Thread(target=_loop, daemon=True)
+    thread = None
     try:
+        thread = threading.Thread(target=_loop, daemon=True)
         thread.start()
     except Exception as exc:
-        print(f"datawatch scheduler: could not start: {exc}", file=sys.stderr)
+        logger.warning("event=scheduler_start_error error_type=%s", type(exc).__name__)
     return thread

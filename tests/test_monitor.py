@@ -125,7 +125,7 @@ def test_run_due_checks_advances_schedule_without_stored_file(db):
     assert store.list_runs(path, dataset["id"]) == []
 
     schedule = store.get_schedule(path, dataset["id"])
-    assert schedule["next_run_at"] == "2026-11-09T10:00:00+00:00"
+    assert schedule["next_run_at"] == "2026-11-09T11:00:00+00:00"
 
 
 def test_run_due_checks_skips_bad_stored_csv(db):
@@ -141,4 +141,29 @@ def test_run_due_checks_skips_bad_stored_csv(db):
     # One run exists (the manual clean run); the bad file made no new run.
     assert len(store.list_runs(path, dataset["id"])) == 1
     schedule = store.get_schedule(path, dataset["id"])
-    assert schedule["next_run_at"] == "2026-11-09T10:00:00+00:00"
+    assert schedule["next_run_at"] == "2026-11-09T11:00:00+00:00"
+
+
+@pytest.mark.parametrize("file_state", ["clean", "missing", "blocked", "bad"])
+def test_run_due_checks_advances_overdue_schedule_from_now(db, file_state):
+    path, _user_id, dataset = db
+    dataset_id = dataset["id"]
+    if file_state in ("clean", "blocked"):
+        store.set_last_csv(path, dataset_id, CLEAN_CSV, "clean.csv")
+    if file_state == "blocked":
+        store.set_pattern_blocked(path, dataset_id, True)
+    if file_state == "bad":
+        store.set_last_csv(path, dataset_id, "a,a\n1,2\n", "bad.csv")
+    store.upsert_schedule(path, dataset_id, 60, True)
+    schedule = store.get_schedule(path, dataset_id)
+    store.touch_schedule(path, schedule["id"], None, "2026-11-05T09:00:00+00:00")
+
+    now = "2026-11-09T10:00:00+00:00"
+    made = monitor.run_due_checks(path, now=now)
+    expected_count = 1 if file_state == "clean" else 0
+    assert len(made) == expected_count
+    assert len(store.list_runs(path, dataset_id)) == expected_count
+    assert store.get_schedule(path, dataset_id)["next_run_at"] == "2026-11-09T11:00:00+00:00"
+
+    assert monitor.run_due_checks(path, now=now) == []
+    assert len(store.list_runs(path, dataset_id)) == expected_count

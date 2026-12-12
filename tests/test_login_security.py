@@ -1,0 +1,109 @@
+import logging
+
+import pytest
+
+from app import LoginRateLimiter, create_app
+
+
+PASSWORD = "password123"
+
+
+@pytest.fixture
+def app(tmp_path):
+    app = create_app(db_path=str(tmp_path / "test.db"))
+    app.config["TESTING"] = True
+    return app
+
+
+@pytest.fixture
+def client(app):
+    app.config["WTF_CSRF_ENABLED"] = False
+    return app.test_client()
+
+
+def register(client, username="tester"):
+    response = client.post(
+        "/register", data={"username": username, "password": PASSWORD}
+    )
+    assert response.status_code == 302
+    return response
+
+
+def login(client, username="tester", password=PASSWORD):
+    return client.post("/login", data={"username": username, "password": password})
+
+
+def fail_login(client, username="tester"):
+    response = login(client, username, "wrongpass")
+    assert response.status_code == 200
+    assert b"Wrong username or password." in response.data
+
+
+def test_session_cookie_flags(app, client):
+    assert app.config["SESSION_COOKIE_SECURE"] is True
+    assert app.config["SESSION_COOKIE_HTTPONLY"] is True
+    assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+    cookie = register(client).headers["Set-Cookie"].split("; ")
+    assert {"Secure", "HttpOnly", "SameSite=Lax"}.issubset(cookie)
+
+
+def test_login_requires_csrf_token(app):
+    assert login(app.test_client()).status_code == 400
+
+
+def test_sixth_attempt_is_locked(app, client, caplog):
+    register(client)
+    client.get("/logout")
+    register(client, "another")
+    client.get("/logout")
+
+    with caplog.at_level(logging.INFO, logger=app.logger.name):
+        for _ in range(5):
+            fail_login(client)
+        response = login(client)
+        assert response.status_code == 429
+        assert b"Too many failed login attempts. Try again later." in response.data
+
+        dashboard = client.get("/")
+        assert dashboard.status_code == 302
+        assert "/login" in dashboard.location
+
+        assert login(client, "another").status_code == 302
+        assert client.get("/").status_code == 200
+
+    assert [
+        record.getMessage() for record in caplog.records if record.name == app.logger.name
+    ] == ["event=login_failed"] * 5 + ["event=login_rate_limited", "event=login_success"]
+
+
+def test_username_variants_share_limit(client):
+    register(client)
+    client.get("/logout")
+    for username in ("Tester", " tester ", "TESTER", "Tester", " tester "):
+        fail_login(client, username)
+    assert login(client, "TESTER").status_code == 429
+
+
+def test_success_resets_failures(client):
+    register(client)
+    client.get("/logout")
+    for _ in range(2):
+        for _ in range(4):
+            fail_login(client)
+        assert login(client).status_code == 302
+        assert client.get("/").status_code == 200
+        client.get("/logout")
+
+
+def test_limiter_expiration_and_reset():
+    limiter = LoginRateLimiter()
+    for now in range(5):
+        limiter.record_failure("tester", now=now)
+    assert limiter.is_locked("tester", now=100)
+    assert not limiter.is_locked("tester", now=1000)
+
+    for now in range(1000, 1005):
+        limiter.record_failure("tester", now=now)
+    assert limiter.is_locked("tester", now=1005)
+    limiter.reset("tester")
+    assert not limiter.is_locked("tester", now=1005)

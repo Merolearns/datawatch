@@ -1,9 +1,13 @@
 import csv
 import functools
 import io
+import logging
 import os
 import secrets
 import sqlite3
+import threading
+import time
+from collections import deque
 
 from flask import (
     Flask,
@@ -157,6 +161,37 @@ def _csv_safe(value):
     return value
 
 
+class LoginRateLimiter:
+    def __init__(self):
+        self._failures = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, username, now):
+        failures = self._failures.get(username)
+        if failures is not None:
+            while failures and failures[0] <= now - 900:
+                failures.popleft()
+            if not failures:
+                del self._failures[username]
+        return failures
+
+    def is_locked(self, username, now=None):
+        with self._lock:
+            now = time.monotonic() if now is None else now
+            failures = self._prune(username, now)
+            return failures is not None and len(failures) >= 5
+
+    def record_failure(self, username, now=None):
+        with self._lock:
+            now = time.monotonic() if now is None else now
+            self._prune(username, now)
+            self._failures.setdefault(username, deque()).append(now)
+
+    def reset(self, username):
+        with self._lock:
+            self._failures.pop(username, None)
+
+
 def create_app(db_path=None):
     if db_path is None:
         # DATAWATCH_DB lets the deployed container keep its database on
@@ -165,6 +200,11 @@ def create_app(db_path=None):
             os.path.dirname(os.path.abspath(__file__)), "data", "datawatch.db"
         )
 
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
     app = Flask(__name__)
     secret = os.environ.get("DATAWATCH_SECRET")
     if not secret:
@@ -176,7 +216,13 @@ def create_app(db_path=None):
     app.config["SECRET_KEY"] = secret
     app.config["DB_PATH"] = db_path
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+    app.config.update(
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
     CSRFProtect(app)
+    login_limiter = LoginRateLimiter()
 
     # Create tables on first request, not at import time, so importing the
     # app (e.g. during test collection) leaves no database file behind.
@@ -258,10 +304,21 @@ def create_app(db_path=None):
         if request.method == "POST":
             username = store.normalize_identity(request.form.get("username", ""))
             password = request.form.get("password", "")
+            if login_limiter.is_locked(username):
+                app.logger.info("event=login_rate_limited")
+                return render_template(
+                    "auth.html",
+                    mode="login",
+                    error="Too many failed login attempts. Try again later.",
+                ), 429
             user = store.get_user(db_path, username)
             if user is None or not auth.verify_password(password, user["password_hash"]):
+                login_limiter.record_failure(username)
+                app.logger.info("event=login_failed")
                 error = "Wrong username or password."
             else:
+                login_limiter.reset(username)
+                app.logger.info("event=login_success")
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 return redirect(url_for("dashboard"))
