@@ -755,16 +755,29 @@ def create_app(db_path=None):
             return jsonify({"status": "error", "error": str(e)}), 503
         return jsonify({"status": "ok"})
 
-    def _render_dashboard(error=None, status=200, search="", status_filter="all"):
+    def _render_dashboard(
+        error=None, status=200, search="", status_filter="all", tag_filter=""
+    ):
         if status_filter not in health.STATUS_FILTERS:
             status_filter = "all"
         search = (search or "").strip()[:120]
+        # An unnormalizable tag filter matches nothing rather than
+        # silently widening to every dataset: the sentinel can never
+        # be a stored tag. The raw text is kept for display only.
+        raw_tag = (tag_filter or "").strip()
+        normalized_tag = store.normalize_tag(raw_tag)
+        tag_filter = normalized_tag or ("\x00" if raw_tag else "")
         datasets = health.sort_health(
             store.dataset_health(db_path, session["user_id"])
         )
-        # Search and status filtering run server-side over the bounded
-        # health query (the account dataset quota caps the row count).
-        visible_datasets = health.filter_health(datasets, search, status_filter)
+        # Search, status, and tag filtering run server-side over the
+        # bounded health query (the account dataset quota caps rows).
+        visible_datasets = health.filter_health(
+            datasets, search, status_filter, tag_filter
+        )
+        all_tags = sorted(
+            {tag for dataset in datasets for tag in dataset.get("tags", [])}
+        )
         recent_runs = store.latest_runs(db_path, session["user_id"])
         alerts = store.list_alerts(db_path, session["user_id"], limit=50)
         recent_alerts = [a for a in alerts if not a["acknowledged"]][:5]
@@ -787,7 +800,9 @@ def create_app(db_path=None):
             total_datasets=len(datasets),
             search=search,
             status_filter=status_filter,
-            filtering=bool(search) or status_filter != "all",
+            tag_filter=normalized_tag or raw_tag[:40],
+            all_tags=all_tags,
+            filtering=bool(search) or status_filter != "all" or bool(raw_tag),
             recent_runs=recent_runs,
             unread_alerts=store.unread_alert_count(db_path, session["user_id"]),
             recent_alerts=recent_alerts,
@@ -805,6 +820,7 @@ def create_app(db_path=None):
         return _render_dashboard(
             search=request.args.get("q", ""),
             status_filter=request.args.get("status", "all"),
+            tag_filter=request.args.get("tag", ""),
         )
 
     @app.post("/datasets/sample")
@@ -1334,6 +1350,8 @@ def create_app(db_path=None):
             versions=store.list_contract_versions(
                 db_path, dataset["id"], dataset["user_id"], limit=100
             ),
+            tags=store.list_dataset_tags(db_path, dataset["id"]),
+            max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
         )
 
@@ -1344,6 +1362,31 @@ def create_app(db_path=None):
         if dataset is None or dataset["user_id"] != session["user_id"]:
             abort(404)
         return _render_dataset(dataset)
+
+    @app.post("/datasets/<int:dataset_id>/tags")
+    @login_required
+    def dataset_tags_add(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        raw = request.form.get("tags", "")
+        _tags, error = store.add_dataset_tags(
+            db_path, dataset_id, session["user_id"], raw.split(",")
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(url_for("dataset_detail", dataset_id=dataset_id) + "#tags")
+
+    @app.post("/datasets/<int:dataset_id>/tags/remove")
+    @login_required
+    def dataset_tags_remove(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        store.remove_dataset_tag(
+            db_path, dataset_id, session["user_id"], request.form.get("tag", "")
+        )
+        return redirect(url_for("dataset_detail", dataset_id=dataset_id) + "#tags")
 
     @app.route("/datasets/<int:dataset_id>/run", methods=["POST"])
     @login_required

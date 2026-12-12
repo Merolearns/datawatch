@@ -781,3 +781,35 @@ a.card:hover {
     overflow-x: auto;
   }
 }
+
+.tag-chip {
+  display: inline-block;
+  border: 1px solid #3a4656;
+  border-radius: 1rem;
+  padding: 0.0625rem 0.5rem;
+  font-size: 0.75rem;
+  margin-right: 0.25rem;
+  white-space: nowrap;
+}
+
+a.tag-chip {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.tag-chip:hover {
+  border-color: #93a1b3;
+}
+
+.tag-remove {
+  display: inline;
+}
+
+.tag-remove button {
+  background: none;
+  border: none;
+  color: #93a1b3;
+  cursor: pointer;
+  font-size: 0.75rem;
+  padding: 0 0 0 0.25rem;
+}

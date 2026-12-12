@@ -1,0 +1,86 @@
+"""Public changelog entries, newest first.
+
+Plain user language, shipped work only. No user counts, revenue, or
+ratings: the product is in beta and entries say what changed, not how
+it is doing. Add new entries at the top with an ISO date; a test
+keeps the list dated and in descending order.
+"""
+
+ENTRIES = [
+    {
+        "date": "2026-12-12",
+        "title": "Organizing, visibility, and polish",
+        "items": [
+            "Dataset tags: label datasets (for example one tag per "
+            "client) and filter the dashboard by tag, combined with "
+            "search and status.",
+            "Webhook delivery log with a test button, so a failed "
+            "alert post is visible instead of silent.",
+            "Contract version diffs: see exactly which columns and "
+            "rules changed between versions.",
+            "Required-columns-only template saves, so a first run is "
+            "not flooded with missing-column errors for optional "
+            "vendor fields.",
+            "Dashboard health overview: every dataset shows Late, "
+            "Failing, No data yet, or Healthy, problems first, with "
+            "name search and status filtering.",
+            "Contract export and import as JSON, to reuse one "
+            "contract across clients.",
+            "All 14 vendor templates can start a dataset contract "
+            "in the app, and the free checker suggests a template "
+            "when a file's headers strongly match one.",
+            "Guided start for new accounts: a fictional sample "
+            "dataset showing the run, alert, and share loop, plus "
+            "contract drafting from a good file that you review "
+            "before saving.",
+            "Public API documentation at /api-docs, and scheduled "
+            "source fetch can send an Authorization or X-API-Key "
+            "header for systems that need a key.",
+            "Email verification, password reset, and email alerts "
+            "are built; sending is not enabled yet, and the app "
+            "says so where it matters.",
+            "XLSX works on every delivery path (upload, API ingest, "
+            "scheduled fetch), and every run shows a diff against "
+            "the previous delivery.",
+            "Reliability work: database tuning, per-account quotas "
+            "that block growth without deleting, verified rotating "
+            "backups, and automatic uptime alerting.",
+            "Launch hardening: bounded validation on every path, "
+            "HTTPS redirect with security headers, signup abuse "
+            "limits, and landing copy that claims only what ships.",
+        ],
+    },
+    {
+        "date": "2026-12-11",
+        "title": "Free checker and recurring deliveries",
+        "items": [
+            "Free checker with no signup: upload a CSV or XLSX, get "
+            "row-level violations and clean, problem, and violations "
+            "downloads. Nothing is stored server-side.",
+            "Template checker pages for common imports (Shopify, "
+            "HubSpot, QuickBooks, and more), built from each "
+            "vendor's official format documentation.",
+            "Recurring value: API keys and ingest with idempotency, "
+            "scheduled URL fetch, freshness and row-count alerts, "
+            "webhook and Slack alerts, and shareable fix-list links "
+            "a client can open with no account.",
+            "Trust and control: immutable contract versions with "
+            "run pinning, guarded unblock after a blocked file, "
+            "dataset delete, retention rules, account export and "
+            "delete, and draft privacy and terms pages.",
+            "First-party measurement only, with a weekly report "
+            "headlined by repeat deliveries instead of signups.",
+        ],
+    },
+    {
+        "date": "2026-11-15",
+        "title": "Security hardening",
+        "items": [
+            "Pattern safety guard so a hostile contract pattern "
+            "cannot stall validation, with scheduler quarantine for "
+            "blocked datasets.",
+            "Username normalization and a 20-item security gate "
+            "re-run against the live app.",
+        ],
+    },
+]

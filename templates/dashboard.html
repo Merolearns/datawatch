@@ -87,6 +87,17 @@
           <option value="healthy"{% if status_filter == 'healthy' %} selected{% endif %}>Healthy</option>
         </select>
       </div>
+      {% if all_tags %}
+      <div class="field">
+        <label for="dataset_tag">Tag</label>
+        <select id="dataset_tag" name="tag">
+          <option value=""{% if not tag_filter %} selected{% endif %}>All tags</option>
+          {% for tag in all_tags %}
+          <option value="{{ tag }}"{% if tag_filter == tag %} selected{% endif %}>{{ tag }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <button type="submit" class="btn">Search</button>
       {% if filtering %}
       <a href="/" class="btn">Clear filter</a>
@@ -94,7 +105,7 @@
     </form>
     {% if filtering %}
     <p class="muted small" role="status">
-      Showing {{ datasets|length }} of {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}{% if search %} matching &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %} with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}.
+      Showing {{ datasets|length }} of {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}{% if search %} matching &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %} with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}{% if tag_filter %} tagged &ldquo;{{ tag_filter }}&rdquo;{% endif %}.
     </p>
     {% endif %}
     {% if datasets %}
@@ -118,6 +129,7 @@
               <a href="/datasets/{{ ds.id }}">{{ ds.name }}</a>
               {% if ds.is_sample %}<span class="badge">Sample</span>{% endif %}
               <span class="muted small">{{ ds.run_count }} run{{ 's' if ds.run_count != 1 }}</span>
+              {% for tag in ds.tags %}<a class="tag-chip" href="/?tag={{ tag }}">{{ tag }}</a>{% endfor %}
             </td>
             <td>
               {% if ds.status == 'Healthy' %}
@@ -198,7 +210,8 @@
       <p class="muted">
         None of your {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}
         match{% if search %} &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %}
-        with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}.
+        with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}{% if tag_filter %}
+        tagged &ldquo;{{ tag_filter }}&rdquo;{% endif %}.
         <a href="/">Clear the filter</a> to see every dataset.
       </p>
     </div>

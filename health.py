@@ -129,19 +129,22 @@ def problem_count(rows):
     )
 
 
-def filter_health(rows, search="", status_filter="all"):
-    """Filter annotated health rows by name search and status.
+def filter_health(rows, search="", status_filter="all", tag_filter=""):
+    """Filter annotated health rows by name search, status, and tag.
 
-    Rows must already carry a status (see sort_health). Search is a
-    case-insensitive substring match on the dataset name. The sample
-    dataset filters like any other row; it stays labeled and last in
-    the sorted order the caller provides.
+    Rows must already carry a status (see sort_health) and a tags list.
+    Search is a case-insensitive substring match on the dataset name;
+    the tag filter is an exact match against the dataset's normalized
+    tags. The sample dataset filters like any other row; it stays
+    labeled and last in the sorted order the caller provides.
     """
     wanted = STATUS_FILTERS.get(status_filter)
     needle = (search or "").strip().casefold()
+    tag = (tag_filter or "").strip()
     return [
         row
         for row in rows
         if (wanted is None or row["status"] == wanted)
         and (not needle or needle in (row.get("name") or "").casefold())
+        and (not tag or tag in (row.get("tags") or []))
     ]

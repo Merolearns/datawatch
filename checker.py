@@ -32,6 +32,7 @@ from flask import (
 )
 from markupsafe import escape
 
+import changelog
 import engine
 import store
 
@@ -2111,6 +2112,7 @@ def _public_urls():
             "/check",
             *(f"/check/{s}" for s in TEMPLATES),
             "/api-docs",
+            "/changelog",
             "/privacy",
             "/terms",
         )
@@ -2121,6 +2123,15 @@ def _public_urls():
 def api_docs():
     return render_template(
         "api_docs.html", canonical_url=public_base() + "/api-docs"
+    )
+
+
+@bp.route("/changelog")
+def changelog_page():
+    return render_template(
+        "changelog.html",
+        entries=changelog.ENTRIES,
+        canonical_url=public_base() + "/changelog",
     )
 
 

@@ -55,9 +55,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   Late mirrors the freshness alert rule, so the dashboard and the alert
   agree. The sample dataset is labeled, sorts last, and never counts
   as a problem. A plain GET search form filters the table server-side by
-  dataset name and status (All, Late, Failing, No data yet, Healthy),
-  with the state kept in the URL and a clear-filter action; the problem
-  count always covers every dataset.
+  dataset name, status (All, Late, Failing, No data yet, Healthy), and
+  tag, with the state kept in the URL and a clear-filter action; the
+  problem count always covers every dataset.
+- **Dataset tags** - short owner labels (for example one per client),
+  normalized to lowercase hyphenated form, at most 10 per dataset and 32
+  characters each. Tags show on the dashboard and dataset page, filter
+  the dashboard combined with search and status, ride in the account
+  export, delete with the dataset, and never appear on share links. The
+  sample dataset cannot be tagged.
+- **Public changelog** - `/changelog` lists shipped work in plain
+  language, newest first, from an in-repo data list (`changelog.py`).
+  Beta status is stated plainly; no user or revenue claims.
 - **Contract portability** - download any dataset contract as JSON and
   import it from the dashboard to create a dataset with the same rules
   for another client. Imports go through the same validation as builder
@@ -417,7 +426,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 682 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 714 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

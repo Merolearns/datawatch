@@ -22,7 +22,7 @@
 <ul>
   <li>Your username, a salted password hash, and when the account was created.</li>
   <li>If you provide one, your email address and whether it is verified. Email is optional. Verification and password-reset links are stored only as SHA-256 token hashes, work once, and expire in 30 minutes.</li>
-  <li>Your datasets, their contracts, and every contract version.</li>
+  <li>Your datasets, their contracts, every contract version, and any tags you add to organize datasets. Tags are private to your account, included in your account export, never shown on share links, and deleted with the dataset.</li>
   <li>The last file you ran against a dataset, stored as CSV text, so scheduled re-checks can run. XLSX uploads are converted to CSV text from the first sheet; the workbook itself is not kept.</li>
   <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
   <li>API keys as SHA-256 hashes with the name you gave each key. The key itself is shown once when created and cannot be recovered.</li>

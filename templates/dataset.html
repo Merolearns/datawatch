@@ -30,6 +30,30 @@
 <p class="error" role="alert">This dataset is blocked from scheduled runs because a pattern tripped the safety guard. Edit the contract to use a simpler pattern, then run a fresh check that passes. Editing alone does not lift the block.</p>
 {% endif %}
 
+{% if not dataset.is_sample %}
+<h2 id="tags">Tags</h2>
+<p class="muted">
+  Short labels for organizing datasets, for example one tag per client.
+  Tags are private to your account and never appear on share links.
+</p>
+{% if tags %}
+<p>
+  {% for tag in tags %}
+  <span class="tag-chip">{{ tag }}<form method="post" action="/datasets/{{ dataset.id }}/tags/remove" class="tag-remove"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="tag" value="{{ tag }}"><button type="submit" aria-label="Remove tag {{ tag }}">&times;</button></form></span>
+  {% endfor %}
+</p>
+{% else %}
+<p class="muted">No tags yet.</p>
+{% endif %}
+<form method="post" action="/datasets/{{ dataset.id }}/tags" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="new_tags">Add tags (comma separated, up to {{ max_tags }} per dataset)</label>
+  <input type="text" id="new_tags" name="tags" placeholder="acme-corp, bookkeeping" autocomplete="off">
+  <button type="submit" class="btn">Add tags</button>
+</form>
+<p class="muted small">Letters, numbers, and hyphens. Spaces become hyphens and tags are stored lowercase.</p>
+{% endif %}
+
 <h2>Contract</h2>
 <p>
   <a href="/datasets/{{ dataset.id }}/edit" class="btn">Edit contract</a>
