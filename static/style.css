@@ -211,10 +211,32 @@ h2 {
   padding: 0.625rem 0.75rem;
   border-bottom: 1px solid #26303d;
   text-align: left;
+  /* Long unbroken values (URLs, ids) must not push the page sideways. */
+  overflow-wrap: anywhere;
 }
 
 .table th {
   color: #93a1b3;
+}
+
+pre {
+  /* API docs code blocks scroll inside themselves on narrow screens
+     instead of overflowing the page. */
+  overflow-x: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: #171e28;
+  border: 1px solid #26303d;
+  border-radius: 0.5rem;
+  padding: 1rem;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+pre code {
+  overflow-wrap: normal;
 }
 
 .stat {
@@ -236,7 +258,9 @@ h2 {
 }
 
 .score-bad {
-  color: #e5484d;
+  /* #ff7b72 is 6.65:1 on panel; #e5484d was 4.28:1, below AA for
+     the small dashboard status text. */
+  color: #ff7b72;
   font-weight: bold;
 }
 
@@ -259,6 +283,8 @@ form label {
 
 input[type="text"],
 input[type="password"],
+input[type="email"],
+input[type="search"],
 input[type="file"],
 input[type="number"],
 select,
@@ -537,7 +563,7 @@ a.card:hover {
 }
 
 .btn-small {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0.25rem 0.75rem;
   font-size: 0.9rem;
 }
@@ -583,7 +609,7 @@ a.card:hover {
 .settings-form input[type="password"],
 .new-secret input {
   box-sizing: border-box;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.4rem 0.6rem;
   background: #0f141b;
   color: #e6edf3;
@@ -614,6 +640,7 @@ a.card:hover {
   gap: 0.4rem;
   align-items: center;
   margin-top: 0.5rem;
+  min-height: 44px;
 }
 
 .settings-form input[type="text"],
@@ -677,6 +704,7 @@ a.card:hover {
 
 .share-result {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 1rem;
   margin: 1.5rem 0 1rem;
@@ -786,7 +814,7 @@ a.card:hover {
   display: inline-block;
   border: 1px solid #3a4656;
   border-radius: 1rem;
-  padding: 0.0625rem 0.5rem;
+  padding: 0.375rem 0.625rem;
   font-size: 0.75rem;
   margin-right: 0.25rem;
   white-space: nowrap;
@@ -810,8 +838,15 @@ a.tag-chip:hover {
   border: none;
   color: #93a1b3;
   cursor: pointer;
-  font-size: 0.75rem;
-  padding: 0 0 0 0.25rem;
+  font-size: 0.875rem;
+  padding: 0.375rem 0.25rem 0.375rem 0.5rem;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.foot a {
+  display: inline-block;
+  padding: 0.625rem 0.25rem;
 }
 
 /* Weekly digest prints as a clean summary: no nav, no buttons. */
