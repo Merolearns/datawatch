@@ -219,6 +219,68 @@ Retention removes live run source fields and does not scrub existing backups.
 Rate limits, concurrency limits, and in-flight idempotency use process-local
 state and assume the single Gunicorn worker. There is no email delivery.
 
+## Reliability, quotas, and operations runbook
+
+SQLite runs in WAL journal mode (set once in `init_db`, persistent in
+the database header; the `-wal` and `-shm` sidecars live beside the
+database in the same volume). Every connection sets
+`busy_timeout = 5000`, `foreign_keys = ON`, and
+`synchronous = NORMAL`, so page reads proceed while the scheduler
+writes and a writer waits out a concurrent write instead of failing
+instantly in the single-worker deployment.
+
+Per-account beta quotas block new growth only; existing data over a
+quota is grandfathered and never deleted by enforcement. The limits
+are 100 datasets, 10,000 stored runs, and 250 MB of retained source
+files per account (run sources purge to the newest 100 MB after 90
+days; last-file copies for scheduled re-checks make up the rest).
+Reaching a limit returns a clear error naming the limit and how to get
+back under it. The account page shows current usage against each
+limit. Account export is capped at the newest 500 datasets, 1,000 run
+summaries and 200 contract versions per dataset, and 10,000
+measurement events, with totals and truncation markers in the JSON so
+a capped export never looks complete.
+
+Scheduler guarantee, stated plainly: one scheduler thread ticks every
+60 seconds. Validation runs through a shared nonblocking gate with two
+slots, also used by manual, API, and checker work. When both slots are
+busy, a due scheduled check stays due and retries on the next tick; it
+is delayed, never dropped, and it never blocks a request thread
+waiting. A check can therefore be late while long validations keep
+both slots busy, but no queue builds up behind them. Fetch slots work
+the same way. An account at its run quota skips scheduled checks and
+the schedule moves to its next interval instead of spinning.
+
+Backups: `deploy/backup.sh` runs nightly at 04:30 UTC on the VPS. It
+snapshots the database out of the container with the SQLite backup
+API, finalizes the copy into one self-contained file, verifies
+integrity and foreign keys, keeps the newest 14 snapshots in
+`/srv/datawatch/backups/`, and fails loudly on any error. The same
+mechanism is available anywhere through `scripts/backup_db.py`
+(`backup`, `verify`, `finalize`, `rotate`, `offhost`,
+`restore-drill`). Off-host copy is not configured in this repo: it
+needs the owner to approve a destination and command, then set
+`DATAWATCH_BACKUP_OFFHOST_CMD` in `/srv/datawatch/backup.env` (mode
+600). The snapshot path is appended as the final argument. Until then
+every backup run logs a warning that backups exist on this host only,
+and a failing hook exits nonzero while keeping the local snapshot.
+
+When the uptime alert fires (the `uptime` workflow opens or comments
+on one `DataWatch uptime alert` GitHub issue and closes it on
+recovery): check the workflow run linked in the issue, then
+`curl https://datawatch.40.160.149.104.nip.io/healthz`, then the
+container state and logs on the VPS (`docker ps`,
+`docker logs datawatch`), then disk space (`df -h`) and the newest
+file in `/srv/datawatch/backups/`. To roll back a bad deploy, re-run
+the deploy workflow from the previous known-good commit on `main`;
+the deploy rebuilds that exact SHA and re-runs the smoke test.
+Backups live in `/srv/datawatch/backups/` on the VPS (newest 14
+nightly snapshots) plus the off-host destination once the owner
+configures the hook. Prove a snapshot before trusting it:
+`python3 scripts/backup_db.py restore-drill --snapshot <path>` copies
+it to scratch, verifies it, runs migrations against the copy, and
+counts users, datasets, and runs without touching the snapshot.
+
 ## Tests
 
 ```bash
@@ -226,7 +288,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 500 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 514 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -241,9 +303,12 @@ metadata addresses, redirects, size and content type limits, IP pinning,
 API keys and ingest, share links and downloads, freshness and row count
 alerts, and webhook delivery), the free checker template pages for
 Shopify, HubSpot, QuickBooks, Salesforce, Mailchimp, WooCommerce, Xero,
-NetSuite, Klaviyo, Square, and Gusto imports, and edge behavior (HTTPS
+NetSuite, Klaviyo, Square, and Gusto imports, edge behavior (HTTPS
 redirect with loopback and healthz exemptions, security headers and CSP
-nonces, custom error pages, and truthful-copy claims).
+nonces, custom error pages, and truthful-copy claims), and reliability
+(WAL and connection pragmas, legacy migration, aggregate quotas,
+export caps, bounded report queries, backup rotation and restore
+drill, and scheduler quota and busy-gate behavior).
 
 ## Project layout
 
@@ -261,6 +326,7 @@ netguard.py       outbound HTTPS guard: URL checks, public-IP pinning (stdlib on
 auth.py           PBKDF2 password hashing
 charts.py         SVG score-trend chart
 templates/        Jinja pages (dashboard, builder, dataset, run, auth, alerts)
+scripts/          backup/restore-drill tooling and measurement timing proof
 static/style.css  dark amber/teal theme
 data/             bundled clean/dirty order samples + generator
 tests/            pytest suite

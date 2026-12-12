@@ -742,13 +742,16 @@ def test_usage_counts(app, client, db, shared):
     store.upsert_schedule(db, dataset_id, 60, True)
     make_key(client)
     usage = store.usage_counts(db, run_owner(db))
-    assert usage == {
-        "datasets": 2,
-        "recurring_contracts": 1,
-        "runs_this_month": 1,
-        "active_api_keys": 1,
-        "active_share_links": 1,
-    }
+    assert usage["datasets"] == 2
+    assert usage["recurring_contracts"] == 1
+    assert usage["runs_this_month"] == 1
+    assert usage["active_api_keys"] == 1
+    assert usage["active_share_links"] == 1
+    assert usage["runs_total"] == 1
+    assert usage["source_bytes"] > 0
+    assert usage["quota_datasets"] == store.MAX_DATASETS_PER_ACCOUNT
+    assert usage["quota_runs"] == store.MAX_RUNS_PER_ACCOUNT
+    assert usage["quota_source_bytes"] == store.MAX_SOURCE_BYTES_PER_ACCOUNT
     assert (
         store.usage_counts(
             db, run_owner(db), now=datetime.datetime(2999, 1, 1, tzinfo=UTC)

@@ -591,6 +591,7 @@ def create_app(db_path=None):
         try:
             conn = sqlite3.connect(db_path, timeout=5)
             try:
+                conn.execute("PRAGMA busy_timeout = 5000")
                 conn.execute(
                     "SELECT name FROM sqlite_master "
                     "WHERE type='table' AND name='users'"
@@ -757,7 +758,17 @@ def create_app(db_path=None):
                 dataset_name=request.form.get("dataset_name", "").strip()[:engine.MAX_NAME] or "orders",
             )
 
-        dataset_id = store.create_dataset(db_path, session["user_id"], contract["name"], contract)
+        try:
+            dataset_id = store.create_dataset(
+                db_path, session["user_id"], contract["name"], contract
+            )
+        except store.QuotaExceeded as exc:
+            return render_template(
+                "dataset_new.html",
+                error=str(exc),
+                prefill=contract["columns"],
+                dataset_name=contract["name"],
+            ), 400
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     def _render_dataset(dataset, error=None):

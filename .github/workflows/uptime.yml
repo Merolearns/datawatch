@@ -8,13 +8,18 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   health-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ALERT_TITLE: 'DataWatch uptime alert'
     steps:
       - name: Check DataWatch health
+        id: health
         shell: bash
         run: |
           body=$(curl -fsS --max-time 20 --retry 2 https://datawatch.40.160.149.104.nip.io/healthz)
@@ -25,3 +30,32 @@ jobs:
               exit 1
               ;;
           esac
+
+      # One open alert issue at a time: repeat failures comment on it
+      # instead of opening a new issue every 30 minutes.
+      - name: Open or update the uptime alert issue
+        if: failure() && steps.health.outcome == 'failure'
+        shell: bash
+        run: |
+            number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+              --search "$ALERT_TITLE in:title" --json number,title \
+              --jq ".[] | select(.title == \"$ALERT_TITLE\") | .number" | head -n 1)
+            body="Health check failed at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Runbook: README, Operations runbook."
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" \
+                --title "$ALERT_TITLE" --body "$body"
+            fi
+
+      - name: Close the uptime alert issue on recovery
+        if: success() && steps.health.outcome == 'success'
+        shell: bash
+        run: |
+            number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+              --search "$ALERT_TITLE in:title" --json number,title \
+              --jq ".[] | select(.title == \"$ALERT_TITLE\") | .number" | head -n 1)
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+                --comment "Health check passed again at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            fi

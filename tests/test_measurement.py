@@ -96,7 +96,8 @@ def test_legacy_schema_defaults_idempotent(tmp_path):
         indexes = conn.execute(
             "SELECT count(*) FROM sqlite_master WHERE type='index' AND name LIKE 'measurement_%'"
         ).fetchone()[0]
-        assert indexes == 5
+        # 5 original + type/user-type/pilot-type/link report indexes.
+        assert indexes == 9
 
 
 @pytest.mark.parametrize(

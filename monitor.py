@@ -92,11 +92,16 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     dataset (see run_due_checks). Every run is pinned to the
     contract version whose snapshot it validated.
     """
-    if not dataset.get("current_contract_version_id"):
+    if not dataset.get("current_contract_version_id") or not dataset.get("user_id"):
         # Reload so the contract and the version used by pinning and both
         # block guards come from the same current row.
         dataset = store.get_dataset(db_path, dataset["id"])
     version_id = dataset["current_contract_version_id"]
+    # Aggregate quotas first, so a blocked account wastes no validation
+    # work. QuotaExceeded is a ValueError with a user-facing message;
+    # the scheduler treats it as a skip that moves the schedule forward.
+    store.check_run_quota(db_path, dataset["user_id"])
+    store.check_source_quota(db_path, dataset["id"], dataset["user_id"], text)
     engine.validate_contract(dataset["contract"])
     rows = engine.parse_csv_text(text)
     if not rows and (require_data_rows or source in ("api", "url")):
@@ -470,8 +475,35 @@ def run_due_checks(db_path, now=None):
             made.append({"dataset_id": dataset_id, "run_id": run_id})
             logger.info("event=scheduled_run dataset_id=%s run_id=%s", dataset_id, run_id)
         except engine.ValidationBusy:
-            # Leave the schedule due so the next tick can retry.
+            # Leave the schedule due so the next tick can retry. The
+            # validation gate is nonblocking with two slots shared by
+            # manual, API, checker, and scheduled work, so a busy gate
+            # delays a due check to a later tick instead of queueing it
+            # behind long validations; the schedule stays due and is
+            # retried every tick until a slot frees. A check can be
+            # delayed while both slots stay busy, but it is never
+            # dropped and never blocks a request thread waiting.
             continue
+        except store.QuotaExceeded:
+            # The account is at a beta quota. Move the schedule forward
+            # so it does not spin every tick; checks resume once the
+            # account is back under quota and the next interval arrives.
+            logger.warning(
+                "event=scheduler_quota_skip dataset_id=%s", dataset_id
+            )
+            try:
+                store.touch_schedule(
+                    db_path,
+                    schedule["id"],
+                    schedule["last_run_at"],
+                    next_run_at,
+                )
+            except Exception as touch_exc:
+                logger.warning(
+                    "event=scheduler_touch_error dataset_id=%s error_type=%s",
+                    dataset_id,
+                    type(touch_exc).__name__,
+                )
         except Exception as exc:  # one dataset must not stop the others
             logger.warning(
                 "event=scheduler_skip dataset_id=%s error_type=%s",

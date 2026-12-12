@@ -95,8 +95,13 @@ def now():
 
 
 def connect(path):
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
+    # Same per-connection settings as store._connect (duplicated because
+    # store imports this module). WAL is persistent and set by init_db.
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 
@@ -193,10 +198,21 @@ def init_schema(conn):
         ("anon_time", "anon_id_hash,occurred_at"),
         ("dataset_time", "dataset_id,occurred_at"),
         ("pilot_time", "pilot_id,occurred_at"),
+        # Weekly report: bounded window scans, stage history by type,
+        # and pilot delivery history by account or pilot.
+        ("type_time", "event_type,occurred_at"),
+        ("user_type_time", "user_id,event_type,occurred_at"),
+        ("pilot_type_time", "pilot_id,event_type,occurred_at"),
     ]:
         conn.execute(
             f"CREATE INDEX IF NOT EXISTS measurement_{name} ON measurement_events ({cols})"
         )
+    # Anonymous-to-account stitching reads only linked pairs.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS measurement_link"
+        " ON measurement_events (anon_id_hash,occurred_at,id,user_id)"
+        " WHERE anon_id_hash IS NOT NULL AND user_id IS NOT NULL"
+    )
 
 
 def bucket(value, bounds, labels):
@@ -506,20 +522,32 @@ def anonymize_account(conn, user_id):
     )
 
 
-def export(conn, user_id):
-    rows = conn.execute(
-        "SELECT event_type,occurred_at,source,dataset_id,properties_json FROM measurement_events WHERE user_id=? OR (user_id IS NULL AND anon_id_hash IN (SELECT anon_id_hash FROM measurement_events WHERE user_id=? AND anon_id_hash IS NOT NULL)) ORDER BY id",
-        (user_id, user_id),
+def export(conn, user_id, limit=10_000):
+    """Newest `limit` events for the account, oldest first, plus the
+    exact total so a capped export can say it is truncated."""
+    where = (
+        "user_id=? OR (user_id IS NULL AND anon_id_hash IN"
+        " (SELECT anon_id_hash FROM measurement_events"
+        " WHERE user_id=? AND anon_id_hash IS NOT NULL))"
     )
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM measurement_events WHERE {where}",
+        (user_id, user_id),
+    ).fetchone()[0]
+    rows = conn.execute(
+        "SELECT event_type,occurred_at,source,dataset_id,properties_json"
+        f" FROM measurement_events WHERE {where} ORDER BY id DESC LIMIT ?",
+        (user_id, user_id, limit),
+    ).fetchall()
     result = []
-    for r in rows:
+    for r in reversed(rows):
         item = dict(r)
         item["properties"] = json.loads(item.pop("properties_json"))
         result.append(item)
     pilot = conn.execute(
         "SELECT * FROM pilot_records WHERE user_id=?", (user_id,)
     ).fetchone()
-    return result, dict(pilot) if pilot else None
+    return result, dict(pilot) if pilot else None, total
 
 
 def retention_cutoff(timestamp=None):
@@ -755,24 +783,48 @@ def report(conn, week=None, save_snapshot=False):
             ]
         )
         return "\n".join(lines)
-    all_rows = []
-    for row in conn.execute(
-        "SELECT * FROM measurement_events WHERE occurred_at < ? ORDER BY occurred_at,id",
-        (end.isoformat(),),
-    ):
+    # Bounded reads only: the two-week window, anonymous-to-account
+    # links, pilot stage history, and pilot delivery history. The report
+    # never loads the whole retained history, so its cost stays linear
+    # in the window plus pilot activity instead of growing with every
+    # event ever recorded (the old version scanned all retained events
+    # once per pilot, per headline, and per funnel step).
+    def load(row):
         e = dict(row)
         e["props"] = json.loads(e["properties_json"])
         e["day"] = (
             datetime.fromisoformat(e["occurred_at"]).astimezone(timezone.utc).date()
         )
-        all_rows.append(e)
-    current = [e for e in all_rows if start <= e["day"] < end]
-    prior = [e for e in all_rows if previous <= e["day"] < start]
-    # Stitch anonymous history to signup across weeks, using stored account linkage.
+        return e
+
+    window = [
+        load(row)
+        for row in conn.execute(
+            "SELECT * FROM measurement_events"
+            " WHERE occurred_at >= ? AND occurred_at < ?"
+            " ORDER BY occurred_at,id",
+            # Two days of slack: day membership is decided in UTC below,
+            # and a stored offset can shift the string date by a day.
+            ((previous - timedelta(days=2)).isoformat(), end.isoformat()),
+        )
+    ]
+    current = [e for e in window if start <= e["day"] < end]
+    prior = [e for e in window if previous <= e["day"] < start]
+    # Stitch anonymous history to signup across weeks, using stored
+    # account linkage. The first link in time order wins.
     links = {}
-    for e in all_rows:
-        if e["anon_id_hash"] and e["user_id"]:
-            links.setdefault(e["anon_id_hash"], e["user_id"])
+    for anon_id_hash, user_id in conn.execute(
+        "SELECT anon_id_hash, user_id FROM ("
+        " SELECT anon_id_hash, user_id,"
+        " ROW_NUMBER() OVER (PARTITION BY anon_id_hash"
+        " ORDER BY occurred_at,id) AS rn"
+        " FROM measurement_events"
+        " WHERE anon_id_hash IS NOT NULL AND user_id IS NOT NULL"
+        " AND occurred_at < ?"
+        ") WHERE rn = 1",
+        (end.isoformat(),),
+    ):
+        links[anon_id_hash] = user_id
 
     def actor(e):
         uid = e["user_id"] or links.get(e["anon_id_hash"])
@@ -814,37 +866,52 @@ def report(conn, week=None, save_snapshot=False):
         ("signups", "signup_completed"),
         ("first contracts", "contract_saved"),
     ]
+    headline_types = {typ for _label, typ in headlines}
+    # One pass over each period. Price and paid headlines count distinct
+    # pilots or actors; the rest count events. Keys carry the source, or
+    # None for the all-sources headline.
+    headline_counts = {}
+    for period, rows in (("current", current), ("prior", prior)):
+        for e in rows:
+            typ = e["event_type"]
+            if typ not in headline_types or not eligible(e, (typ,)):
+                continue
+            for source in (None, e["source"]):
+                key = (period, source, typ)
+                if typ in ("price_stated", "paid_pilot_started"):
+                    headline_counts.setdefault(key, set()).add(
+                        ("pilot", e["pilot_id"]) if e["pilot_id"] else actor(e)
+                    )
+                else:
+                    headline_counts[key] = headline_counts.get(key, 0) + 1
 
-    def headline_count(rows, typ):
-        matches = [e for e in rows if eligible(e, (typ,))]
-        if typ in ("price_stated", "paid_pilot_started"):
-            return len(
-                {
-                    ("pilot", e["pilot_id"]) if e["pilot_id"] else actor(e)
-                    for e in matches
-                }
-                - {None}
-            )
-        return len(matches)
+    def headline_count(period, source, typ):
+        value = headline_counts.get((period, source, typ), 0)
+        return len(value - {None}) if isinstance(value, set) else value
 
     for label, typ in headlines:
-        a = headline_count(current, typ)
-        b = headline_count(prior, typ)
+        a = headline_count("current", None, typ)
+        b = headline_count("prior", None, typ)
         lines.append(f"{label}: {a} | {b} | {a - b:+d}")
         for source in SOURCES:
-            metrics[source, label] = headline_count(
-                [e for e in current if e["source"] == source], typ
-            )
+            metrics[source, label] = headline_count("current", source, typ)
     pilots = [dict(r) for r in conn.execute("SELECT * FROM pilot_records ORDER BY id")]
+
+    stage_rows = [
+        load(row)
+        for row in conn.execute(
+            "SELECT * FROM measurement_events"
+            " WHERE event_type = 'pilot_stage_changed'"
+            " AND pilot_id IS NOT NULL AND occurred_at < ?"
+            " ORDER BY occurred_at,id",
+            (end.isoformat(),),
+        )
+    ]
 
     def stages_at(boundary):
         state = {}
-        for e in all_rows:
-            if (
-                e["day"] < boundary
-                and e["event_type"] == "pilot_stage_changed"
-                and e["pilot_id"]
-            ):
+        for e in stage_rows:
+            if e["day"] < boundary:
                 state[e["pilot_id"]] = e["props"].get("stage")
         return Counter(
             stage for stage in state.values() if stage not in ("recruited", "churned")
@@ -868,16 +935,40 @@ def report(conn, week=None, save_snapshot=False):
         + str(sum(p["paid_amount_cents"] or 0 for p in pilots)),
         "Funnel: step | organic actors (conversion) | pilot actors (conversion)",
     ]
-    prior_counts = {}
+    # One pass over the current week feeds the funnel, the template
+    # leaderboard, and checker failures.
+    funnel_types = dict(FUNNEL)
+    labels_by_type = defaultdict(list)
     for label, types in FUNNEL:
+        for typ in types:
+            labels_by_type[typ].append(label)
+    funnel_actors = defaultdict(set)
+    leaderboard = defaultdict(Counter)
+    leaderboard_kinds = [
+        "checker_page_view",
+        "checker_run_completed",
+        "checker_download",
+        "signup_completed",
+    ]
+    failures = Counter()
+    failures_by_source = Counter()
+    for e in current:
+        for label in labels_by_type.get(e["event_type"], ()):
+            if eligible(e, funnel_types[label]):
+                funnel_actors[e["source"], label].add(actor(e))
+        if e["event_type"] in leaderboard_kinds:
+            leaderboard[e["source"], e["props"].get("template_slug") or "unknown"][
+                e["event_type"]
+            ] += 1
+        if e["event_type"] == "checker_run_failed":
+            failure = e["props"].get("failure_class", "other")
+            failures[failure] += 1
+            failures_by_source[e["source"], failure] += 1
+    prior_counts = {}
+    for label, _types in FUNNEL:
         cells = []
         for source in SOURCES:
-            actors = {
-                actor(e)
-                for e in current
-                if e["source"] == source and eligible(e, types)
-            } - {None}
-            n = len(actors)
+            n = len(funnel_actors[source, label] - {None})
             denom = prior_counts.get(source)
             conversion = f"{n / denom:.1%}" if denom else "n/a"
             cells.append(f"{n} ({conversion})")
@@ -887,37 +978,32 @@ def report(conn, week=None, save_snapshot=False):
     lines.append(
         "Template leaderboard: source | slug | page views | runs | download beacons | signups"
     )
-    leaderboard = defaultdict(Counter)
-    kinds = [
-        "checker_page_view",
-        "checker_run_completed",
-        "checker_download",
-        "signup_completed",
-    ]
-    for e in current:
-        if e["event_type"] in kinds:
-            leaderboard[e["source"], e["props"].get("template_slug") or "unknown"][
-                e["event_type"]
-            ] += 1
     for (source, template), counts in sorted(leaderboard.items()):
         lines.append(
-            f"{source} | {template} | " + " | ".join(str(counts[k]) for k in kinds)
+            f"{source} | {template} | "
+            + " | ".join(str(counts[k]) for k in leaderboard_kinds)
         )
-        for k in kinds:
+        for k in leaderboard_kinds:
             metrics[source, f"template:{template}:{k}"] = counts[k]
     lines.append(
         "Pilots (retained event history through week end): label/id | stage | deliveries on one contract | repeat contracts | forwarded opens | hand-fixes | price answer | criteria"
     )
+    # Pilot delivery and forwarding history, fetched once for all pilots
+    # instead of scanning the full history per pilot.
+    pilot_history = defaultdict(list)
+    if pilots:
+        for row in conn.execute(
+            "SELECT p.id AS pilot_pk, e.* FROM pilot_records p"
+            " JOIN measurement_events e"
+            " ON e.pilot_id = p.id"
+            " OR (p.user_id IS NOT NULL AND e.user_id = p.user_id)"
+            " WHERE e.event_type IN ('contract_run', 'share_link_opened')"
+            " AND e.occurred_at < ?",
+            (end.isoformat(),),
+        ):
+            pilot_history[row["pilot_pk"]].append(load(row))
     for p in pilots:
-        history = [
-            e
-            for e in all_rows
-            if e["day"] < end
-            and (
-                e["pilot_id"] == p["id"]
-                or (p["user_id"] is not None and e["user_id"] == p["user_id"])
-            )
-        ]
+        history = [e for e in pilot_history[p["id"]] if e["day"] < end]
         deliveries = defaultdict(set)
         for e in history:
             if (
@@ -948,19 +1034,11 @@ def report(conn, week=None, save_snapshot=False):
         )
         if p["note"]:
             lines.append("Pilot check-in note: " + p["note"])
-    failures = Counter(
-        e["props"].get("failure_class", "other")
-        for e in current
-        if e["event_type"] == "checker_run_failed"
-    )
-    for failure, count in failures.items():
+    for failure in failures:
         for source in SOURCES:
-            metrics[source, "failure:" + failure] = sum(
-                e["event_type"] == "checker_run_failed"
-                and e["source"] == source
-                and e["props"].get("failure_class", "other") == failure
-                for e in current
-            )
+            metrics[source, "failure:" + failure] = failures_by_source[
+                source, failure
+            ]
     lines += [
         "Checker failures: " + json.dumps(failures, sort_keys=True),
         "Support questions: not tracked; no source exists.",
@@ -983,7 +1061,6 @@ def report(conn, week=None, save_snapshot=False):
                 (str(start), source, metric, value, now()),
             )
     return "\n".join(lines)
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)

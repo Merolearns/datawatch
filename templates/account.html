@@ -25,6 +25,7 @@
   <div class="usage-card"><span class="usage-num">{{ usage.active_api_keys }}</span><span class="usage-label">Active API keys</span></div>
   <div class="usage-card"><span class="usage-num">{{ usage.active_share_links }}</span><span class="usage-label">Active share links</span></div>
 </div>
+<p class="muted">Beta limits per account: {{ usage.quota_datasets }} datasets, {{ "{:,}".format(usage.quota_runs) }} stored runs, and {{ usage.quota_source_bytes // 1000000 }} MB of retained source files. You are using {{ usage.datasets }} datasets, {{ "{:,}".format(usage.runs_total) }} stored runs, and {{ (usage.source_bytes / 1000000)|round(1) }} MB of retained source files. Reaching a limit blocks new datasets or runs; nothing you already have is deleted.</p>
 
 <h2>API keys</h2>
 <p class="muted">

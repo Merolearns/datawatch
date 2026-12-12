@@ -1662,7 +1662,12 @@ def claim_pending_contract(db_path, user_id):
     )
     if contract is None:
         return None
-    return _create_dataset(db_path, user_id, contract)
+    try:
+        return _create_dataset(db_path, user_id, contract)
+    except store.QuotaExceeded:
+        # At the dataset quota the pending contract cannot be saved.
+        # Login still succeeds; the user frees a dataset and re-checks.
+        return None
 
 
 def _create_dataset(db_path, user_id, contract):
@@ -1845,7 +1850,10 @@ def save():
         return redirect(url_for("checker.check"))
     db_path = current_app.config["DB_PATH"]
     if session.get("user_id"):
-        return redirect(_create_dataset(db_path, session["user_id"], contract))
+        try:
+            return redirect(_create_dataset(db_path, session["user_id"], contract))
+        except store.QuotaExceeded as exc:
+            return _form_page("check.html", error=str(exc), status=400)
     old = session.pop("pending_contract_token", None)
     if isinstance(old, str):
         store.take_pending_contract(db_path, old, time.time())

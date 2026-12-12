@@ -14,14 +14,68 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# Per-account aggregate quotas (beta defaults, generous on purpose).
+# They block new growth only: existing data over a quota is grandfathered
+# and never deleted by quota enforcement. Rationale: 100 datasets covers
+# an agency book of clients; 10,000 stored runs is over a year of hourly
+# checks on one dataset; retained source text is capped at 250 MB total
+# (run sources already purge to 100 MB, leaving 150 MB of last-file
+# copies, about 30 maximum-size files) so one account cannot fill the
+# shared disk.
+MAX_DATASETS_PER_ACCOUNT = 100
+MAX_RUNS_PER_ACCOUNT = 10_000
+MAX_SOURCE_BYTES_PER_ACCOUNT = 250_000_000
+MAX_RUN_SOURCE_BYTES_PER_ACCOUNT = 100_000_000
+
+# Account export caps: newest rows first, with totals and truncation
+# markers in the export so a capped export never looks complete.
+EXPORT_MAX_DATASETS = 500
+EXPORT_MAX_RUNS_PER_DATASET = 1_000
+EXPORT_MAX_VERSIONS_PER_DATASET = 200
+EXPORT_MAX_MEASUREMENT_EVENTS = 10_000
+# Global budgets across datasets, so a grandfathered account with many
+# datasets cannot produce an unbounded in-memory export.
+EXPORT_MAX_RUNS_TOTAL = 10_000
+EXPORT_MAX_VERSIONS_TOTAL = 2_000
+
+
+class QuotaExceeded(ValueError):
+    """A per-account aggregate quota blocks new growth. Existing data is
+    untouched; the message tells the user how to get back under quota."""
+
+
 def _connect(db_path):
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=5)
     conn.row_factory = sqlite3.Row
+    # Per-connection settings. WAL journal mode is a persistent property
+    # of the database file and is set once in init_db; these three are
+    # per-connection and must be applied on every connect. busy_timeout
+    # lets a writer wait out the scheduler instead of failing instantly
+    # with "database is locked" in the single-worker deployment.
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 
 def init_db(db_path) -> None:
     with _connect(db_path) as conn:
+        # WAL lets readers proceed while the scheduler writes, which
+        # matters with one gunicorn worker serving pages and running
+        # checks against the same file. It is persistent in the database
+        # header, so setting it here covers every later connection; the
+        # -wal and -shm sidecar files live beside the database in the
+        # same volume. If the filesystem cannot do WAL, keep serving in
+        # rollback-journal mode and log it rather than failing startup.
+        try:
+            mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+            if str(mode).lower() != "wal":
+                log.warning("event=wal_unavailable journal_mode=%s", mode)
+            conn.execute("PRAGMA journal_size_limit = 67108864")
+        except sqlite3.Error as exc:
+            log.warning(
+                "event=wal_unavailable error_type=%s", type(exc).__name__
+            )
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -186,6 +240,11 @@ def _migrate_trust(conn) -> None:
             ON audit_log (dataset_id, created_at);
         CREATE INDEX IF NOT EXISTS idx_datasets_user ON datasets (user_id);
         CREATE INDEX IF NOT EXISTS idx_datasets_workspace ON datasets (workspace_id);
+        CREATE INDEX IF NOT EXISTS idx_violations_run ON violations (run_id);
+        CREATE INDEX IF NOT EXISTS idx_alerts_dataset_created
+            ON alerts (dataset_id, created_at, id);
+        CREATE INDEX IF NOT EXISTS idx_schedules_due
+            ON schedules (enabled, next_run_at, id);
         """
     )
     # Backfill legacy rows. Each step only touches rows still missing data,
@@ -377,6 +436,89 @@ def get_user_by_id(db_path, user_id):
         return dict(row) if row else None
 
 
+def _check_dataset_quota(conn, user_id) -> None:
+    count = conn.execute(
+        "SELECT COUNT(*) FROM datasets WHERE user_id = ?", (user_id,)
+    ).fetchone()[0]
+    if count >= MAX_DATASETS_PER_ACCOUNT:
+        raise QuotaExceeded(
+            f"Dataset limit reached ({MAX_DATASETS_PER_ACCOUNT} per account "
+            "during beta). Delete a dataset you no longer need, then try again."
+        )
+
+
+def _account_run_count(conn, user_id) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM runs r JOIN datasets d ON d.id = r.dataset_id"
+        " WHERE d.user_id = ?",
+        (user_id,),
+    ).fetchone()[0]
+
+
+def _check_run_quota(conn, user_id) -> None:
+    if _account_run_count(conn, user_id) >= MAX_RUNS_PER_ACCOUNT:
+        raise QuotaExceeded(
+            f"Stored run limit reached ({MAX_RUNS_PER_ACCOUNT:,} runs per "
+            "account during beta). Set a retention rule on a dataset or "
+            "delete an old dataset, then run again. Existing runs are kept."
+        )
+
+
+def check_run_quota(db_path, user_id) -> None:
+    """Raise QuotaExceeded when the account may not store another run.
+    Checked before validation so a blocked run wastes no work; save_run
+    re-checks inside its transaction."""
+    with _connect(db_path) as conn:
+        _check_run_quota(conn, user_id)
+
+
+def _source_bytes(conn, user_id) -> tuple[int, int]:
+    """(run source bytes, last-file copy bytes) retained for the account."""
+    run_bytes = conn.execute(
+        "SELECT COALESCE(SUM(LENGTH(CAST(r.source_csv_text AS BLOB))), 0)"
+        " FROM runs r JOIN datasets d ON d.id = r.dataset_id"
+        " WHERE d.user_id = ? AND r.source_csv_text IS NOT NULL",
+        (user_id,),
+    ).fetchone()[0]
+    last_bytes = conn.execute(
+        "SELECT COALESCE(SUM(LENGTH(CAST(last_csv_text AS BLOB))), 0)"
+        " FROM datasets WHERE user_id = ? AND last_csv_text IS NOT NULL",
+        (user_id,),
+    ).fetchone()[0]
+    return run_bytes, last_bytes
+
+
+def check_source_quota(db_path, dataset_id, user_id, new_text) -> None:
+    """Raise QuotaExceeded when storing this file would grow the account
+    past its retained-source cap. Run sources purge to
+    MAX_RUN_SOURCE_BYTES_PER_ACCOUNT after every run, so the projected
+    total is that purge ceiling plus the last-file copies after this
+    file replaces the dataset's previous copy. A run that shrinks the
+    total is always allowed, even for a grandfathered account."""
+    new_bytes = len(new_text.encode("utf-8"))
+    with _connect(db_path) as conn:
+        _run_bytes, last_bytes = _source_bytes(conn, user_id)
+        row = conn.execute(
+            "SELECT LENGTH(CAST(last_csv_text AS BLOB)) FROM datasets"
+            " WHERE id = ? AND user_id = ?",
+            (dataset_id, user_id),
+        ).fetchone()
+        replaced = row[0] if row and row[0] is not None else 0
+    projected_last = last_bytes - replaced + new_bytes
+    projected_total = MAX_RUN_SOURCE_BYTES_PER_ACCOUNT + projected_last
+    if (
+        projected_total > MAX_SOURCE_BYTES_PER_ACCOUNT
+        and projected_last > last_bytes
+    ):
+        raise QuotaExceeded(
+            "Stored file limit reached "
+            f"({MAX_SOURCE_BYTES_PER_ACCOUNT // 1_000_000} MB of retained "
+            "source files per account during beta). Delete a dataset you "
+            "no longer need or check a smaller file, then try again. "
+            "Existing files are kept."
+        )
+
+
 def _insert_dataset(
     conn,
     user_id,
@@ -389,6 +531,7 @@ def _insert_dataset(
     **metadata,
 ) -> int:
     engine.validate_contract(contract, name=name)
+    _check_dataset_quota(conn, user_id)
     workspace_id = _personal_workspace_id(conn, user_id)
     contract_json = json.dumps(contract)
     now = _utc_now()
@@ -579,12 +722,16 @@ def save_run(
         metadata["violations_truncated"] = True
 
     with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        owner = conn.execute(
+            "SELECT user_id, current_contract_version_id FROM datasets"
+            " WHERE id = ?",
+            (dataset_id,),
+        ).fetchone()
+        if owner is not None:
+            _check_run_quota(conn, owner["user_id"])
         if contract_version_id is None:
-            row = conn.execute(
-                "SELECT current_contract_version_id FROM datasets WHERE id = ?",
-                (dataset_id,),
-            ).fetchone()
-            contract_version_id = row[0] if row else None
+            contract_version_id = owner["current_contract_version_id"] if owner else None
         cur = conn.execute(
             """
             INSERT INTO runs
@@ -1225,6 +1372,10 @@ def _init_recurring(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS share_links_run_id ON share_links(run_id)"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_api_keys_user"
+        " ON api_keys (user_id, revoked_at)"
+    )
 
 
 def get_run_source_text(db_path, run_id):
@@ -1386,6 +1537,11 @@ def export_account(db_path, user_id):
             " ORDER BY id LIMIT 1",
             (user_id,),
         ).fetchone()
+        datasets_total = conn.execute(
+            "SELECT COUNT(*) FROM datasets WHERE user_id = ?", (user_id,)
+        ).fetchone()[0]
+        runs_budget = EXPORT_MAX_RUNS_TOTAL
+        versions_budget = EXPORT_MAX_VERSIONS_TOTAL
         datasets = []
         for d in conn.execute(
             "SELECT d.id, d.name, d.contract_json, d.created_at, d.workspace_id,"
@@ -1393,10 +1549,14 @@ def export_account(db_path, user_id):
             " d.last_filename, v.version_no AS current_contract_version_no"
             " FROM datasets d"
             " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
-            " WHERE d.user_id = ? ORDER BY d.id",
-            (user_id,),
+            " WHERE d.user_id = ? ORDER BY d.id LIMIT ?",
+            (user_id, EXPORT_MAX_DATASETS),
         ).fetchall():
             dataset_id = d["id"]
+            versions_total = conn.execute(
+                "SELECT COUNT(*) FROM contract_versions WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0]
             versions = [
                 {
                     "version_no": v["version_no"],
@@ -1406,10 +1566,15 @@ def export_account(db_path, user_id):
                 }
                 for v in conn.execute(
                     "SELECT version_no, created_at, change_summary, contract_json"
-                    " FROM contract_versions WHERE dataset_id = ? ORDER BY version_no",
-                    (dataset_id,),
+                    " FROM contract_versions WHERE dataset_id = ?"
+                    " ORDER BY version_no DESC LIMIT ?",
+                    (
+                        dataset_id,
+                        min(EXPORT_MAX_VERSIONS_PER_DATASET, versions_budget),
+                    ),
                 )
-            ]
+            ][::-1]
+            versions_budget -= len(versions)
             schedule = conn.execute(
                 "SELECT interval_minutes, enabled, last_run_at, next_run_at"
                 " FROM schedules WHERE dataset_id = ?",
@@ -1425,6 +1590,9 @@ def export_account(db_path, user_id):
                 " FROM dataset_settings WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()
+            runs_total = conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE dataset_id = ?", (dataset_id,)
+            ).fetchone()[0]
             runs = [
                 dict(r)
                 for r in conn.execute(
@@ -1433,10 +1601,12 @@ def export_account(db_path, user_id):
                     " v.version_no AS contract_version_no"
                     " FROM runs r"
                     " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"
-                    " WHERE r.dataset_id = ? ORDER BY r.created_at, r.id",
-                    (dataset_id,),
+                    " WHERE r.dataset_id = ? ORDER BY r.created_at DESC, r.id DESC"
+                    " LIMIT ?",
+                    (dataset_id, min(EXPORT_MAX_RUNS_PER_DATASET, runs_budget)),
                 )
-            ]
+            ][::-1]
+            runs_budget -= len(runs)
             datasets.append(
                 {
                     "id": dataset_id,
@@ -1447,6 +1617,8 @@ def export_account(db_path, user_id):
                     "current_contract_version_no": d["current_contract_version_no"],
                     "contract": json.loads(d["contract_json"]),
                     "contract_versions": versions,
+                    "contract_versions_total": versions_total,
+                    "contract_versions_truncated": versions_total > len(versions),
                     "retention": {
                         "max_runs": d["retention_max_runs"],
                         "days": d["retention_days"],
@@ -1456,6 +1628,8 @@ def export_account(db_path, user_id):
                     "alert_rules": dict(rules) if rules else None,
                     "recurring_settings": dict(settings) if settings else None,
                     "runs": runs,
+                    "runs_total": runs_total,
+                    "runs_truncated": runs_total > len(runs),
                 }
             )
         # Key metadata only: hashes never leave the database.
@@ -1467,15 +1641,21 @@ def export_account(db_path, user_id):
                 (user_id,),
             )
         ]
-        measurement_events, pilot_record = events.export(conn, user_id)
+        measurement_events, pilot_record, events_total = events.export(
+            conn, user_id, limit=EXPORT_MAX_MEASUREMENT_EVENTS
+        )
     return {
         "measurement_events": measurement_events,
+        "measurement_events_total": events_total,
+        "measurement_events_truncated": events_total > len(measurement_events),
         "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),
         "workspace": dict(workspace) if workspace else None,
         "api_keys": api_keys,
         "datasets": datasets,
+        "datasets_total": datasets_total,
+        "datasets_truncated": datasets_total > len(datasets),
     }
 
 
@@ -1736,6 +1916,11 @@ def usage_counts(db_path, user_id, now=None):
                 " AND l.revoked_at IS NULL AND l.expires_at > ?",
                 now.isoformat(),
             ),
+            "runs_total": _account_run_count(conn, user_id),
+            "source_bytes": sum(_source_bytes(conn, user_id)),
+            "quota_datasets": MAX_DATASETS_PER_ACCOUNT,
+            "quota_runs": MAX_RUNS_PER_ACCOUNT,
+            "quota_source_bytes": MAX_SOURCE_BYTES_PER_ACCOUNT,
         }
 
 
@@ -1761,7 +1946,9 @@ def save_ingest_replay(conn, scope, run_id, response, payload_hash):
     )
 
 
-def purge_run_sources(db_path, user_id, *, now=None, max_bytes=100_000_000):
+def purge_run_sources(
+    db_path, user_id, *, now=None, max_bytes=MAX_RUN_SOURCE_BYTES_PER_ACCOUNT
+):
     now = now or datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=90)).isoformat()
     with _connect(db_path) as conn:
