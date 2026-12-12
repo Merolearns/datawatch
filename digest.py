@@ -1,0 +1,84 @@
+"""Weekly digest: one owner-only summary of the last seven days.
+
+This is the in-app precursor to an email digest. Nothing is emailed;
+the page is computed on load from stored runs, alerts, and share
+links, with bounded per-dataset queries (see store.digest_rows).
+
+Definitions, stated on the page so the numbers are checkable:
+
+- Window: the last 7 days up to page load (UTC).
+- Delivery: a manual, API, or URL-fetch run with rows. Scheduled
+  re-checks of the stored file are not deliveries.
+- Score trend: last delivery score in the window minus the first,
+  shown only with at least two deliveries; the average delivery
+  score in the window is shown alongside.
+- Alerts fired: alerts created in the window, acknowledged or not.
+- Active share links: distinct share links whose most recent open
+  falls in the window. Open counts are cumulative per link, so this
+  counts links, not individual opens.
+- Late and failing are the current dashboard health statuses.
+- The sample dataset is excluded from every count.
+"""
+
+import datetime
+
+import health
+import store
+
+WINDOW_DAYS = 7
+
+
+def weekly_digest(db_path, user_id, now=None):
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    since = now - datetime.timedelta(days=WINDOW_DAYS)
+    rows = store.digest_rows(db_path, user_id, since.isoformat())
+    health_rows = {
+        row["id"]: row
+        for row in health.sort_health(store.dataset_health(db_path, user_id), now)
+    }
+    datasets = []
+    for row in rows:
+        if row["is_sample"]:
+            continue
+        health_row = health_rows.get(row["id"], {})
+        trend = None
+        if row["deliveries"] >= 2 and row["first_score"] is not None:
+            trend = round(row["last_score"] - row["first_score"], 1)
+        datasets.append(
+            {
+                **row,
+                "status": health_row.get("status", "No data yet"),
+                "trend": trend,
+                "avg_score": (
+                    round(row["avg_score"], 1)
+                    if row["avg_score"] is not None
+                    else None
+                ),
+            }
+        )
+    # Problems first, then most deliveries, then name: the digest is
+    # read top-down for what needs attention.
+    datasets.sort(
+        key=lambda r: (
+            health.STATUS_ORDER[r["status"]],
+            -r["deliveries"],
+            (r["name"] or "").casefold(),
+        )
+    )
+    totals = {
+        "datasets": len(datasets),
+        "deliveries": sum(r["deliveries"] for r in datasets),
+        "alerts_fired": sum(r["alerts_fired"] for r in datasets),
+        "share_links_opened": sum(r["share_links_opened"] for r in datasets),
+        "late": sum(1 for r in datasets if r["status"] == "Late"),
+        "failing": sum(1 for r in datasets if r["status"] == "Failing"),
+        "healthy": sum(1 for r in datasets if r["status"] == "Healthy"),
+        "no_data": sum(1 for r in datasets if r["status"] == "No data yet"),
+    }
+    return {
+        "since": since,
+        "until": now,
+        "window_days": WINDOW_DAYS,
+        "datasets": datasets,
+        "totals": totals,
+    }

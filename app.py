@@ -30,6 +30,7 @@ from flask_wtf.csrf import CSRFProtect
 import auth
 import charts
 import checker
+import digest
 import edge
 import engine
 import events
@@ -39,6 +40,7 @@ import monitor
 import onboarding
 import recurring
 import store
+import suggestions
 import trust
 
 
@@ -1315,7 +1317,7 @@ def create_app(db_path=None):
             )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
-    def _render_dataset(dataset, error=None):
+    def _render_dataset(dataset, error=None, alert_prefill=None):
         try:
             engine.validate_contract(dataset["contract"])
         except ValueError as exc:
@@ -1340,13 +1342,28 @@ def create_app(db_path=None):
             ]}
         runs = store.list_runs(db_path, dataset["id"])
         trend_svg = charts.score_trend_svg(list(reversed(runs))) if runs else ""
+        # Threshold suggestions come from the dataset's own deliveries;
+        # the sample dataset never gets one. Applying a suggestion only
+        # prefills the form (alert_prefill); saving stays the owner's
+        # explicit submit.
+        suggestion = None
+        if not dataset.get("is_sample"):
+            suggestion = suggestions.threshold_suggestions(
+                store.recent_deliveries(
+                    db_path, dataset["id"], limit=suggestions.WINDOW
+                )
+            )
+        alert_rules = store.get_alert_rules(db_path, dataset["id"])
+        if alert_prefill is not None:
+            alert_rules = alert_prefill
         return render_template(
             "dataset.html",
             dataset=dataset,
             runs=runs,
             trend_svg=trend_svg,
             schedule=store.get_schedule(db_path, dataset["id"]),
-            alert_rules=store.get_alert_rules(db_path, dataset["id"]),
+            alert_rules=alert_rules,
+            suggestion=suggestion,
             versions=store.list_contract_versions(
                 db_path, dataset["id"], dataset["user_id"], limit=100
             ),
@@ -1361,7 +1378,19 @@ def create_app(db_path=None):
         dataset = store.get_dataset(db_path, dataset_id)
         if dataset is None or dataset["user_id"] != session["user_id"]:
             abort(404)
-        return _render_dataset(dataset)
+        alert_prefill = None
+        if request.args.get("suggest") == "1" and not dataset.get("is_sample"):
+            suggestion = suggestions.threshold_suggestions(
+                store.recent_deliveries(
+                    db_path, dataset_id, limit=suggestions.WINDOW
+                )
+            )
+            if suggestion["enough"]:
+                alert_prefill = {
+                    "score_below": suggestion["score_below"],
+                    "errors_above": suggestion["errors_above"],
+                }
+        return _render_dataset(dataset, alert_prefill=alert_prefill)
 
     @app.post("/datasets/<int:dataset_id>/tags")
     @login_required
@@ -1543,6 +1572,14 @@ def create_app(db_path=None):
 
         store.set_alert_rules(db_path, dataset_id, score_below, errors_above)
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+    @app.route("/digest")
+    @login_required
+    def weekly_digest():
+        return render_template(
+            "digest.html",
+            digest=digest.weekly_digest(db_path, session["user_id"]),
+        )
 
     @app.route("/alerts")
     @login_required

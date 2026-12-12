@@ -195,6 +195,25 @@
 
 <h2 id="alert-rules">Alert rules</h2>
 <p class="muted">When a run breaks a rule, an alert appears on the Alerts page. Leave a field blank to turn that rule off.</p>
+{% if suggestion %}
+  {% if suggestion.enough %}
+  <p class="muted">
+    Suggested from your last {{ suggestion.deliveries }} deliveries:
+    alert when score falls below <strong>{{ suggestion.score_below }}</strong>
+    or errors go above <strong>{{ suggestion.errors_above }}</strong>.
+    That is 1 point under your 10th-percentile score
+    ({{ suggestion.score_p10 }}, median {{ suggestion.median_score }})
+    and your 90th-percentile error count. Scheduled re-checks do not count.
+    <a href="/datasets/{{ dataset.id }}?suggest=1#alert-rules">Fill the form with these values</a>
+    to review them; nothing is saved until you submit.
+  </p>
+  {% else %}
+  <p class="muted">
+    Threshold suggestions need at least {{ suggestion.minimum }} deliveries;
+    this dataset has {{ suggestion.deliveries }}. Scheduled re-checks do not count.
+  </p>
+  {% endif %}
+{% endif %}
 <form method="post" action="/datasets/{{ dataset.id }}/alert-rules">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>

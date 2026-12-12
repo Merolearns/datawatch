@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Weekly digest{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Weekly digest</h1>
+  <a href="/" class="btn">Back to dashboard</a>
+</div>
+<p class="muted">
+  The last {{ digest.window_days }} days across your datasets, computed when
+  you open this page. Nothing is emailed. A delivery is an upload, API call,
+  or URL fetch with rows; scheduled re-checks do not count. Score trend is
+  the last delivery score minus the first in the window. Share links opened
+  counts distinct links whose most recent open falls in the window. The
+  sample dataset is excluded.
+</p>
+
+{% if not digest.totals.datasets %}
+<section class="panel">
+  <h2>No datasets yet</h2>
+  <p class="muted">
+    Create a dataset and run a delivery against its contract; the digest
+    fills in from there.
+  </p>
+  <p><a href="/datasets/new" class="btn btn-primary">New dataset</a></p>
+</section>
+{% else %}
+<section class="panel" aria-labelledby="digest-totals">
+  <h2 id="digest-totals">This week</h2>
+  <ul>
+    <li><strong>{{ digest.totals.deliveries }}</strong> deliveries across
+      <strong>{{ digest.totals.datasets }}</strong> datasets</li>
+    <li><strong>{{ digest.totals.late }}</strong> late,
+      <strong>{{ digest.totals.failing }}</strong> failing,
+      <strong>{{ digest.totals.healthy }}</strong> healthy,
+      <strong>{{ digest.totals.no_data }}</strong> with no data yet</li>
+    <li><strong>{{ digest.totals.alerts_fired }}</strong> alerts fired</li>
+    <li><strong>{{ digest.totals.share_links_opened }}</strong> active share links</li>
+  </ul>
+</section>
+
+<table class="table">
+  <thead>
+    <tr>
+      <th scope="col">Dataset</th>
+      <th scope="col">Status now</th>
+      <th scope="col">Deliveries</th>
+      <th scope="col">Average score</th>
+      <th scope="col">Score trend</th>
+      <th scope="col">Alerts fired</th>
+      <th scope="col">Active share links</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in digest.datasets %}
+    <tr>
+      <td><a href="/datasets/{{ row.id }}">{{ row.name }}</a></td>
+      <td>{{ row.status }}</td>
+      <td>{{ row.deliveries }}</td>
+      <td>{{ row.avg_score if row.avg_score is not none else "No deliveries" }}</td>
+      <td>
+        {% if row.trend is none %}Not enough deliveries
+        {% elif row.trend > 0 %}+{{ row.trend }}
+        {% else %}{{ row.trend }}{% endif %}
+      </td>
+      <td>{{ row.alerts_fired }}</td>
+      <td>{{ row.share_links_opened }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

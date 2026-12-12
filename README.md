@@ -58,6 +58,14 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   dataset name, status (All, Late, Failing, No data yet, Healthy), and
   tag, with the state kept in the URL and a clear-filter action; the
   problem count always covers every dataset.
+- **Threshold suggestions and weekly digest** - with at least 5 real
+  deliveries, the dataset page suggests alert thresholds from the last 30
+  deliveries (score: 10th percentile minus 1 point; errors: 90th
+  percentile) and fills the form for review without saving. The weekly
+  digest at `/digest` summarizes the last 7 days per dataset (deliveries,
+  average score, first-to-last score trend, alerts fired, active share links,
+  current Late/Failing status); it is computed on page load and
+  nothing is emailed.
 - **Dataset tags** - short owner labels (for example one per client),
   normalized to lowercase hyphenated form, at most 10 per dataset and 32
   characters each. Tags show on the dashboard and dataset page, filter
@@ -436,7 +444,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 742 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 754 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

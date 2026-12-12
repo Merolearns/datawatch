@@ -1118,6 +1118,82 @@ def get_alert_rules(db_path, dataset_id):
         return {"score_below": row["score_below"], "errors_above": row["errors_above"]}
 
 
+def recent_deliveries(db_path, dataset_id, limit=30):
+    """Newest real deliveries (manual/API/URL runs with rows), for
+    threshold suggestions. Scheduled re-checks never count."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT score, errors, created_at FROM runs
+            WHERE dataset_id = ?
+              AND source IN ('manual', 'api', 'url')
+              AND total_rows > 0
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (dataset_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def digest_rows(db_path, user_id, since_iso):
+    """Per-dataset weekly aggregates in one bounded query.
+
+    Every fact is a correlated subquery on indexed dataset_id columns,
+    like dataset_health. A delivery is a manual/API/URL run with rows
+    created after since_iso. Share links opened counts distinct links
+    whose most recent open falls in the window (open_count itself is
+    cumulative, so individual opens in the window are not knowable).
+    """
+    delivery = """
+        r.dataset_id = d.id
+        AND r.source IN ('manual', 'api', 'url')
+        AND r.total_rows > 0
+        AND r.created_at > ?
+    """
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT
+                d.id,
+                d.name,
+                d.contract_json,
+                (SELECT COUNT(*) FROM runs r WHERE {delivery})
+                    AS deliveries,
+                (SELECT AVG(r.score) FROM runs r WHERE {delivery})
+                    AS avg_score,
+                (SELECT r.score FROM runs r WHERE {delivery}
+                 ORDER BY r.created_at ASC, r.id ASC LIMIT 1)
+                    AS first_score,
+                (SELECT r.score FROM runs r WHERE {delivery}
+                 ORDER BY r.created_at DESC, r.id DESC LIMIT 1)
+                    AS last_score,
+                (SELECT MAX(r.created_at) FROM runs r WHERE {delivery})
+                    AS last_delivery_at,
+                (SELECT COUNT(*) FROM alerts a
+                 WHERE a.dataset_id = d.id AND a.created_at > ?)
+                    AS alerts_fired,
+                (SELECT COUNT(*) FROM share_links sl
+                 JOIN runs sr ON sr.id = sl.run_id
+                 WHERE sr.dataset_id = d.id
+                   AND sl.last_opened_at IS NOT NULL
+                   AND sl.last_opened_at > ?)
+                    AS share_links_opened
+            FROM datasets d
+            WHERE d.user_id = ?
+            """,
+            (since_iso,) * 7 + (user_id,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            entry = dict(row)
+            entry["is_sample"] = _is_sample_contract_json(
+                entry.pop("contract_json")
+            )
+            result.append(entry)
+        return result
+
+
 def create_alert(db_path, dataset_id, run_id, rule, message, dedupe_key=None):
     """Returns the new alert id, or None when dedupe_key already exists."""
     with _connect(db_path) as conn:
