@@ -11,6 +11,25 @@
     {% if run.contract_version_no %}&middot; contract v{{ run.contract_version_no }}{% endif %}
   </p>
 
+  {% if is_sample %}
+  <section class="note onboarding-note" aria-labelledby="sample-run-heading">
+    <h2 id="sample-run-heading">Sample report</h2>
+    <p>
+      This report uses fictional demo bookkeeping data. Create a share link
+      below to see what a client would receive, check the alert this run
+      raised, then <a href="/datasets/new#from-file">create your own contract
+      from a good file</a>.
+    </p>
+    <div class="cta-row">
+      <a href="/alerts" class="btn">View alerts</a>
+      <form method="post" action="/datasets/{{ run.dataset_id }}/sample-delete">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn">Delete sample</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+
   <div class="score-banner">
     <span class="{% if run.errors == 0 %}score-good{% else %}score-bad{% endif %}">
       {{ "%.1f"|format(run.score) }}/100 — {% if run.errors == 0 %}Pass{% else %}Fail{% endif %}

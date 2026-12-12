@@ -528,6 +528,17 @@ def check_source_quota(db_path, dataset_id, user_id, new_text) -> None:
         )
 
 
+def _is_sample_contract(contract):
+    return isinstance(contract, dict) and contract.get("sample") is True
+
+
+def _is_sample_contract_json(contract_json):
+    try:
+        return _is_sample_contract(json.loads(contract_json))
+    except (TypeError, ValueError):
+        return False
+
+
 def _insert_dataset(
     conn,
     user_id,
@@ -558,6 +569,9 @@ def _insert_dataset(
         "UPDATE datasets SET current_contract_version_id = ? WHERE id = ?",
         (version_id, dataset_id),
     )
+    is_sample = _is_sample_contract(contract)
+    if is_sample:
+        metadata = {**metadata, "sample": True}
     _audit(
         conn,
         event_type,
@@ -569,10 +583,13 @@ def _insert_dataset(
         column_count=len(contract.get("columns", [])),
         **metadata,
     )
-    with events.isolated(conn):
-        events.contract_saved(
-            conn, user_id, dataset_id, clone=event_type == "contract_cloned"
-        )
+    if not is_sample:
+        # A sample is onboarding help, not activation. It must not take
+        # the account's first-contract milestone or inflate the funnel.
+        with events.isolated(conn):
+            events.contract_saved(
+                conn, user_id, dataset_id, clone=event_type == "contract_cloned"
+            )
     return dataset_id
 
 
@@ -625,6 +642,7 @@ def list_datasets(db_path, user_id):
                 d.id,
                 d.name,
                 d.created_at,
+                d.contract_json,
                 COUNT(r.id) AS run_count,
                 (
                     SELECT r2.score
@@ -641,7 +659,14 @@ def list_datasets(db_path, user_id):
             """,
             (user_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        datasets = []
+        for row in rows:
+            dataset = dict(row)
+            dataset["is_sample"] = _is_sample_contract_json(
+                dataset.pop("contract_json")
+            )
+            datasets.append(dataset)
+        return datasets
 
 
 def get_dataset(db_path, dataset_id):
@@ -660,6 +685,7 @@ def get_dataset(db_path, dataset_id):
             return None
         result = dict(row)
         result["contract"] = json.loads(result.pop("contract_json"))
+        result["is_sample"] = _is_sample_contract(result["contract"])
         result["pattern_blocked"] = bool(result.get("pattern_blocked", 0))
         return result
 
@@ -733,8 +759,8 @@ def save_run(
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         owner = conn.execute(
-            "SELECT user_id, current_contract_version_id FROM datasets"
-            " WHERE id = ?",
+            "SELECT user_id, current_contract_version_id, contract_json"
+            " FROM datasets WHERE id = ?",
             (dataset_id,),
         ).fetchone()
         if owner is not None:
@@ -787,8 +813,9 @@ def save_run(
         timestamp = conn.execute(
             "SELECT created_at FROM runs WHERE id=?", (run_id,)
         ).fetchone()[0]
-        with events.isolated(conn):
-            events.contract_run(conn, dataset_id, result, source, timestamp)
+        if not (owner and _is_sample_contract_json(owner["contract_json"])):
+            with events.isolated(conn):
+                events.contract_run(conn, dataset_id, result, source, timestamp)
         if on_save is not None:
             on_save(conn, run_id, result)
         return run_id
@@ -1042,13 +1069,21 @@ def create_alert(db_path, dataset_id, run_id, rule, message, dedupe_key=None):
             if dedupe_key is None:
                 raise
             return None
-        with events.isolated(conn):
-            events.record(
-                conn,
-                "alert_fired",
-                {"rule_kind": rule if rule in events.ENUMS["rule_kind"] else "other"},
-                dataset_id=dataset_id,
-            )
+        dataset = conn.execute(
+            "SELECT contract_json FROM datasets WHERE id = ?", (dataset_id,)
+        ).fetchone()
+        if not (dataset and _is_sample_contract_json(dataset["contract_json"])):
+            with events.isolated(conn):
+                events.record(
+                    conn,
+                    "alert_fired",
+                    {
+                        "rule_kind": rule
+                        if rule in events.ENUMS["rule_kind"]
+                        else "other"
+                    },
+                    dataset_id=dataset_id,
+                )
         return cur.lastrowid
 
 
@@ -1161,7 +1196,14 @@ def update_dataset_contract(
             " current_contract_version_id = ? WHERE id = ?",
             (name, contract_json, version_id, dataset_id),
         )
-        old_columns = json.loads(row["contract_json"]).get("columns", [])
+        old_contract = json.loads(row["contract_json"])
+        old_columns = old_contract.get("columns", [])
+        converted_from_sample = _is_sample_contract(
+            old_contract
+        ) and not _is_sample_contract(contract)
+        audit_metadata = _column_diff(old_columns, contract.get("columns", []))
+        if converted_from_sample:
+            audit_metadata["converted_from_sample"] = True
         _audit(
             conn,
             "contract_edited",
@@ -1172,8 +1214,13 @@ def update_dataset_contract(
             previous_version_no=prev_no,
             new_version_no=new_no,
             name_changed=name != row["name"],
-            **_column_diff(old_columns, contract.get("columns", [])),
+            **audit_metadata,
         )
+        if converted_from_sample:
+            # Editing the sample into a real contract is the activation
+            # point that sample creation deliberately did not count.
+            with events.isolated(conn):
+                events.contract_saved(conn, user_id, dataset_id)
         return new_no
 
 
@@ -1222,6 +1269,7 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
             return None
         name = (new_name or "").strip() or f"Copy of {row['name']}"[:engine.MAX_NAME]
         contract = json.loads(row["contract_json"])
+        contract.pop("sample", None)
         contract["name"] = name
         return _insert_dataset(
             conn,
@@ -1811,9 +1859,11 @@ def create_share_link(db_path, run_id, raw_token, expires_at) -> int:
         )
         with events.isolated(conn):
             row = conn.execute(
-                "SELECT dataset_id FROM runs WHERE id=?", (run_id,)
+                "SELECT r.dataset_id, d.contract_json FROM runs r"
+                " JOIN datasets d ON d.id = r.dataset_id WHERE r.id=?",
+                (run_id,),
             ).fetchone()
-            if row:
+            if row and not _is_sample_contract_json(row["contract_json"]):
                 days = round(
                     (
                         datetime.fromisoformat(expires_at)
@@ -1872,22 +1922,28 @@ def record_share_open(db_path, link_id):
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT s.open_count,r.dataset_id,d.user_id FROM share_links s JOIN runs r ON r.id=s.run_id JOIN datasets d ON d.id=r.dataset_id WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>?",
+            "SELECT s.open_count,r.dataset_id,d.user_id,d.contract_json"
+            " FROM share_links s JOIN runs r ON r.id=s.run_id"
+            " JOIN datasets d ON d.id=r.dataset_id"
+            " WHERE s.id=? AND s.revoked_at IS NULL AND s.expires_at>?",
             (link_id, _utc_now()),
         ).fetchone()
         if row is None:
             return
         viewer = events.context.get().get("viewer_user_id")
-        with events.isolated(conn):
-            events.record(
-                conn,
-                "share_link_opened",
-                {
-                    "open_kind": "first" if row["open_count"] == 0 else "repeat",
-                    "viewer_kind": "owner" if viewer == row["user_id"] else "non_owner",
-                },
-                dataset_id=row["dataset_id"],
-            )
+        if not _is_sample_contract_json(row["contract_json"]):
+            with events.isolated(conn):
+                events.record(
+                    conn,
+                    "share_link_opened",
+                    {
+                        "open_kind": "first" if row["open_count"] == 0 else "repeat",
+                        "viewer_kind": "owner"
+                        if viewer == row["user_id"]
+                        else "non_owner",
+                    },
+                    dataset_id=row["dataset_id"],
+                )
         conn.execute(
             "UPDATE share_links SET open_count = open_count + 1, last_opened_at = ?"
             " WHERE id = ?",

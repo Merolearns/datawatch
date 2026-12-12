@@ -461,6 +461,41 @@ a.card:hover {
   border-radius: 0.375rem;
 }
 
+.onboarding-panel {
+  margin-bottom: 2rem;
+}
+
+.onboarding-panel .steps {
+  margin-bottom: 1.25rem;
+}
+
+.onboarding-note,
+.draft-panel {
+  margin-bottom: 1.5rem;
+}
+
+.onboarding-note h2,
+.draft-panel h2 {
+  margin-top: 0;
+  font-size: 1.125rem;
+}
+
+.empty-state {
+  background: #171e28;
+  border: 1px dashed #26303d;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.empty-state p {
+  margin-top: 0;
+}
+
+.empty-state p:last-child {
+  margin-bottom: 0;
+}
+
 .plain-list {
   list-style: none;
   padding: 0;

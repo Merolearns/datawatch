@@ -34,6 +34,7 @@ import engine
 import events
 import mailer
 import monitor
+import onboarding
 import recurring
 import store
 import trust
@@ -158,6 +159,54 @@ def _parse_contract_form(form):
     return contract, None
 
 
+def _builder_prefill(form):
+    """Rebuild builder rows from a rejected form so edits are not lost."""
+    names = form.getlist("col_name")[:engine.MAX_COLUMNS]
+    types = form.getlist("col_type")
+    requireds = form.getlist("col_required")
+    uniques = form.getlist("col_unique")
+    mins = form.getlist("col_min")
+    maxs = form.getlist("col_max")
+    patterns = form.getlist("col_pattern")
+    alloweds = form.getlist("col_allowed")
+    columns = []
+    for i, name in enumerate(names):
+        col_type = types[i].strip() if i < len(types) else "string"
+        if col_type not in engine.TYPES:
+            col_type = "string"
+        allowed = []
+        if i < len(alloweds):
+            allowed = [
+                value.strip()
+                for value in alloweds[i][:engine.MAX_ALLOWED_TEXT].split(",")
+                if value.strip()
+            ][:engine.MAX_ALLOWED]
+        columns.append(
+            {
+                "name": name[:engine.MAX_COLUMN_NAME],
+                "type": col_type,
+                "required": i < len(requireds) and requireds[i] == "yes",
+                "unique": i < len(uniques) and uniques[i] == "yes",
+                "min": mins[i][:engine.MAX_LIMIT] if i < len(mins) else "",
+                "max": maxs[i][:engine.MAX_LIMIT] if i < len(maxs) else "",
+                "pattern": patterns[i][:500] if i < len(patterns) else "",
+                "allowed": allowed or None,
+            }
+        )
+    return columns or [
+        {
+            "name": "",
+            "type": "string",
+            "required": False,
+            "unique": False,
+            "min": "",
+            "max": "",
+            "pattern": "",
+            "allowed": None,
+        }
+    ]
+
+
 def login_required(view):
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
@@ -257,6 +306,13 @@ def _measurement_hooks(app):
             user = store.get_user_by_id(app.config["DB_PATH"], session["user_id"])
             ctx["source"] = user["measurement_source"] if user else "organic"
         if request.endpoint == "dataset_new":
+            ctx["origin"] = (
+                "inferred"
+                if request.method == "POST"
+                and request.form.get("contract_origin") == "inferred"
+                else "manual"
+            )
+        if request.endpoint == "dataset_edit":
             ctx["origin"] = "manual"
         if request.endpoint == "checker.save" or (
             request.endpoint in ("register", "login")
@@ -603,21 +659,93 @@ def create_app(db_path=None):
             return jsonify({"status": "error", "error": str(e)}), 503
         return jsonify({"status": "ok"})
 
-    @app.route("/")
-    def dashboard():
-        if not session.get("user_id"):
-            return checker.landing()
+    def _render_dashboard(error=None, status=200):
         datasets = store.list_datasets(db_path, session["user_id"])
         recent_runs = store.latest_runs(db_path, session["user_id"])
         alerts = store.list_alerts(db_path, session["user_id"], limit=50)
         recent_alerts = [a for a in alerts if not a["acknowledged"]][:5]
+        sample_dataset = next(
+            (dataset for dataset in datasets if dataset.get("is_sample")), None
+        )
+        sample_run = None
+        if sample_dataset:
+            sample_run = next(
+                (
+                    run
+                    for run in recent_runs
+                    if run["dataset_id"] == sample_dataset["id"]
+                ),
+                None,
+            )
         return render_template(
             "dashboard.html",
             datasets=datasets,
             recent_runs=recent_runs,
             unread_alerts=store.unread_alert_count(db_path, session["user_id"]),
             recent_alerts=recent_alerts,
-        )
+            sample_dataset=sample_dataset,
+            sample_run=sample_run,
+            first_dataset=datasets[0] if datasets else None,
+            error=error,
+        ), status
+
+    @app.route("/")
+    def dashboard():
+        if not session.get("user_id"):
+            return checker.landing()
+        return _render_dashboard()
+
+    @app.post("/datasets/sample")
+    @login_required
+    def dataset_sample():
+        now = time.time()
+        recent = [
+            hit
+            for hit in session.get("sample_creation_times", [])
+            if isinstance(hit, (int, float)) and hit > now - 3600
+        ]
+        if (
+            onboarding.find_sample_dataset(db_path, session["user_id"]) is None
+            and len(recent) >= app.config.get("SAMPLE_CREATION_RATE_LIMIT", 5)
+        ):
+            return _render_dashboard(
+                "The sample has been created several times this hour. "
+                "Try again later, or start from a good file.",
+                429,
+            )
+        try:
+            dataset_id, run_id, created, result = onboarding.create_sample_dataset(
+                db_path, session["user_id"]
+            )
+        except engine.ValidationBusy as exc:
+            return _render_dashboard(str(exc), 429)
+        except (ValueError, csv.Error) as exc:
+            return _render_dashboard(str(exc), 400)
+        if created:
+            session["sample_creation_times"] = recent + [now]
+        if created and result is not None:
+            measurement_emit(
+                "sample_dataset_created",
+                events.result_properties(result),
+                dataset_id=dataset_id,
+            )
+        if run_id is not None:
+            return redirect(url_for("run_detail", run_id=run_id))
+        return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+    @app.post("/datasets/<int:dataset_id>/sample-delete")
+    @login_required
+    def dataset_sample_delete(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if (
+            dataset is None
+            or dataset["user_id"] != session["user_id"]
+            or not onboarding.is_sample_dataset(dataset)
+        ):
+            abort(404)
+        if not store.delete_dataset(db_path, dataset_id, session["user_id"]):
+            abort(404)
+        return redirect(url_for("dashboard"))
 
     signup_lock = threading.Lock()
     signup_gate = app.extensions["signup_gate"] = {"active": 0, "times": deque()}
@@ -738,32 +866,150 @@ def create_app(db_path=None):
         session.clear()
         return redirect(url_for("login"))
 
+    def _render_dataset_new(
+        error=None,
+        prefill=None,
+        dataset_name="orders",
+        draft=None,
+        contract_origin="manual",
+        inference_name="",
+        inference_text="",
+        status=200,
+    ):
+        return render_template(
+            "dataset_new.html",
+            error=error,
+            prefill=prefill or ORDERS_CONTRACT["columns"],
+            dataset_name=dataset_name,
+            draft=draft,
+            contract_origin=contract_origin,
+            inference_name=inference_name,
+            inference_text=inference_text,
+        ), status
+
+    @app.post("/datasets/new/infer")
+    @login_required
+    def dataset_infer():
+        inference_name = request.form.get("inference_name", "").strip()
+        inference_text = request.form.get("inference_text", "")
+        uploaded = request.files.get("inference_file")
+        has_upload = bool(uploaded and uploaded.filename)
+        has_paste = bool(inference_text.strip())
+        preserved_text = (
+            inference_text if len(inference_text) <= 20_000 else ""
+        )
+        if has_upload == has_paste:
+            return _render_dataset_new(
+                error="Upload one CSV or XLSX file, or paste CSV text.",
+                inference_name=inference_name[:engine.MAX_NAME],
+                inference_text=preserved_text,
+                status=400,
+            )
+        if (
+            len(store.list_datasets(db_path, session["user_id"]))
+            >= store.MAX_DATASETS_PER_ACCOUNT
+        ):
+            return _render_dataset_new(
+                error=(
+                    "Dataset limit reached "
+                    f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                    "beta). Delete a dataset you no longer need, then try "
+                    "again."
+                ),
+                inference_name=inference_name[:engine.MAX_NAME],
+                inference_text=preserved_text,
+                status=400,
+            )
+        now = time.time()
+        recent = [
+            hit
+            for hit in session.get("inference_times", [])
+            if isinstance(hit, (int, float)) and hit > now - 3600
+        ]
+        if len(recent) >= app.config.get("INFERENCE_RATE_LIMIT", 20):
+            return _render_dataset_new(
+                error=(
+                    "You have inferred a lot of drafts this hour. "
+                    "Wait a while, then try again."
+                ),
+                inference_name=inference_name[:engine.MAX_NAME],
+                inference_text=preserved_text,
+                status=429,
+            )
+        session["inference_times"] = recent + [now]
+        try:
+            if has_upload:
+                contract, draft = onboarding.infer_from_upload(
+                    uploaded.filename,
+                    uploaded.read(),
+                    inference_name or None,
+                )
+            else:
+                contract, draft = onboarding.infer_from_paste(
+                    inference_text,
+                    inference_name or None,
+                )
+        except engine.ValidationBusy as exc:
+            return _render_dataset_new(
+                error=str(exc),
+                inference_name=inference_name[:engine.MAX_NAME],
+                inference_text=preserved_text,
+                status=429,
+            )
+        except (ValueError, csv.Error) as exc:
+            return _render_dataset_new(
+                error=str(exc),
+                inference_name=inference_name[:engine.MAX_NAME],
+                inference_text=preserved_text,
+                status=400,
+            )
+        measurement_emit(
+            "contract_draft_inferred",
+            {
+                "file_type": draft["file_type"],
+                "row_bucket": events.rows_bucket(draft["rows"]),
+                "column_count_bucket": events.columns_bucket(
+                    draft["columns"]
+                ),
+            },
+        )
+        return _render_dataset_new(
+            prefill=contract["columns"],
+            dataset_name=contract["name"],
+            draft=draft,
+            contract_origin="inferred",
+        )
+
     @app.route("/datasets/new", methods=["GET", "POST"])
     @login_required
     def dataset_new():
         if request.method == "GET":
-            return render_template(
-                "dataset_new.html",
-                error=None,
-                prefill=ORDERS_CONTRACT["columns"],
-                dataset_name="orders",
-            )
+            return _render_dataset_new()
 
+        contract_origin = (
+            "inferred"
+            if request.form.get("contract_origin") == "inferred"
+            else "manual"
+        )
         contract, error = _parse_contract_form(request.form)
+        dataset_name = (
+            request.form.get("dataset_name", "").strip()[:engine.MAX_NAME]
+            or "orders"
+        )
         if error:
-            return render_template(
-                "dataset_new.html",
+            return _render_dataset_new(
                 error=error,
-                prefill=ORDERS_CONTRACT["columns"],
-                dataset_name=request.form.get("dataset_name", "").strip()[:engine.MAX_NAME] or "orders",
+                prefill=_builder_prefill(request.form),
+                dataset_name=dataset_name,
+                contract_origin=contract_origin,
             )
 
         if not contract["columns"]:
-            return render_template(
-                "dataset_new.html",
+            return _render_dataset_new(
                 error="A dataset needs at least one column.",
-                prefill=ORDERS_CONTRACT["columns"],
-                dataset_name=request.form.get("dataset_name", "").strip()[:engine.MAX_NAME] or "orders",
+                prefill=_builder_prefill(request.form),
+                dataset_name=dataset_name,
+                contract_origin=contract_origin,
             )
 
         try:
@@ -771,12 +1017,13 @@ def create_app(db_path=None):
                 db_path, session["user_id"], contract["name"], contract
             )
         except store.QuotaExceeded as exc:
-            return render_template(
-                "dataset_new.html",
+            return _render_dataset_new(
                 error=str(exc),
                 prefill=contract["columns"],
                 dataset_name=contract["name"],
-            ), 400
+                contract_origin=contract_origin,
+                status=400,
+            )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     def _render_dataset(dataset, error=None):
@@ -967,7 +1214,13 @@ def create_app(db_path=None):
     @login_required
     def alerts():
         user_alerts = store.list_alerts(db_path, session["user_id"])
-        return render_template("alerts.html", alerts=user_alerts)
+        datasets = store.list_datasets(db_path, session["user_id"])
+        return render_template(
+            "alerts.html",
+            alerts=user_alerts,
+            has_datasets=bool(datasets),
+            first_dataset=datasets[0] if datasets else None,
+        )
 
     @app.route("/alerts/<int:alert_id>/acknowledge", methods=["POST"])
     @login_required
@@ -993,6 +1246,7 @@ def create_app(db_path=None):
             show_truncated=(run["violations_total"] > 200),
             new_share_url=new_share_url,
             diff=engine.run_diff(run, previous),
+            is_sample=bool(dataset.get("is_sample")),
         )
 
     @app.route("/runs/<int:run_id>/export")

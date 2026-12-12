@@ -45,6 +45,24 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">No alerts yet.</p>
+<div class="empty-state">
+  <p><strong>No alerts yet.</strong></p>
+  <p class="muted">
+    Alerts appear when a run breaks a score, error-count, row-count, or
+    freshness rule. Acknowledge an alert to clear it from the unread count.
+  </p>
+  {% if has_datasets and first_dataset %}
+  <p><a href="/datasets/{{ first_dataset.id }}#alert-rules" class="btn">Set alert rules</a></p>
+  {% else %}
+  <div class="cta-row">
+    <form method="post" action="/datasets/sample">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary">Try the sample bookkeeping file</button>
+    </form>
+    <a href="/datasets/new#from-file" class="btn">Start from a good file</a>
+  </div>
+  <p class="muted">The fictional sample creates one alert so you can see the loop.</p>
+  {% endif %}
+</div>
 {% endif %}
 {% endblock %}

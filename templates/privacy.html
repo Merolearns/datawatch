@@ -13,6 +13,8 @@
 <ul>
   <li>Rows you upload to the free checker are processed to build the response you see and are not stored on our server.</li>
   <li>If you choose to save the checked contract before you have an account, the contract (column rules, not your rows) is held for up to 30 minutes waiting for you to sign up or log in, then discarded.</li>
+  <li>When you start a contract from a good file inside your account, the rows are parsed in memory to draft column rules and are not stored. Nothing is saved until you review the draft and confirm it. Saving stores the contract, including column names and any allowed values you keep.</li>
+  <li>The optional sample bookkeeping dataset uses fictional demo data. Its dataset, run (including the fictional rows as the run source), and alert are stored in your account until you delete the sample or the account, subject to the stored-source retention limits below.</li>
 </ul>
 
 <h2>What we store for accounts</h2>
@@ -46,7 +48,7 @@
 
 <h2>First-party measurement</h2>
 <p>On public checker, template, signup, login, and share pages, we keep a random measurement ID inside the existing session cookie. We store only its SHA-256 hash in measurement events. We do not add a second cookie or use third-party analytics.</p>
-<p>Events record page views, checks, download clicks (sent as a same-origin measurement beacon from the result page), signup, contract saves and runs, repeat deliveries, share-link creation and opens (classified only as owner or non-owner session), alerts, and recorded pilot milestones. Row counts, violation counts, scores, delivery indexes, and elapsed days use buckets. Events may include account and contract IDs, product template slugs, a broad referrer class, and an allowlisted campaign source. Accounts are tagged organic or pilot so concierge activity can be reported separately.</p>
+<p>Events record page views, checks, download clicks (sent as a same-origin measurement beacon from the result page), signup, inferred contract drafts, sample dataset creation, contract saves and runs, repeat deliveries, share-link creation and opens (classified only as owner or non-owner session), alerts, and recorded pilot milestones. Row counts, column counts, violation counts, scores, delivery indexes, and elapsed days use buckets. Sample activity is recorded only as sample creation; sample contracts, runs, alerts, and share links do not count as contract saves, deliveries, alerts, or forwarded reports. Events may include account and contract IDs, product template slugs, a broad referrer class, and an allowlisted campaign source. Accounts are tagged organic or pilot so concierge activity can be reported separately.</p>
 <p>Measurement events never store file names, header names, cell values, violation messages, usernames, emails, raw referrer URLs, raw share tokens, API keys, or source and webhook URLs. Pilot labels, check-in notes, hand-fixes, stated prices, and paid pilot amounts are separate internal records entered by an administrator. Prices and paid amounts are not a billing system.</p>
 <p>Raw measurement events are pruned after 13 calendar months. We retain weekly aggregates and recorded weekly decisions indefinitely. Dataset deletion removes the contract link from its measurement history. Account deletion anonymizes the account's events, including linked activity before signup, and removes the account link, label, notes, and hand-fix text from its pilot record. Anonymous aggregate history and pilot stage and price totals remain.</p>
 

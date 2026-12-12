@@ -40,6 +40,7 @@ ENUMS = {
     "signup_source": ("checker_save", "direct", "template_page", "unknown"),
     "origin": ("template", "inferred", "manual", "clone", "checker_save", "unknown"),
     "contract_count_bucket": ("1", "2", "3", "4-5", "6-10", "11+"),
+    "column_count_bucket": ("1", "2-5", "6-10", "11-25", "26-50", "51-100"),
     "run_source": ("manual", "scheduled", "api", "fetch", "other"),
     "expiry_days": ("1", "7", "30", "90", "other"),
     "open_kind": ("first", "repeat"),
@@ -73,6 +74,16 @@ SCHEMA = {
         "contract_count_bucket",
     ),
     "second_contract_created": ("origin", "template_slug", "days_from_first_bucket"),
+    "contract_draft_inferred": (
+        "file_type",
+        "row_bucket",
+        "column_count_bucket",
+    ),
+    "sample_dataset_created": (
+        "row_bucket",
+        "violation_bucket",
+        "score_bucket",
+    ),
     "contract_run": (
         "run_source",
         "delivery_index_bucket",
@@ -239,6 +250,14 @@ def score_bucket(n):
 
 def delivery_bucket(n):
     return bucket(n, [0, 1, 2, 3, 5, 10], BUCKETS["delivery_index_bucket"])
+
+
+def columns_bucket(n):
+    return bucket(
+        n,
+        [1, 5, 10, 25, 50],
+        ENUMS["column_count_bucket"],
+    )
 
 
 def amount_bucket(cents):
@@ -865,6 +884,8 @@ def report(conn, week=None, save_snapshot=False):
         ("checker runs", "checker_run_completed"),
         ("signups", "signup_completed"),
         ("first contracts", "contract_saved"),
+        ("inferred contract drafts", "contract_draft_inferred"),
+        ("sample datasets", "sample_dataset_created"),
     ]
     headline_types = {typ for _label, typ in headlines}
     # One pass over each period. Price and paid headlines count distinct

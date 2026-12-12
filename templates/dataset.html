@@ -3,9 +3,28 @@
 {% block title %}{{ dataset.name }}{% endblock %}
 
 {% block content %}
-<h1>{{ dataset.name }}</h1>
+<h1>{{ dataset.name }}{% if dataset.is_sample %} <span class="badge">Sample</span>{% endif %}</h1>
 <p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }} &middot; current contract version {{ dataset.current_contract_version_no }}</p>
 <p><a href="/">Back to dashboard</a></p>
+
+{% if dataset.is_sample %}
+<section class="note onboarding-note" aria-labelledby="sample-dataset-heading">
+  <h2 id="sample-dataset-heading">Fictional sample data</h2>
+  <p>
+    This dataset, its run, and its alert use demo bookkeeping data only.
+    {% if runs %}
+    Open the <a href="/runs/{{ runs[0].id }}">latest sample report</a> to see
+    the fix list and create a share link.
+    {% endif %}
+    When you are ready, <a href="/datasets/new#from-file">create your own
+    contract from a good file</a>.
+  </p>
+  <form method="post" action="/datasets/{{ dataset.id }}/sample-delete">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn">Delete sample</button>
+  </form>
+</section>
+{% endif %}
 
 {% if dataset.pattern_blocked %}
 <p class="error" role="alert">This dataset is blocked from scheduled runs because a pattern tripped the safety guard. Edit the contract to use a simpler pattern, then run a fresh check that passes. Editing alone does not lift the block.</p>
@@ -78,7 +97,7 @@
   <p class="muted">Copies the current contract and any pattern block. Runs, schedules, alert rules, and the stored file are not copied. Edit a blocked clone and run a fresh passing check to unblock it.</p>
 </form>
 
-<h2>Run a check</h2>
+<h2 id="run-check">Run a check</h2>
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}
@@ -142,7 +161,7 @@
 
 {% include "_recurring_settings.html" %}
 
-<h2>Alert rules</h2>
+<h2 id="alert-rules">Alert rules</h2>
 <p class="muted">When a run breaks a rule, an alert appears on the Alerts page. Leave a field blank to turn that rule off.</p>
 <form method="post" action="/datasets/{{ dataset.id }}/alert-rules">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -183,7 +202,10 @@
 {% if trend_svg %}
 {{ trend_svg | safe }}
 {% else %}
-<p class="muted">No runs yet — run your first check to see the trend.</p>
+<div class="empty-state">
+  <p><strong>No runs yet.</strong></p>
+  <p class="muted">The score trend appears after the first check. <a href="#run-check">Run a file against this contract</a> to create the first report.</p>
+</div>
 {% endif %}
 
 <h2>Run history</h2>
@@ -213,6 +235,9 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">No runs yet.</p>
+<div class="empty-state">
+  <p><strong>No run history yet.</strong></p>
+  <p class="muted">Each delivery you check will appear here with its score and error count. <a href="#run-check">Run the first delivery</a>, then share its fix list or set alert rules for the next one.</p>
+</div>
 {% endif %}
 {% endblock %}

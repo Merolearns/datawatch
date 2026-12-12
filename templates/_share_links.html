@@ -25,6 +25,16 @@
     </select>
     <button type="submit" class="btn btn-primary">Create share link</button>
   </form>
+  {% if not sv.links %}
+  <div class="empty-state">
+    <p><strong>No share links yet.</strong></p>
+    <p class="muted">
+      Create a link above to send this fix list to the person who can fix
+      the file. They do not need an account. The link expires on the date
+      you choose and can be revoked here at any time.
+    </p>
+  </div>
+  {% endif %}
   {% if sv.links %}
   <table class="table">
     <caption class="sr-only">Share links for this run</caption>

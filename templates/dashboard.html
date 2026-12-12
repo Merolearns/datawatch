@@ -8,6 +8,63 @@
     <a href="/datasets/new" class="btn btn-primary">New dataset</a>
   </div>
 
+  {% if error %}
+  <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  {% if not datasets %}
+  <section class="panel onboarding-panel" aria-labelledby="start-heading">
+    <h2 id="start-heading">Start with one recurring file</h2>
+    <ol class="steps">
+      <li>
+        <strong>Check a file free.</strong>
+        Use the <a href="/check">free checker</a> with no account, or
+        <a href="/datasets/new#from-file">start from a good file</a> here.
+      </li>
+      <li>
+        <strong>Save the contract.</strong>
+        Review the inferred draft, change any rule that does not fit, and
+        save only when it matches what the file should contain.
+      </li>
+      <li>
+        <strong>Schedule or share.</strong>
+        Run each delivery against the contract, schedule re-checks or a
+        source URL, and share the fix list with the person who can fix it.
+      </li>
+    </ol>
+    <div class="cta-row">
+      <form method="post" action="/datasets/sample">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary">Try the sample bookkeeping file</button>
+      </form>
+      <a href="/datasets/new#from-file" class="btn">Start from a good file</a>
+      <a href="/check" class="btn">Use the free checker</a>
+    </div>
+    <p class="muted">
+      The sample uses fictional demo data. It creates a labeled sample
+      dataset, runs it once, and raises an alert so you can see the report,
+      alert, and share-link loop. Delete it in one click when you are done.
+    </p>
+  </section>
+  {% elif sample_dataset %}
+  <section class="note onboarding-note" aria-labelledby="sample-heading">
+    <h2 id="sample-heading">Sample dataset</h2>
+    <p>
+      <strong>{{ sample_dataset.name }}</strong> uses fictional demo data.
+      {% if sample_run %}
+      Open the <a href="/runs/{{ sample_run.id }}">sample report</a> to create
+      a share link, then check the alert it raised.
+      {% endif %}
+      When you are ready, <a href="/datasets/new#from-file">create your own
+      contract from a good file</a>.
+    </p>
+    <form method="post" action="/datasets/{{ sample_dataset.id }}/sample-delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn">Delete sample</button>
+    </form>
+  </section>
+  {% endif %}
+
   {% if datasets %}
     <table class="table">
       <thead>
@@ -16,12 +73,16 @@
           <th scope="col">Runs</th>
           <th scope="col">Last score</th>
           <th scope="col">Created</th>
+          <th scope="col"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
         {% for ds in datasets %}
           <tr>
-            <td><a href="/datasets/{{ ds.id }}">{{ ds.name }}</a></td>
+            <td>
+              <a href="/datasets/{{ ds.id }}">{{ ds.name }}</a>
+              {% if ds.is_sample %}<span class="badge">Sample</span>{% endif %}
+            </td>
             <td>{{ ds.run_count }}</td>
             <td>
               {% if ds.last_score is not none %}
@@ -37,12 +98,18 @@
               {% endif %}
             </td>
             <td>{{ ds.created_at[:16]|replace('T', ' ') }}</td>
+            <td>
+              {% if ds.is_sample %}
+              <form method="post" action="/datasets/{{ ds.id }}/sample-delete">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-small">Delete sample</button>
+              </form>
+              {% endif %}
+            </td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
-  {% else %}
-    <p class="muted">No datasets yet. Create your first contract to start checking a dataset.</p>
   {% endif %}
 
   <h2>Recent runs</h2>
@@ -73,11 +140,23 @@
       </tbody>
     </table>
   {% else %}
-    <p class="muted">No runs yet.</p>
+    <div class="empty-state">
+      <p><strong>No runs yet.</strong></p>
+      <p class="muted">
+        A run checks one delivery against a saved contract and produces the
+        score, row-level fix list, and shareable report.
+        {% if first_dataset %}
+        <a href="/datasets/{{ first_dataset.id }}#run-check">Run your first check</a>
+        on {{ first_dataset.name }}.
+        {% else %}
+        Try the sample above, or save a contract from a good file first.
+        {% endif %}
+      </p>
+    </div>
   {% endif %}
 
-  {% if recent_alerts %}
   <h2>Recent alerts</h2>
+  {% if recent_alerts %}
   <table class="table">
     <thead>
       <tr>
@@ -103,5 +182,19 @@
     </tbody>
   </table>
   <p><a href="/alerts">View all alerts{% if unread_alerts %} ({{ unread_alerts }} unread){% endif %}</a></p>
+  {% else %}
+  <div class="empty-state">
+    <p><strong>No alerts yet.</strong></p>
+    <p class="muted">
+      Alerts appear here when a run breaks a score, error-count, row-count,
+      or freshness rule.
+      {% if first_dataset %}
+      <a href="/datasets/{{ first_dataset.id }}#alert-rules">Set alert rules</a>
+      on {{ first_dataset.name }}, then run a check.
+      {% else %}
+      The sample dataset creates one alert so you can see how they work.
+      {% endif %}
+    </p>
+  </div>
   {% endif %}
 {% endblock %}

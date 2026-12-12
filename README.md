@@ -17,6 +17,12 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
   regex pattern, and allowed values. Duplicate column names, bad numbers,
   and invalid regexes are rejected in the form.
+- **Onboarding** - a new account gets a three-step guided start, a clearly
+  labeled fictional sample bookkeeping dataset with a first run and alert,
+  and a start-from-a-good-file flow. Uploaded or pasted sample rows are
+  parsed in memory and not stored; conservative inference drafts types and
+  rules in the builder, and nothing is saved until the user reviews and
+  confirms the contract. The sample can be deleted in one click.
 - **Validation engine** — checks every row against the contract: required
   values, types, ranges, patterns, allowed values, uniqueness, and missing
   columns. Every violation names its row, column, rule, and offending value.
@@ -92,8 +98,9 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open http://127.0.0.1:5001, sign up, create a dataset (the builder comes
-prefilled with the orders contract), and run the dirty sample.
+Open http://127.0.0.1:5001, sign up, then try the sample bookkeeping
+dataset, start a contract from a good file, or use the builder prefilled
+with the orders contract.
 
 ## Deployment
 
@@ -367,7 +374,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 564 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 581 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -392,7 +399,10 @@ drill, and scheduler quota and busy-gate behavior), email plumbing
 lifecycle and rate caps, enumeration-safe reset, session invalidation,
 and opt-in email alerts with single-send claiming), and XLSX on every
 delivery path plus run diffs (upload, ingest, and URL fetch parsing
-caps, corrupt-workbook refusal, and diff math on run pairs).
+caps, corrupt-workbook refusal, and diff math on run pairs), and
+onboarding (guided first run, sample lifecycle and measurement exclusion,
+conservative contract inference, authenticated parsing caps, preserved
+builder edits, and empty states).
 
 ## Project layout
 
@@ -402,6 +412,7 @@ edge.py           HTTPS redirect, security headers, error pages, favicon
 engine.py         contract validation, CSV/XLSX parsing, run diff
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread
+onboarding.py     sample dataset and conservative contract-from-sample drafts
 mailer.py         email transport interface (log default, Resend ready)
 store.py          SQLite persistence (datasets, versions, runs, violations, schedules, alerts, audit log)
 trust.py          contract edit/clone/delete, retention, account, and legal routes
@@ -429,10 +440,13 @@ cookie is added. Health, static, API, and scheduler requests do not create an
 anonymous ID. Account events use the account's organic/pilot source snapshot.
 
 Events cover checker views, successful and failed checks, actual download
-click beacons, successful signup, saved contracts, second contracts, contract
-runs, repeat-3, share creation and opens, inserted alerts, pilot stage changes,
-stated prices, and recorded pilot payments. Counts, scores, delivery indexes,
-and elapsed days are bucketed in events. Properties cannot include file or
+click beacons, successful signup, inferred contract drafts, sample dataset
+creation, saved contracts, second contracts, contract runs, repeat-3, share
+creation and opens, inserted alerts, pilot stage changes, stated prices, and
+recorded pilot payments. Sample contracts, runs, alerts, and share links do
+not count as activation, deliveries, alerts, or forwarded reports. Counts,
+scores, delivery indexes, and elapsed days are bucketed in events. Properties
+cannot include file or
 header names, cell values, violation messages, usernames, emails, raw referrer
 URLs, share tokens, keys, or source/webhook URLs. Campaign sources are restricted
 to `google`, `bing`, `duckduckgo`, `linkedin`, `facebook`, `twitter`, `x`,

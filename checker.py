@@ -1346,18 +1346,40 @@ def _cell(value):
     return str(value).strip()
 
 
-def _table(raw_rows):
-    """Header + padded data rows from an iterator of value lists, with caps."""
+def _table(raw_rows, authenticated=False):
+    """Header + padded data rows from an iterator of value lists, with caps.
+
+    The public checker keeps its smaller caps. Authenticated contract
+    inference uses the same caps as authenticated runs, including the
+    total-cell ceiling, so a large good file can still become a draft.
+    """
+    max_rows = engine.MAX_ROWS if authenticated else MAX_ROWS
+    max_scanned_rows = engine.MAX_SCANNED_ROWS if authenticated else MAX_SCANNED_ROWS
+    max_columns = engine.MAX_COLUMNS if authenticated else MAX_COLUMNS
+    max_text_chars = engine.MAX_TEXT if authenticated else MAX_TEXT_CHARS
+    max_cells = engine.MAX_CELLS if authenticated else None
     header = None
     rows = []
     chars = 0
+    cells = 0
     for scanned, raw in enumerate(raw_rows, 1):
-        if scanned > MAX_SCANNED_ROWS:
+        if scanned > max_scanned_rows:
+            if authenticated:
+                raise CheckError(
+                    f"This file has more than {max_scanned_rows:,} scanned "
+                    "rows, blank rows included. Remove empty rows or split "
+                    "the file."
+                )
             raise CheckError(
                 f"The free checker scans up to {MAX_SCANNED_ROWS} rows, "
                 "blank rows included. Remove empty rows or split the file."
             )
         if len(raw) > MAX_RAW_WIDTH:
+            if authenticated:
+                raise CheckError(
+                    f"Row {scanned} of the file has {len(raw)} cells; "
+                    f"DataWatch reads up to {MAX_RAW_WIDTH:,} per row."
+                )
             raise CheckError(
                 f"Row {scanned} of the file has {len(raw)} cells; the free "
                 f"checker reads up to {MAX_RAW_WIDTH} per row."
@@ -1366,7 +1388,12 @@ def _table(raw_rows):
         if any(len(value) > engine.MAX_CELL for value in values):
             raise CheckError(f"A cell can have up to {engine.MAX_CELL:,} characters.")
         chars += sum(map(len, values))
-        if chars > MAX_TEXT_CHARS:
+        if chars > max_text_chars:
+            if authenticated:
+                raise CheckError(
+                    f"The file holds more than {max_text_chars:,} characters "
+                    "of cell text, which is more than DataWatch reads."
+                )
             raise CheckError(
                 f"The file holds more than {MAX_TEXT_CHARS:,} characters of "
                 "cell text, which is more than the free checker reads."
@@ -1376,7 +1403,12 @@ def _table(raw_rows):
                 values.pop()
             if not values:
                 continue
-            if len(values) > MAX_COLUMNS:
+            if len(values) > max_columns:
+                if authenticated:
+                    raise CheckError(
+                        f"A contract can have up to {max_columns} columns; "
+                        f"this file has {len(values)}."
+                    )
                 raise CheckError(
                     f"The free checker reads up to {MAX_COLUMNS} columns; "
                     f"this file has {len(values)}."
@@ -1393,12 +1425,23 @@ def _table(raw_rows):
             continue
         if not any(values):
             continue
-        if len(rows) >= MAX_ROWS:
+        if len(rows) >= max_rows:
+            if authenticated:
+                raise CheckError(
+                    f"This file has more than {max_rows:,} data rows. "
+                    "Split it into smaller files, then try again."
+                )
             raise CheckError(
                 f"The free checker reads up to {MAX_ROWS} data rows. Sign up to "
                 "check larger files on a recurring contract."
             )
         width = len(header)
+        cells += width
+        if max_cells is not None and cells > max_cells:
+            raise CheckError(
+                f"This file has more than {max_cells:,} cells, including "
+                "missing fields. Split it into smaller files, then try again."
+            )
         if any(values[width:]):
             last = max(i for i, v in enumerate(values) if v) + 1
             raise CheckError(
@@ -1414,7 +1457,7 @@ def _table(raw_rows):
     return header, rows
 
 
-def read_csv(data):
+def read_csv(data, authenticated=False):
     if b"\x00" in data[:4096]:
         raise CheckError("That file does not look like a text CSV.")
     try:
@@ -1436,20 +1479,23 @@ def read_csv(data):
         first = sample.splitlines()[0] if sample.strip() else ""
         delimiter = max(DELIMITERS, key=first.count) if first else ","
     try:
-        header, rows = _table(csv.reader(io.StringIO(text), delimiter=delimiter))
+        header, rows = _table(
+            csv.reader(io.StringIO(text), delimiter=delimiter),
+            authenticated=authenticated,
+        )
     except csv.Error as e:  # e.g. a field over the csv module's size limit
         raise CheckError(f"Could not parse the CSV: {e}.") from None
     return header, rows, f"Encoding {encoding}, {DELIMITERS[delimiter]}-delimited"
 
 
-def read_xlsx(data):
+def read_xlsx(data, authenticated=False):
     # Shared parser with the authenticated paths (engine.xlsx_sheet):
     # decompression budget, first sheet only, read-only/data-only so
     # formulas yield cached values and macros never run. The free checker
     # then applies its own smaller table caps.
     try:
         with engine.xlsx_sheet(data) as (title, raw_rows):
-            header, rows = _table(raw_rows)
+            header, rows = _table(raw_rows, authenticated=authenticated)
     except CheckError:
         raise
     except ValueError as exc:

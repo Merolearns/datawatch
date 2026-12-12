@@ -8,20 +8,96 @@
 <p class="muted">Saving creates contract version {{ (edit_dataset.current_contract_version_no or 0) + 1 }}. Earlier versions and the runs pinned to them stay as they are. <a href="/datasets/{{ edit_dataset.id }}">Cancel</a></p>
 {% else %}
 <h1>New dataset</h1>
+<p class="muted">Start from a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
 {% endif %}
 
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}
 
+{% if not edit_dataset %}
+<section class="panel onboarding-panel" id="from-file" aria-labelledby="from-file-heading">
+  <h2 id="from-file-heading">Start from a good file</h2>
+  <p>
+    Upload or paste a file that shows the shape each delivery should have.
+    DataWatch drafts column types and rules for your review. The rows are
+    parsed in memory and are not stored. If you save the reviewed contract,
+    its column names and rules are stored.
+  </p>
+  <form method="post" action="/datasets/new/infer" enctype="multipart/form-data" class="check-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="inference_name">Dataset name (optional)</label>
+      <input type="text" id="inference_name" name="inference_name" maxlength="120" value="{{ inference_name or '' }}" placeholder="For example, Monthly bookkeeping export">
+    </div>
+    <div class="field">
+      <label for="inference_file">Good CSV or XLSX file</label>
+      <input type="file" id="inference_file" name="inference_file" accept=".csv,.xlsx">
+      <p class="muted small">XLSX uses the first sheet only. Formula cells use saved values; formulas are never calculated and macros never run.</p>
+    </div>
+    <div class="field">
+      <label for="inference_text">Or paste CSV text</label>
+      <textarea id="inference_text" name="inference_text" rows="6" placeholder="transaction_id,transaction_date,amount&#10;TXN-1001,2026-01-03,128.40">{{ inference_text or '' }}</textarea>
+    </div>
+    <button type="submit" class="btn btn-primary">Infer draft contract</button>
+  </form>
+  <p class="muted small">
+    Inference is conservative: it never invents patterns or ranges, and it
+    only suggests required, unique, or allowed-value rules when the sample
+    repeats enough evidence. A sample cannot show every valid future value,
+    so review each rule before saving.
+  </p>
+</section>
+
+{% if draft %}
+<section class="note draft-panel" aria-labelledby="draft-heading">
+  <h2 id="draft-heading">Draft contract to review</h2>
+  <p>
+    Inferred from {{ draft.rows }} data rows and {{ draft.columns }} columns
+    ({{ draft.source_info }}). The draft has {{ draft.typed_columns }} typed
+    columns, {{ draft.required_columns }} required columns,
+    {{ draft.unique_columns }} unique columns, and
+    {{ draft.allowed_columns }} columns with allowed values.
+  </p>
+  <p>
+    <strong>Nothing has been saved yet.</strong> Check especially required,
+    unique, and allowed-value rules: the sample may not include every valid
+    value a future delivery can contain. Edit or remove any rule that is too
+    strict, then save the reviewed contract.
+  </p>
+  {% if draft.rows < 3 %}
+  <p>
+    This file has fewer than 3 data rows, so types, required, and unique
+    rules were not inferred. Add those rules manually if you know them, or
+    start again with a larger good file.
+  </p>
+  {% elif draft.rows < 20 %}
+  <p>
+    This file has fewer than 20 data rows, so allowed values were not
+    inferred. Add them manually if the complete list is known, or start
+    again with a larger good file.
+  </p>
+  {% endif %}
+  <p>
+    Identifier-like columns such as IDs, SKUs, and codes stay as strings
+    unless they contain email addresses. Change the type in the builder if
+    a numeric range is the rule you actually want.
+  </p>
+</section>
+{% endif %}
+{% endif %}
+
 <form method="post" action="{{ '/datasets/%d/edit' % edit_dataset.id if edit_dataset else '/datasets/new' }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if not edit_dataset %}
+  <input type="hidden" name="contract_origin" value="{{ contract_origin or 'manual' }}">
+  {% endif %}
   <div class="field">
     <label for="dataset_name">Dataset name</label>
-    <input type="text" id="dataset_name" name="dataset_name" value="{{ dataset_name or '' }}">
+    <input type="text" id="dataset_name" name="dataset_name" maxlength="120" value="{{ dataset_name or '' }}">
   </div>
 
-  <h2>Columns</h2>
+  <h2>{% if draft %}Review columns{% else %}Columns{% endif %}</h2>
   <div id="columns">
     {% for col in prefill %}
     <div class="col-row">
@@ -81,7 +157,7 @@
   </div>
   {% endif %}
   <button type="button" id="add-col" class="btn">Add column</button>
-  <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% else %}Create dataset{% endif %}</button>
+  <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
 </form>
 
 <p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness.</p>
