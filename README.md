@@ -109,6 +109,10 @@ Environment variables:
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
 | `DATAWATCH_BASE_URL` | Canonical public origin for the sitemap, robots.txt, and canonical links, for example `https://datawatch.example`. Recommended in production. |
 | `DATAWATCH_URL_SCHEME` | Scheme used when `DATAWATCH_BASE_URL` is unset or invalid. Defaults to `https`. Public URLs ignore forwarded headers. |
+| `DATAWATCH_MAIL_TRANSPORT` | Email transport: `log` (default, records would-send lines with the recipient domain only and delivers nothing) or `resend`. Email counts as enabled only with `resend` plus the three variables below. |
+| `DATAWATCH_RESEND_API_KEY` | Resend API key, read from the environment at send time and never stored. Required for email. |
+| `DATAWATCH_MAIL_FROM` | Sender identity for email, for example `DataWatch <alerts@example.com>`. Required for email. |
+| `DATAWATCH_MAIL_SYNC` | Set to `1` to deliver email inline instead of through the bounded worker queue (tests set this). |
 | `DATAWATCH_ALLOWED_HOSTS` | Comma-separated hostnames allowed in public URLs when there is no valid `DATAWATCH_BASE_URL`. Defaults to `datawatch.40.160.149.104.nip.io,localhost,127.0.0.1`. Allowed requests keep their port. Other requests use the first non-local entry, or the first entry if all are local. |
 
 Set `DATAWATCH_SECRET` to a long random value in production; without it the
@@ -145,8 +149,9 @@ never for auth, client IP, host allowlisting, or URL building.
   it never spins.
 - **Alerts** — set rules per dataset: alert when a run's score falls below a
   number (0–100), or when its error count goes above a number. Broken rules
-  create in-app alerts (no email) with the real score or error count in the
-  message. The nav bar shows the unread count, the dashboard lists recent
+  create in-app alerts with the real score or error count in the
+  message. A dataset can also opt into email alerts to the owner's
+  verified address, once email sending is enabled (see Email below). The nav bar shows the unread count, the dashboard lists recent
   alerts, and each alert can be acknowledged on the Alerts page.
 
 Limit: scheduled checks only run while the server is running. Stop the
@@ -217,7 +222,54 @@ show URL hosts only. Saved source and webhook URLs and CSV data are
 plaintext at rest. Restrict access to the database and its backups.
 Retention removes live run source fields and does not scrub existing backups.
 Rate limits, concurrency limits, and in-flight idempotency use process-local
-state and assume the single Gunicorn worker. There is no email delivery.
+state and assume the single Gunicorn worker.
+
+## Email
+
+Email plumbing is built but sending is not enabled in production: there
+is no mail account or sending domain yet, so no verification,
+password-reset, or alert email is sent today, and the site says so
+wherever email appears. The default `log` transport records a
+structured would-send line with the recipient domain only and reports
+not delivered.
+
+What is built, ready to flip on by configuration alone:
+
+- **Optional address.** Signup and the account page accept an email
+  address. It is stored unverified, one address per account, and
+  changing it requires the current password and resets verification.
+- **Verification.** A hashed, single-use token link expires in 30
+  minutes; only the confirming POST consumes it, so mail-scanner
+  prefetch cannot burn it. Issuing a new link invalidates earlier ones,
+  and token mail is capped at five per account per purpose per hour.
+  Verification is value-locked: only password reset by email, email
+  alerts, and any future email-in require it.
+- **Password reset.** The request response is identical whether or not
+  a verified account matches the address. The reset link is hashed,
+  single-use, and expires in 30 minutes; resetting bumps the session
+  version so every other session is signed out, and invalidates all
+  outstanding email tokens. While email is disabled the reset page says
+  so and points at the GitHub issue tracker instead of pretending.
+- **Email alerts.** Each dataset can opt in to email for its new
+  score, error, row-count, and freshness alerts, sent to the owner's
+  verified address. Dedupe matches in-app alerts, and exactly one send
+  attempt is claimed per alert. Delivery is best effort through a
+  bounded queue, like webhooks.
+- **Transport.** `mailer.py` selects the transport by environment. The
+  Resend transport posts to the Resend HTTP API with the key read at
+  send time; it is never stored in the database or logs. Logs carry
+  the mail kind, recipient domain, and status or error type only, with
+  sent/failed/dropped counters. A mail failure never breaks the user
+  action that triggered it.
+- **Link safety.** Verification and reset links are built only from
+  the configured `DATAWATCH_PUBLIC_ORIGIN` (or `DATAWATCH_BASE_URL`),
+  never from request headers, and email does not count as enabled
+  until that origin is set.
+
+To enable email later: create the mail account and sending domain,
+then set `DATAWATCH_MAIL_TRANSPORT=resend`, `DATAWATCH_RESEND_API_KEY`,
+`DATAWATCH_MAIL_FROM`, and `DATAWATCH_PUBLIC_ORIGIN` in the deploy
+environment and redeploy. No code change is needed.
 
 ## Reliability, quotas, and operations runbook
 
@@ -288,7 +340,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 514 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 531 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -308,7 +360,10 @@ redirect with loopback and healthz exemptions, security headers and CSP
 nonces, custom error pages, and truthful-copy claims), and reliability
 (WAL and connection pragmas, legacy migration, aggregate quotas,
 export caps, bounded report queries, backup rotation and restore
-drill, and scheduler quota and busy-gate behavior).
+drill, and scheduler quota and busy-gate behavior), and email plumbing
+(log and faked-Resend transports, optional verified address, token
+lifecycle and rate caps, enumeration-safe reset, session invalidation,
+and opt-in email alerts with single-send claiming).
 
 ## Project layout
 
@@ -318,6 +373,7 @@ edge.py           HTTPS redirect, security headers, error pages, favicon
 engine.py         contract validation (stdlib only)
 profile.py        per-column profiling (stdlib only)
 monitor.py        shared run execution, alert checks, scheduler thread
+mailer.py         email transport interface (log default, Resend ready)
 store.py          SQLite persistence (datasets, versions, runs, violations, schedules, alerts, audit log)
 trust.py          contract edit/clone/delete, retention, account, and legal routes
 recurring.py      account page, API keys, ingest API, recurring settings, share links

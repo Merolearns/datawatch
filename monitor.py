@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import engine
+import mailer
 import netguard
 import redos
 import store
@@ -221,6 +222,7 @@ def evaluate_alerts(db_path, dataset, result, run_id):
     created.extend(_row_count_alert(db_path, dataset, result, run_id))
     for alert in created:
         dispatch_webhook(db_path, dataset, alert, run)
+        dispatch_email_alert(db_path, dataset, alert, run)
     return created
 
 
@@ -352,6 +354,58 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
         return None
 
 
+
+def dispatch_email_alert(db_path, dataset, alert, run=None):
+    """Email a new alert to the verified owner address when the dataset
+    opted in. Never raises; no-ops until a real mail transport is
+    configured (see mailer.py). Dedupe matches in-app alerts: only
+    newly created alerts reach here, freshness alerts are deduped by
+    their dedupe_key before dispatch, and claim_alert_email allows
+    exactly one send attempt per alert."""
+    try:
+        if not mailer.is_enabled():
+            return None
+        target = store.get_alert_email_target(db_path, dataset["id"])
+        if not target:
+            return None
+        if not store.claim_alert_email(db_path, alert.get("id")):
+            return None
+        lines = [
+            f"DataWatch alert for {dataset['name']}:",
+            "",
+            alert["message"],
+        ]
+        if run:
+            lines += [
+                "",
+                f"Score: {run['score']}",
+                f"Errors: {run['errors']}",
+                f"Rows: {run['total_rows']}",
+            ]
+            origin = mailer.configured_origin()
+            if origin:
+                lines += ["", f"Report: {origin}/runs/{run['id']}"]
+        lines += [
+            "",
+            "You get these because email alerts are on for this dataset.",
+            "Turn them off on the dataset page in DataWatch.",
+        ]
+        queued = mailer.dispatch(
+            target,
+            f"DataWatch alert: {dataset['name']}",
+            "\n".join(lines),
+            kind="alert",
+        )
+        if not queued:
+            store.release_alert_email(db_path, alert.get("id"))
+        return queued
+    except Exception as exc:
+        logger.warning(
+            "event=email_alert_dispatch_error error_type=%s", type(exc).__name__
+        )
+        return None
+
+
 def evaluate_freshness(db_path, now=None):
     """Alert once per local day for datasets with no delivery by their deadline."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -403,6 +457,9 @@ def evaluate_freshness(db_path, now=None):
             }
             created.append(alert)
             dispatch_webhook(
+                db_path, {"id": dataset_id, "name": setting["name"]}, alert
+            )
+            dispatch_email_alert(
                 db_path, {"id": dataset_id, "name": setting["name"]}, alert
             )
         except Exception as exc:  # one dataset must not stop the others

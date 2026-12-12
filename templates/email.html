@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+  <h1>{{ title }}</h1>
+
+  {% if error %}
+    <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  {% if mode == "message" %}
+    <p role="status">{{ message }}</p>
+    <p class="muted"><a href="/login">Log in</a> or go to your <a href="/account">account page</a>.</p>
+  {% elif mode == "verify_confirm" %}
+    <p>Confirm that this email address belongs to your DataWatch account. Verification is needed for password reset by email and email alerts.</p>
+    <form method="post" action="/verify-email/{{ token }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p><button type="submit" class="btn btn-primary">Verify my email</button></p>
+    </form>
+  {% elif mode == "reset_unavailable" %}
+    <p>Password reset by email is not enabled yet, so DataWatch cannot email you a reset link today.</p>
+    <p>If you are locked out, ask for help through the public issue tracker at <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">github.com/Merolearns/datawatch/issues</a>. Do not post your password or private data in a public issue.</p>
+    <p class="muted">If you can still log in, you can change your password on the <a href="/account">account page</a>.</p>
+  {% elif mode == "reset_request" %}
+    <p>Enter the verified email address on your account and we will send a reset link. It works once and expires in 30 minutes.</p>
+    <form method="post" action="/password-reset">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p>
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" autocomplete="email" required>
+      </p>
+      <p><button type="submit" class="btn btn-primary">Send reset link</button></p>
+    </form>
+  {% elif mode == "reset_form" %}
+    <p>Choose a new password. Resetting signs out every signed-in session.</p>
+    <form method="post" action="/password-reset/{{ token }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p>
+        <label for="new_password">New password</label>
+        <input type="password" id="new_password" name="new_password" autocomplete="new-password" minlength="8" required>
+        <span class="muted">At least 8 characters.</span>
+      </p>
+      <p>
+        <label for="confirm_password">Confirm new password</label>
+        <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" required>
+      </p>
+      <p><button type="submit" class="btn btn-primary">Reset password</button></p>
+    </form>
+  {% endif %}
+{% endblock %}

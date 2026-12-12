@@ -61,6 +61,20 @@
     </p>
   </fieldset>
 
+  <fieldset>
+    <legend>Email alerts</legend>
+    {% if rv.mail_enabled and rv.email_verified %}
+    <label class="inline"><input type="checkbox" name="email_alerts" {% if rv.email_alerts %}checked{% endif %}> Email me each new alert for this dataset (score, error, row-count, and freshness alerts) at my verified account email.</label>
+    {% else %}
+    <label class="inline"><input type="checkbox" name="email_alerts" disabled {% if rv.email_alerts %}checked{% endif %}> Email me each new alert for this dataset.</label>
+    <p class="muted small">
+      {% if not rv.mail_enabled %}Email sending is not enabled yet, so email alerts cannot be turned on. In-app and webhook alerts still work.
+      {% else %}Add and verify an email address on your <a href="/account">account page</a> first.{% endif %}
+      {% if rv.email_alerts %}Your saved opt-in is kept and takes effect once email is available.{% endif %}
+    </p>
+    {% endif %}
+  </fieldset>
+
   <p><button type="submit" class="btn btn-primary">Save recurring settings</button></p>
 </form>
 {% if rv.source_host %}

@@ -17,6 +17,37 @@
   Member since {{ user.created_at[:10] }}
 </p>
 
+<h2>Email</h2>
+{% if user.email %}
+<p>
+  Email: <strong>{{ user.email }}</strong>
+  {% if user.email_verified_at %}(verified){% else %}(not verified){% endif %}
+</p>
+{% else %}
+<p class="muted">No email address on this account. Email is optional; once verified it enables password reset by email and email alerts. Nothing else needs it.</p>
+{% endif %}
+{% if not mail_enabled %}
+<p class="muted">Email sending is not enabled yet, so verification, password reset by email, and email alerts stay off until it is. You can save an address now and verify it later.</p>
+{% elif user.email and not user.email_verified_at %}
+<form method="post" action="/account/email/resend-verification">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><button type="submit" class="btn">Resend verification email</button></p>
+</form>
+{% endif %}
+<form method="post" action="/account/email">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p>
+    <label for="account_email">{{ "Change email" if user.email else "Add email" }}</label>
+    <input type="email" id="account_email" name="email" autocomplete="email" placeholder="you@example.com">
+    <span class="muted">Leave blank and save to remove the address. Changing it resets verification.</span>
+  </p>
+  <p>
+    <label for="email_password">Current password</label>
+    <input type="password" id="email_password" name="password" autocomplete="current-password" required>
+  </p>
+  <p><button type="submit" class="btn btn-primary">Save email</button></p>
+</form>
+
 <h2>Usage</h2>
 <div class="usage-grid">
   <div class="usage-card"><span class="usage-num">{{ usage.datasets }}</span><span class="usage-label">Datasets</span></div>
@@ -111,7 +142,7 @@
 <p><a href="/account/export" class="btn">Download export (JSON)</a></p>
 
 <h2>Delete account</h2>
-<p>This permanently deletes your account and every dataset, contract version, run, violation, alert, alert rule, schedule, API key, share link, and stored file it owns. Backups may keep copies until they are overwritten or expire. See the <a href="/privacy">Privacy notice</a>.</p>
+<p>This permanently deletes your account, its email address, and every dataset, contract version, run, violation, alert, alert rule, schedule, API key, share link, and stored file it owns. Backups may keep copies until they are overwritten or expire. See the <a href="/privacy">Privacy notice</a>.</p>
 <form method="post" action="/account/delete">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>

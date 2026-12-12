@@ -19,6 +19,7 @@
 <p>When you create an account, the following is stored in a SQLite database on our VPS:</p>
 <ul>
   <li>Your username, a salted password hash, and when the account was created.</li>
+  <li>If you provide one, your email address and whether it is verified. Email is optional. Verification and password-reset links are stored only as SHA-256 token hashes, work once, and expire in 30 minutes.</li>
   <li>Your datasets, their contracts, and every contract version.</li>
   <li>The last CSV you ran against a dataset, so scheduled re-checks can run.</li>
   <li>Runs, the violations each run found (which can include cell values from your file), and alerts.</li>
@@ -40,7 +41,7 @@
 <ul>
   <li>DataWatch sets one session cookie to keep you signed in. There are no third-party analytics or advertising trackers.</li>
   <li>We do not sell personal data.</li>
-  <li>DataWatch does not send email yet.</li>
+  <li>Email sending is not enabled in production yet. The plumbing exists, but no verification, password-reset, or alert email is sent until a mail transport and sending domain are configured. When it is enabled, email goes only to your verified address for verification, password reset, and dataset alerts you opt into, through the configured mail provider.</li>
 </ul>
 
 <h2>First-party measurement</h2>
@@ -58,7 +59,7 @@
 </ul>
 
 <h2>Security</h2>
-<p>Passwords are stored as salted PBKDF2 hashes, never in plain text. API keys and share-link tokens are stored as SHA-256 hashes. The site is served over HTTPS and plain-HTTP requests to the public address redirect to HTTPS. The session cookie is marked Secure and HttpOnly, forms are protected against cross-site request forgery, and each account can only see its own datasets. No system is perfectly secure, and we cannot promise that a breach will never happen.</p>
+<p>Passwords are stored as salted PBKDF2 hashes, never in plain text. API keys, share-link tokens, and email verification and reset tokens are stored as SHA-256 hashes. The site is served over HTTPS and plain-HTTP requests to the public address redirect to HTTPS. The session cookie is marked Secure and HttpOnly, forms are protected against cross-site request forgery, and each account can only see its own datasets. No system is perfectly secure, and we cannot promise that a breach will never happen.</p>
 
 <h2>Contact</h2>
 <p>DataWatch does not have a business contact address yet. Until one exists, questions and reports go through the public issue tracker at <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">github.com/Merolearns/datawatch/issues</a>. Do not post private data, API keys, or share links in a public issue.</p>

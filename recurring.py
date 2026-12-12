@@ -37,6 +37,7 @@ from flask import (
 import regex
 
 import engine
+import mailer
 import monitor
 import netguard
 import store
@@ -115,7 +116,15 @@ def _host(url):
 def _partials():
     def recurring_view(dataset_id):
         settings = store.get_dataset_settings(_db(), dataset_id)
+        owner = (
+            store.get_user_by_id(_db(), session["user_id"])
+            if session.get("user_id")
+            else None
+        )
         return {
+            "email_alerts": bool(settings["email_alerts"]),
+            "mail_enabled": mailer.is_enabled(),
+            "email_verified": bool(owner and owner.get("email_verified_at")),
             "source_host": _host(settings["source_url"])
             if settings["source_url"]
             else None,
@@ -172,6 +181,7 @@ def render_account_page(new_key=None, error=None, message=None, status=200):
             error=error,
             message=message,
             max_keys=MAX_ACTIVE_KEYS,
+            mail_enabled=mailer.is_enabled(),
         ),
         status=status,
     )
@@ -495,6 +505,25 @@ def recurring_settings(dataset_id):
                 dataset_id, "Row count change must be a number from 0 to 1000."
             )
         settings["row_count_change_pct"] = pct
+
+    # Email alerts are value-locked: they can only turn on with a real
+    # mail transport and a verified owner address. A disabled checkbox
+    # is not submitted, so an existing opt-in is kept (not silently
+    # cleared) while the owner is temporarily ineligible.
+    owner = store.get_user_by_id(_db(), session["user_id"])
+    email_eligible = mailer.is_enabled() and bool(
+        owner and owner.get("email_verified_at")
+    )
+    if form.get("email_alerts") == "on":
+        if not email_eligible and not settings["email_alerts"]:
+            return _dataset_page_with_error(
+                dataset_id,
+                "Email alerts need email sending enabled and a verified "
+                "email address on your account first.",
+            )
+        settings["email_alerts"] = 1
+    elif not (settings["email_alerts"] and not email_eligible):
+        settings["email_alerts"] = 0
 
     store.upsert_dataset_settings(_db(), dataset_id, settings)
     return redirect(url_for("dataset_detail", dataset_id=dataset_id))

@@ -32,6 +32,7 @@ import checker
 import edge
 import engine
 import events
+import mailer
 import monitor
 import recurring
 import store
@@ -627,6 +628,7 @@ def create_app(db_path=None):
             return render_template("auth.html", mode="register", error=None)
         raw_username = request.form.get("username", "")
         username = store.normalize_identity(raw_username) if len(raw_username) <= 256 else ""
+        email, email_error = mailer.normalize_email(request.form.get("email", ""))
         password = request.form.get("password", "")
         if len(raw_username) > 256:
             error = "Username input can have up to 256 characters."
@@ -634,6 +636,8 @@ def create_app(db_path=None):
             error = "Normalized username must be 3 to 64 characters."
         elif not auth.valid_new_password(password):
             error = auth.NEW_PASSWORD_ERROR
+        elif email_error:
+            error = email_error
         else:
             error = None
         if error:
@@ -656,20 +660,24 @@ def create_app(db_path=None):
             signup_gate["active"] += 1
             times.append(now)
         try:
-            return _register_user(username, password)
+            return _register_user(username, password, email)
         finally:
             with signup_lock:
                 signup_gate["active"] -= 1
 
-    def _register_user(username, password):
+    def _register_user(username, password, email=None):
         error = None
         try:
             user_id = store.create_user(
-                db_path, username, auth.hash_password(password)
+                db_path, username, auth.hash_password(password), email=email
             )
             session["user_id"] = user_id
             session["username"] = username
-            trust.stamp_session(store.get_user_by_id(db_path, user_id))
+            new_user = store.get_user_by_id(db_path, user_id)
+            trust.stamp_session(new_user)
+            # No-ops until a real mail transport is configured; the
+            # address is stored unverified either way.
+            trust.send_verification_email(db_path, new_user)
             attribution_at = session.get("measurement_template_at", 0)
             attribution_fresh = (
                 isinstance(attribution_at, (int, float))
