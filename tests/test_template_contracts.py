@@ -308,9 +308,10 @@ def test_template_check_never_suggests(client, db):
 def test_template_page_offers_save_as_recurring(client):
     page = client.get("/check/quickbooks-journal").get_data(as_text=True)
     assert "Get this file every week?" in page
-    assert "Save as recurring contract" in page
+    assert "Save full template (7 columns)" in page
+    assert "Save required columns only (3 of 7 columns)" in page
     assert 'name="template" value="quickbooks-journal"' in page
-    assert "every documented column" in page
+    assert "every documented" in page
     assert "cross-row checks on this page" in page
     assert "/datasets/new?template=quickbooks-journal" in page
 

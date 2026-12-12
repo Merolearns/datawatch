@@ -23,6 +23,15 @@ import datetime
 
 DUE_SOON = datetime.timedelta(hours=2)
 STATUS_ORDER = {"Late": 0, "Failing": 1, "No data yet": 2, "Healthy": 3}
+# Dashboard filter slugs mapped to status words. "all" is the default
+# and matches every status; unknown slugs fall back to "all".
+STATUS_FILTERS = {
+    "all": None,
+    "late": "Late",
+    "failing": "Failing",
+    "no-data": "No data yet",
+    "healthy": "Healthy",
+}
 
 
 def _parse_iso(value):
@@ -118,3 +127,21 @@ def problem_count(rows):
         for row in rows
         if not row.get("is_sample") and row["status"] in ("Late", "Failing")
     )
+
+
+def filter_health(rows, search="", status_filter="all"):
+    """Filter annotated health rows by name search and status.
+
+    Rows must already carry a status (see sort_health). Search is a
+    case-insensitive substring match on the dataset name. The sample
+    dataset filters like any other row; it stays labeled and last in
+    the sorted order the caller provides.
+    """
+    wanted = STATUS_FILTERS.get(status_filter)
+    needle = (search or "").strip().casefold()
+    return [
+        row
+        for row in rows
+        if (wanted is None or row["status"] == wanted)
+        and (not needle or needle in (row.get("name") or "").casefold())
+    ]

@@ -52,9 +52,14 @@
         the latest file on a schedule, or send it through the API.
       </p>
       <p class="muted small">
-        The saved contract includes every documented column above. A column
-        missing from a delivery counts as an error, so edit the contract
-        after saving to remove columns your deliveries do not include.
+        Choose what to save. The full template includes every documented
+        column above ({{ template_total_columns }} columns). Required
+        columns only keeps the {{ template_required_columns }} column{{ 's' if template_required_columns != 1 }}
+        {{ tpl.vendor }} requires: columns marked needed above, plus columns
+        required on every row. A contract column missing from a delivery
+        counts as an error, so the full template can flag optional columns
+        your deliveries never include; you can add optional columns later
+        by editing the contract, whichever you save.
         {% if tpl.checks %}The vendor-specific cross-row checks on this page
         are not part of a saved contract; the column rules are.{% endif %}
         Saving stores the contract (column names and rules), never your rows.
@@ -66,11 +71,28 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="contract" value="{{ save_json }}">
         <input type="hidden" name="template" value="{{ slug }}">
-        <button type="submit" class="btn btn-primary">Save as recurring contract</button>
+        <input type="hidden" name="template_variant" value="full">
+        <button type="submit" class="btn btn-primary">Save full template ({{ template_total_columns }} columns)</button>
       </form>
+      {% if save_required_json %}
+      <form method="post" action="{{ url_for('checker.save') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="contract" value="{{ save_required_json }}">
+        <input type="hidden" name="template" value="{{ slug }}">
+        <input type="hidden" name="template_variant" value="required">
+        <button type="submit" class="btn">Save required columns only ({{ template_required_columns }} of {{ template_total_columns }} columns)</button>
+      </form>
+      {% else %}
+      <p class="muted small">
+        There is no required-only contract for this template:
+        {{ tpl.vendor }} requires no single column, so save the full
+        template and remove columns your deliveries do not include.
+      </p>
+      {% endif %}
       <p class="muted small">
         Prefer to review and trim the columns first?
-        <a href="/datasets/new?template={{ slug }}">Start from this template in the contract builder</a>
+        <a href="/datasets/new?template={{ slug }}">Start from the full template in the contract builder</a>{% if save_required_json %}
+        or <a href="/datasets/new?template={{ slug }}&amp;variant=required">start from required columns only</a>{% endif %}
         (needs an account).
       </p>
     </section>

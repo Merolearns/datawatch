@@ -18,18 +18,28 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   the file's headers explained, and a distinctive column or a clear margin
   over every other template), the result suggests that template checker.
   Generic contact files match several templates equally and get no
-  suggestion. Template pages can save the full template contract as a
-  recurring contract through the same claim flow.
+  suggestion. Template pages can save the full template contract, or
+  required columns only, as a recurring contract through the same claim
+  flow.
 - **Contract builder** — define columns with a type (`string`, `integer`,
   `number`, `boolean`, `date`, `email`), required/unique flags, min/max,
   regex pattern, and allowed values. Duplicate column names, bad numbers,
   and invalid regexes are rejected in the form.
 - **Template contracts** - dataset creation offers all 14 vendor templates;
-  picking one prefills the builder with the documented columns for review,
-  and nothing is saved until the user confirms. A saved template contract
+  picking one prefills the builder for review, and nothing is saved until
+  the user confirms. Both the template page and the builder offer the full
+  template (every documented column) or required columns only (columns
+  marked needed, plus columns required on every row), with column counts
+  disclosed before saving. Required columns only avoids missing-column
+  errors for optional columns a delivery never includes; optional columns
+  can be added later by editing. Klaviyo has no required-only contract
+  because the vendor requires no single column. The full template stays
+  the default; nothing is trimmed silently. A saved template contract
   keeps the column rules only; the free checker's vendor cross-row checks
   do not carry over, and columns the deliveries do not include should be
   removed in review because a missing contract column counts as an error.
+  Contract-save measurement records the template slug and which variant
+  was saved.
 - **Onboarding** - a new account gets a three-step guided start, a clearly
   labeled fictional sample bookkeeping dataset with a first run and alert,
   and a start-from-a-good-file flow. Uploaded or pasted sample rows are
@@ -44,7 +54,10 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   freshness state, open alerts, and schedule state, problems first.
   Late mirrors the freshness alert rule, so the dashboard and the alert
   agree. The sample dataset is labeled, sorts last, and never counts
-  as a problem.
+  as a problem. A plain GET search form filters the table server-side by
+  dataset name and status (All, Late, Failing, No data yet, Healthy),
+  with the state kept in the URL and a clear-filter action; the problem
+  count always covers every dataset.
 - **Contract portability** - download any dataset contract as JSON and
   import it from the dashboard to create a dataset with the same rules
   for another client. Imports go through the same validation as builder
@@ -398,7 +411,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 633 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 671 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
@@ -426,9 +439,12 @@ delivery path plus run diffs (upload, ingest, and URL fetch parsing
 caps, corrupt-workbook refusal, and diff math on run pairs), and
 onboarding (guided first run, sample lifecycle and measurement exclusion,
 conservative contract inference, authenticated parsing caps, preserved
-builder edits, and empty states), and template contracts (picker prefill
+builder edits, and empty states), template contracts (picker prefill
 and save, suggestion match and no-match matrix, template-page save
-through registration).
+through registration), and required-only template save plus dashboard
+search (variant disclosure counts per template, both save paths and
+variants, variant measurement through registration, and the
+search/status filter matrix).
 
 ## Project layout
 
@@ -498,7 +514,8 @@ advance the delivery counter or repeat-3. Legacy contracts backfill delivery
 counters and the repeat-3 marker from existing client-originated run dates;
 no backdated repeat-3 event is emitted. Small per-contract counters and a repeat-3 marker survive
 run/event retention so a lifetime milestone cannot fire twice. Checker save
-origin and the latest known slug survive pending signup/login in the session;
+origin, the latest known slug, and the template variant survive pending
+signup/login in the session;
 missing slugs remain null. A forwarded report is an open from a non-owner
 session, so a logged-out owner also counts as non-owner. Share opens attribute
 to the report owner without linking the viewer's anonymous identity to them.

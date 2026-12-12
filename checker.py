@@ -1315,19 +1315,58 @@ TEMPLATES = {
         ],
     },
 }
-def template_contract(slug):
-    """A fresh copy of a template's full column contract, or None.
+TEMPLATE_VARIANTS = ("full", "required")
 
-    This is the column-rule contract only. A template's cross-row checks
-    (journal balance, variant rows, and similar vendor rules) run in the
-    free checker and are not part of a saved recurring contract.
+
+def template_required_columns(slug):
+    """Copies of the columns the vendor requires, in template order.
+
+    A column counts as required when the template marks it must-have
+    (the column has to be present in the file) or required on every
+    row. Returns None for an unknown slug and an empty list when the
+    vendor requires no single column (Klaviyo accepts any one
+    identifier column, so there is no honest required-only set).
     """
     tpl = TEMPLATES.get(slug)
     if tpl is None:
         return None
+    must_have = tpl.get("must_have") or set()
+    return [
+        dict(column)
+        for column in tpl["columns"]
+        if column["name"] in must_have or column.get("required")
+    ]
+
+
+def template_contract(slug, variant="full"):
+    """A fresh copy of a template's column contract, or None.
+
+    This is the column-rule contract only. A template's cross-row checks
+    (journal balance, variant rows, and similar vendor rules) run in the
+    free checker and are not part of a saved recurring contract.
+
+    variant="full" keeps every documented column. variant="required"
+    keeps only the columns the vendor requires (see
+    template_required_columns), so a first run does not flood
+    missing-column errors for optional columns the delivery never
+    includes; optional columns can be added later by editing. The
+    required variant returns None when the vendor requires no single
+    column, so callers never save an empty contract.
+    """
+    tpl = TEMPLATES.get(slug)
+    if tpl is None:
+        return None
+    if variant == "required":
+        columns = template_required_columns(slug)
+        if not columns:
+            return None
+    elif variant == "full":
+        columns = [dict(column) for column in tpl["columns"]]
+    else:
+        return None
     return {
         "name": tpl["name"],
-        "columns": [dict(column) for column in tpl["columns"]],
+        "columns": columns,
     }
 
 
@@ -1778,6 +1817,7 @@ def _create_dataset(db_path, user_id, contract):
 
 def _form_page(template_name, slug=None, error=None, status=200):
     tpl = TEMPLATES.get(slug)
+    required_contract = template_contract(slug, "required") if tpl else None
     return render_template(
         template_name,
         templates=TEMPLATES,
@@ -1786,6 +1826,13 @@ def _form_page(template_name, slug=None, error=None, status=200):
         error=error,
         max_rows=MAX_ROWS,
         save_json=json.dumps(_compact(template_contract(slug))) if tpl else None,
+        save_required_json=(
+            json.dumps(_compact(required_contract)) if required_contract else None
+        ),
+        template_total_columns=len(tpl["columns"]) if tpl else 0,
+        template_required_columns=(
+            len(required_contract["columns"]) if required_contract else 0
+        ),
     ), status
 
 
@@ -1954,6 +2001,24 @@ def save():
     if contract is None:
         return redirect(url_for("checker.check"))
     form_slug = request.form.get("template", "")
+    form_variant = request.form.get("template_variant", "")
+    if form_slug in TEMPLATES and form_variant in TEMPLATE_VARIANTS:
+        # Template-page save: rebuild the chosen variant server-side so
+        # the saved contract always matches the disclosed column count,
+        # whatever the hidden form field carried.
+        variant_contract = template_contract(form_slug, form_variant)
+        if variant_contract is None:
+            return _form_page(
+                "check.html",
+                form_slug,
+                "That template has no required-only contract. "
+                "Save the full template, or trim it in the builder.",
+                400,
+            )
+        contract = variant_contract
+        session["measurement_template_variant"] = form_variant
+    else:
+        session.pop("measurement_template_variant", None)
     if form_slug in TEMPLATES or form_slug == "inferred":
         session["measurement_last_slug"] = form_slug
         session["measurement_template_slug"] = form_slug

@@ -12,7 +12,7 @@
   <p class="error" role="alert">{{ error }}</p>
   {% endif %}
 
-  {% if not datasets %}
+  {% if not total_datasets %}
   <section class="panel onboarding-panel" aria-labelledby="start-heading">
     <h2 id="start-heading">Start with one recurring file</h2>
     <ol class="steps">
@@ -65,13 +65,39 @@
   </section>
   {% endif %}
 
-  {% if datasets %}
+  {% if total_datasets %}
     {% if problem_count %}
     <p class="note" role="status">
       <strong>{{ problem_count }} dataset{{ 's' if problem_count != 1 }} need{{ '' if problem_count != 1 else 's' }} attention</strong>
       (late or failing). Problems are listed first.
     </p>
     {% endif %}
+    <form method="get" action="/" class="check-form" aria-label="Search and filter datasets">
+      <div class="field">
+        <label for="dataset_search">Search datasets</label>
+        <input type="search" id="dataset_search" name="q" value="{{ search }}" maxlength="120" placeholder="Client or dataset name">
+      </div>
+      <div class="field">
+        <label for="dataset_status">Status</label>
+        <select id="dataset_status" name="status">
+          <option value="all"{% if status_filter == 'all' %} selected{% endif %}>All</option>
+          <option value="late"{% if status_filter == 'late' %} selected{% endif %}>Late</option>
+          <option value="failing"{% if status_filter == 'failing' %} selected{% endif %}>Failing</option>
+          <option value="no-data"{% if status_filter == 'no-data' %} selected{% endif %}>No data yet</option>
+          <option value="healthy"{% if status_filter == 'healthy' %} selected{% endif %}>Healthy</option>
+        </select>
+      </div>
+      <button type="submit" class="btn">Search</button>
+      {% if filtering %}
+      <a href="/" class="btn">Clear filter</a>
+      {% endif %}
+    </form>
+    {% if filtering %}
+    <p class="muted small" role="status">
+      Showing {{ datasets|length }} of {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}{% if search %} matching &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %} with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}.
+    </p>
+    {% endif %}
+    {% if datasets %}
     <table class="table">
       <thead>
         <tr>
@@ -166,6 +192,17 @@
       Failing means the latest run has errors. Healthy means the latest
       run passed and nothing is late.
     </p>
+    {% else %}
+    <div class="empty-state">
+      <p><strong>No datasets match this search.</strong></p>
+      <p class="muted">
+        None of your {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}
+        match{% if search %} &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %}
+        with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}.
+        <a href="/">Clear the filter</a> to see every dataset.
+      </p>
+    </div>
+    {% endif %}
   {% endif %}
 
   <h2>Import a contract</h2>

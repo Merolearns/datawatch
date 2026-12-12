@@ -39,6 +39,7 @@ ENUMS = {
     "kind": ("clean", "bad", "violations"),
     "signup_source": ("checker_save", "direct", "template_page", "unknown"),
     "origin": ("template", "inferred", "manual", "clone", "checker_save", "unknown"),
+    "template_variant": ("full", "required"),
     "contract_count_bucket": ("1", "2", "3", "4-5", "6-10", "11+"),
     "column_count_bucket": ("1", "2-5", "6-10", "11-25", "26-50", "51-100"),
     "run_source": ("manual", "scheduled", "api", "fetch", "other"),
@@ -72,9 +73,15 @@ SCHEMA = {
         "is_first_contract",
         "origin",
         "template_slug",
+        "template_variant",
         "contract_count_bucket",
     ),
-    "second_contract_created": ("origin", "template_slug", "days_from_first_bucket"),
+    "second_contract_created": (
+        "origin",
+        "template_slug",
+        "template_variant",
+        "days_from_first_bucket",
+    ),
     "contract_draft_inferred": (
         "file_type",
         "row_bucket",
@@ -419,6 +426,7 @@ def contract_saved(conn, user_id, dataset_id, clone=False):
     props = dict(
         origin="clone" if clone else ctx.get("origin", "unknown"),
         template_slug=ctx.get("template_slug"),
+        template_variant=ctx.get("template_variant"),
     )
     record(
         conn,

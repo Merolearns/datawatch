@@ -375,6 +375,10 @@ def _measurement_hooks(app):
             ):
                 ctx["origin"] = "template"
                 ctx["template_slug"] = request.form.get("template_slug")
+                variant = request.form.get("template_variant")
+                ctx["template_variant"] = (
+                    variant if variant in checker.TEMPLATE_VARIANTS else None
+                )
             elif (
                 request.method == "POST"
                 and request.form.get("contract_origin") == "inferred"
@@ -400,6 +404,17 @@ def _measurement_hooks(app):
                 else "inferred"
                 if slug == "inferred"
                 else "checker_save"
+            )
+            variant = (
+                request.form.get("template_variant")
+                if request.endpoint == "checker.save"
+                else session.get("measurement_template_variant")
+            )
+            ctx["template_variant"] = (
+                variant
+                if slug in checker.TEMPLATES
+                and variant in checker.TEMPLATE_VARIANTS
+                else None
             )
         if public and not app.config.get("_MEASUREMENT_PRUNED"):
             try:
@@ -740,10 +755,16 @@ def create_app(db_path=None):
             return jsonify({"status": "error", "error": str(e)}), 503
         return jsonify({"status": "ok"})
 
-    def _render_dashboard(error=None, status=200):
+    def _render_dashboard(error=None, status=200, search="", status_filter="all"):
+        if status_filter not in health.STATUS_FILTERS:
+            status_filter = "all"
+        search = (search or "").strip()[:120]
         datasets = health.sort_health(
             store.dataset_health(db_path, session["user_id"])
         )
+        # Search and status filtering run server-side over the bounded
+        # health query (the account dataset quota caps the row count).
+        visible_datasets = health.filter_health(datasets, search, status_filter)
         recent_runs = store.latest_runs(db_path, session["user_id"])
         alerts = store.list_alerts(db_path, session["user_id"], limit=50)
         recent_alerts = [a for a in alerts if not a["acknowledged"]][:5]
@@ -762,7 +783,11 @@ def create_app(db_path=None):
             )
         return render_template(
             "dashboard.html",
-            datasets=datasets,
+            datasets=visible_datasets,
+            total_datasets=len(datasets),
+            search=search,
+            status_filter=status_filter,
+            filtering=bool(search) or status_filter != "all",
             recent_runs=recent_runs,
             unread_alerts=store.unread_alert_count(db_path, session["user_id"]),
             recent_alerts=recent_alerts,
@@ -777,7 +802,10 @@ def create_app(db_path=None):
     def dashboard():
         if not session.get("user_id"):
             return checker.landing()
-        return _render_dashboard()
+        return _render_dashboard(
+            search=request.args.get("q", ""),
+            status_filter=request.args.get("status", "all"),
+        )
 
     @app.post("/datasets/sample")
     @login_required
@@ -1019,10 +1047,11 @@ def create_app(db_path=None):
         session.clear()
         return redirect(url_for("login"))
 
-    def _template_draft(slug):
+    def _template_draft(slug, variant="full"):
         tpl = checker.TEMPLATES.get(slug)
         if tpl is None:
             return None
+        required = checker.template_required_columns(slug) or []
         return {
             "slug": slug,
             "name": tpl["name"],
@@ -1030,6 +1059,11 @@ def create_app(db_path=None):
             "source": tpl["source"],
             "summary": tpl["summary"],
             "columns": len(tpl["columns"]),
+            "required_columns": len(required),
+            "variant": variant,
+            "variant_columns": (
+                len(required) if variant == "required" else len(tpl["columns"])
+            ),
             "has_custom_checks": bool(tpl.get("checks")),
         }
 
@@ -1042,8 +1076,11 @@ def create_app(db_path=None):
         inference_name="",
         inference_text="",
         template_slug="",
+        template_variant="full",
         status=200,
     ):
+        if template_variant not in checker.TEMPLATE_VARIANTS:
+            template_variant = "full"
         return render_template(
             "dataset_new.html",
             error=error,
@@ -1055,7 +1092,8 @@ def create_app(db_path=None):
             inference_text=inference_text,
             templates=checker.TEMPLATES,
             template_slug=template_slug,
-            template_draft=_template_draft(template_slug),
+            template_variant=template_variant,
+            template_draft=_template_draft(template_slug, template_variant),
         ), status
 
     @app.post("/datasets/new/infer")
@@ -1158,8 +1196,26 @@ def create_app(db_path=None):
             slug = request.args.get("template", "")
             if not slug:
                 return _render_dataset_new()
-            contract = checker.template_contract(slug)
+            variant = request.args.get("variant", "full")
+            if variant not in checker.TEMPLATE_VARIANTS:
+                return _render_dataset_new(
+                    error="Pick the full template or required columns only.",
+                    status=400,
+                )
+            contract = checker.template_contract(slug, variant)
             if contract is None:
+                if slug in checker.TEMPLATES:
+                    # Required-only asked for a template whose vendor
+                    # requires no single column (Klaviyo).
+                    return _render_dataset_new(
+                        error=(
+                            "That template has no required-only contract: "
+                            "the vendor requires no single column. Use the "
+                            "full template and remove columns you do not "
+                            "receive."
+                        ),
+                        status=400,
+                    )
                 return _render_dataset_new(
                     error="That template does not exist. Pick one from the list.",
                     status=400,
@@ -1182,9 +1238,13 @@ def create_app(db_path=None):
                 dataset_name=contract["name"],
                 contract_origin="template",
                 template_slug=slug,
+                template_variant=variant,
             )
 
         template_slug = request.form.get("template_slug", "")
+        template_variant = request.form.get("template_variant", "full")
+        if template_variant not in checker.TEMPLATE_VARIANTS:
+            template_variant = "full"
         if (
             request.form.get("contract_origin") == "template"
             and template_slug in checker.TEMPLATES
@@ -1193,9 +1253,11 @@ def create_app(db_path=None):
         elif request.form.get("contract_origin") == "inferred":
             contract_origin = "inferred"
             template_slug = ""
+            template_variant = "full"
         else:
             contract_origin = "manual"
             template_slug = ""
+            template_variant = "full"
         contract, error = _parse_contract_form(request.form)
         dataset_name = (
             request.form.get("dataset_name", "").strip()[:engine.MAX_NAME]
@@ -1208,6 +1270,7 @@ def create_app(db_path=None):
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
+                template_variant=template_variant,
             )
 
         if not contract["columns"]:
@@ -1217,6 +1280,7 @@ def create_app(db_path=None):
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
+                template_variant=template_variant,
             )
 
         try:
@@ -1230,6 +1294,7 @@ def create_app(db_path=None):
                 dataset_name=contract["name"],
                 contract_origin=contract_origin,
                 template_slug=template_slug,
+                template_variant=template_variant,
                 status=400,
             )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))

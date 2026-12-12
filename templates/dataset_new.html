@@ -20,7 +20,11 @@
   <h2 id="from-template-heading">Start from a vendor template</h2>
   <p>
     Pick the import format you receive every week. The builder below fills
-    with that template's documented columns and rules for your review.
+    with that template's columns and rules for your review: either every
+    documented column, or only the columns the vendor requires (needed
+    columns, plus columns required on every row). Required columns only
+    avoids missing-column errors for optional columns your deliveries
+    never include; optional columns can be added later by editing.
     Nothing is saved until you confirm the contract.
   </p>
   <form method="get" action="/datasets/new" class="check-form">
@@ -32,6 +36,13 @@
         {% endfor %}
       </select>
     </div>
+    <div class="field">
+      <label for="template_variant_pick">Columns</label>
+      <select id="template_variant_pick" name="variant">
+        <option value="full"{% if template_variant != 'required' %} selected{% endif %}>Full template (every documented column)</option>
+        <option value="required"{% if template_variant == 'required' %} selected{% endif %}>Required columns only</option>
+      </select>
+    </div>
     <button type="submit" class="btn">Use this template</button>
   </form>
 </section>
@@ -40,15 +51,37 @@
 <section class="note draft-panel" aria-labelledby="template-draft-heading">
   <h2 id="template-draft-heading">{{ template_draft.name }} draft to review</h2>
   <p>
-    {{ template_draft.summary }} The builder below holds all
+    {{ template_draft.summary }}
+    {% if template_draft.variant == 'required' %}
+    The builder below holds the {{ template_draft.required_columns }}
+    required column{{ 's' if template_draft.required_columns != 1 }} of
+    {{ template_draft.columns }} documented columns: the columns
+    {{ template_draft.vendor }} requires, based on
+    <a href="{{ template_draft.source }}" rel="noopener">{{ template_draft.vendor }}'s documentation</a>.
+    Optional columns are not in this draft; add any you receive later by
+    editing the contract.
+    {% else %}
+    The builder below holds all
     {{ template_draft.columns }} documented columns, based on
     <a href="{{ template_draft.source }}" rel="noopener">{{ template_draft.vendor }}'s documentation</a>.
+    {% if template_draft.required_columns %}
+    {{ template_draft.required_columns }} of them are required columns.
+    {% endif %}
+    {% endif %}
   </p>
   <p>
     <strong>Nothing has been saved yet.</strong> Remove any column your
     deliveries do not include: a contract column missing from a delivery
     counts as an error. Edit any rule that does not fit, then save the
     reviewed contract.
+    {% if template_draft.variant == 'required' %}
+    <a href="/datasets/new?template={{ template_draft.slug }}">Switch to the full template ({{ template_draft.columns }} columns)</a>
+    {% elif template_draft.required_columns %}
+    <a href="/datasets/new?template={{ template_draft.slug }}&amp;variant=required">Switch to required columns only ({{ template_draft.required_columns }} of {{ template_draft.columns }} columns)</a>
+    {% else %}
+    This template has no required-only contract: the vendor requires no
+    single column.
+    {% endif %}
   </p>
   {% if template_draft.has_custom_checks %}
   <p>
@@ -138,6 +171,7 @@
   {% if not edit_dataset %}
   <input type="hidden" name="contract_origin" value="{{ contract_origin or 'manual' }}">
   <input type="hidden" name="template_slug" value="{{ template_slug or '' }}">
+  <input type="hidden" name="template_variant" value="{{ template_variant or 'full' }}">
   {% endif %}
   <div class="field">
     <label for="dataset_name">Dataset name</label>
