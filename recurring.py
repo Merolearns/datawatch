@@ -530,6 +530,15 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         "acknowledgement_excess_warnings": result.get(
             "acknowledgement_excess_warnings", 0
         ),
+        "acknowledgement_aggregate_excess_warnings": result.get(
+            "acknowledgement_aggregate_excess_warnings", 0
+        ),
+        "acknowledgement_deviation_excess_warnings": result.get(
+            "acknowledgement_deviation_excess_warnings", 0
+        ),
+        "acknowledgement_aggregate_cap": result.get(
+            "acknowledgement_aggregate_cap"
+        ),
         "total_rows": result["total_rows"],
         "checks_run": result["checks_run"],
         "violations_summary": result["violations_summary"],

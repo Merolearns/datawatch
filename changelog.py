@@ -23,6 +23,17 @@ ENTRIES = [
             "for a chosen number of deliveries or days, after "
             "which the old name drops automatically with an "
             "alert.",
+            "Acknowledgement limits: total acknowledged warnings "
+            "per delivery are now capped per dataset, so many "
+            "group ceilings cannot add up to unbounded cover. The "
+            "cap can be set on the dataset page; unset, it "
+            "derives from the volume already reviewed. "
+            "Acknowledging a sum, balance, or total-band warning "
+            "also bounds the deviation accepted, so a total that "
+            "later sits much farther from expected counts again "
+            "instead of hiding under a small accepted difference. "
+            "The dataset page shows matched volume for the last "
+            "five deliveries per acknowledgement.",
             "Per-group acknowledgement: a grouped rule's warnings "
             "can now be acknowledged for one named group only, so "
             "accepting one location's warnings never covers "

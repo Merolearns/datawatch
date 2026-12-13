@@ -225,8 +225,8 @@ def test_excess_disclosed_on_run_share_and_digest(db, client):
     row = result["datasets"][0]
     assert row["acknowledgement_excess_total"] == 4
     page = client.get("/digest")
-    assert b"past ceiling" in page.data
-    assert b"grew past an acknowledgement ceiling" in page.data
+    assert b"past acknowledgement limits" in page.data
+    assert b"grew past what an acknowledgement covers" in page.data
 
 
 def test_raise_ceiling_route_audit_and_guard(db, client, app):

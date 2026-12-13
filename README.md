@@ -130,7 +130,33 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   whose latest matched volume reached at least 80 percent of their
   ceiling, with the numbers shown, and cosmetic contract saves
   (allowed-list order, explicit-versus-omitted defaults) count as
-  unchanged.
+  unchanged. Total acknowledged warnings per delivery are also
+  capped per dataset so per-group ceilings cannot multiply into
+  unbounded cover: the owner can set the cap, and unset it
+  derives as the total reviewed volume across active
+  acknowledgements plus headroom of ten or a quarter of that
+  volume, whichever is larger, so one large ceiling cannot fund
+  growth in other acknowledgements. A single acknowledgement
+  keeps its own ceiling. No cap derives while a legacy
+  unlimited acknowledgement is in force; bounding a mixed set
+  takes an owner-set cap, which bounds every acknowledgement.
+  Cap credit reserves each acknowledgement's reviewed volume
+  first and shares the headroom in proportion to growth, so
+  excess is attributed to the acknowledgements that grew, not
+  to whichever validated last. Each excess warning carries
+  exactly one reason (ceiling, then deviation, then aggregate
+  cap) and counts once as an ordinary warning. Acknowledging
+  a numeric aggregate warning (sum, balance, total band, group
+  sum) also records the deviation accepted; a later deviation
+  past the greater of twice that or that plus one unit counts
+  again, as does a sign flip from shortfall to surplus and a
+  non-numeric failure under an acknowledgement that reviewed
+  an amount. The same non-numeric failure the owner accepted
+  stays acknowledged. The dataset page shows each
+  acknowledgement's matched volume for the last five deliveries,
+  total ceiling exposure against the aggregate cap, and raise
+  controls for ceilings, deviation bounds, and the cap, all
+  audit-logged.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -631,7 +657,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1261 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1275 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

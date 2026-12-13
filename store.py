@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 import engine
@@ -196,6 +197,30 @@ def init_db(db_path) -> None:
         _add_column_if_missing(
             conn, "runs", "acknowledgement_excess_warnings",
             "INTEGER NOT NULL DEFAULT 0",
+        )
+        # Subsets of the excess by guard: held back by the dataset
+        # aggregate acknowledgement cap, or by a numeric
+        # aggregate deviation bound. Disclosed separately so the
+        # owner can tell which guard fired.
+        _add_column_if_missing(
+            conn, "runs",
+            "acknowledgement_aggregate_excess_warnings",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _add_column_if_missing(
+            conn, "runs",
+            "acknowledgement_deviation_excess_warnings",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        # Numeric aggregate failures record how far the total sat
+        # from expected, so acknowledging one records the
+        # deviation the owner accepted.
+        _add_column_if_missing(conn, "violations", "deviation", "TEXT")
+        # Owner-set dataset cap on total acknowledged warnings
+        # per delivery; NULL derives a default from the active
+        # acknowledgements (see ack_aggregate_cap_for).
+        _add_column_if_missing(
+            conn, "datasets", "ack_aggregate_cap", "INTEGER"
         )
         _init_warning_acknowledgements(conn)
         _init_group_rename_lifecycle(conn)
@@ -799,7 +824,7 @@ def get_dataset(db_path, dataset_id):
             "SELECT d.id, d.user_id, d.name, d.contract_json, d.created_at,"
             " d.pattern_blocked, d.workspace_id, d.current_contract_version_id,"
             " v.version_no AS current_contract_version_no,"
-            " d.retention_max_runs, d.retention_days"
+            " d.retention_max_runs, d.retention_days, d.ack_aggregate_cap"
             " FROM datasets d"
             " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
             " WHERE d.id = ?",
@@ -880,6 +905,12 @@ def save_run(
     warnings = summary.get("warnings", 0)
     acknowledged_warnings = result.get("acknowledged_warnings", 0)
     excess_warnings = result.get("acknowledgement_excess_warnings", 0)
+    aggregate_excess = result.get(
+        "acknowledgement_aggregate_excess_warnings", 0
+    )
+    deviation_excess = result.get(
+        "acknowledgement_deviation_excess_warnings", 0
+    )
     metadata = engine.violation_metadata(result)
     if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
         metadata["violations_truncated"] = True
@@ -898,8 +929,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, acknowledgement_aggregate_excess_warnings, acknowledgement_deviation_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -909,6 +940,8 @@ def save_run(
                 warnings,
                 acknowledged_warnings,
                 excess_warnings,
+                aggregate_excess,
+                deviation_excess,
                 result["total_rows"],
                 result["checks_run"],
                 json.dumps(result["column_stats"]),
@@ -932,8 +965,8 @@ def save_run(
             conn.execute(
                 """
                 INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -947,6 +980,7 @@ def save_run(
                     engine.shorten(v.get("group")),
                     v.get("group_by"),
                     v.get("rule_fingerprint"),
+                    v.get("deviation"),
                 ),
             )
 
@@ -986,6 +1020,8 @@ def get_run(db_path, run_id):
             """
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
                    r.acknowledged_warnings, r.acknowledgement_excess_warnings,
+                   r.acknowledgement_aggregate_excess_warnings,
+                   r.acknowledgement_deviation_excess_warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
                    r.content_hash, r.duplicate_of_run_id, r.column_sources_json, r.source_info,
@@ -1008,7 +1044,7 @@ def get_run(db_path, run_id):
 
         vrows = conn.execute(
             """
-            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint
+            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
@@ -1028,6 +1064,8 @@ def get_run(db_path, run_id):
                 violation["group_by"] = group_by
             if violation.get("rule_fingerprint") is None:
                 violation.pop("rule_fingerprint", None)
+            if violation.get("deviation") is None:
+                violation.pop("deviation", None)
             result["violations"].append(violation)
         metadata = result.pop("violation_metadata_json")
         if metadata:
@@ -1318,6 +1356,14 @@ def digest_rows(db_path, user_id, since_iso):
                     SUM(r.acknowledgement_excess_warnings), 0)
                  FROM runs r WHERE {delivery})
                     AS acknowledgement_excess_total,
+                (SELECT COALESCE(SUM(
+                    r.acknowledgement_aggregate_excess_warnings), 0)
+                 FROM runs r WHERE {delivery})
+                    AS acknowledgement_aggregate_excess_total,
+                (SELECT COALESCE(SUM(
+                    r.acknowledgement_deviation_excess_warnings), 0)
+                 FROM runs r WHERE {delivery})
+                    AS acknowledgement_deviation_excess_total,
                 (SELECT COUNT(*) FROM alerts a
                  WHERE a.dataset_id = d.id AND a.created_at > ?)
                     AS alerts_fired,
@@ -1330,7 +1376,7 @@ def digest_rows(db_path, user_id, since_iso):
             FROM datasets d
             WHERE d.user_id = ?
             """,
-            (since_iso,) * 10 + (user_id,),
+            (since_iso,) * 12 + (user_id,),
         ).fetchall()
         result = []
         for row in rows:
@@ -1431,7 +1477,8 @@ def acknowledge_alert(db_path, alert_id, user_id) -> bool:
 def _owned_dataset(conn, dataset_id, user_id):
     return conn.execute(
         "SELECT id, user_id, name, contract_json, workspace_id,"
-        " current_contract_version_id, pattern_blocked FROM datasets"
+        " current_contract_version_id, pattern_blocked, ack_aggregate_cap"
+        " FROM datasets"
         " WHERE id = ? AND user_id = ?",
         (dataset_id, user_id),
     ).fetchone()
@@ -2584,6 +2631,43 @@ ACK_ALERT_RECENT_DAYS = 7
 # delivery matched at least this share of its ceiling, so the
 # owner can raise it before growth starts counting again.
 ACK_NEAR_CEILING_SHARE = 0.8
+# Aggregate cap: per-group ceilings multiply, so total
+# acknowledged warnings in one delivery are also capped per
+# dataset. The owner can set the cap; unset, it derives from the
+# active acknowledgements: the total volume the owner reviewed
+# across active
+# acknowledgements plus growth headroom (ten, or a quarter of
+# the reviewed volume when that is larger, so a large book is
+# not held to a flat ten). One acknowledgement
+# therefore keeps its own ceiling, while many acknowledgements
+# together cover about the reviewed volume, not the sum of every
+# ceiling. Acknowledgements made before the growth guard carry
+# no ceiling or observed volume; a dataset with only those has
+# no derived cap until the owner sets one.
+MAX_ACK_AGGREGATE_CAP = 100_000_000
+# Deviation bound: acknowledging a numeric aggregate warning
+# (sum, balance, total band, group sum) records how far the
+# total sat from expected. A later delivery whose deviation
+# exceeds the greater of twice the observed deviation or the
+# observed deviation plus one unit is not acknowledged for
+# that rule: a cent accepted is not a fortune accepted, and a
+# shortfall accepted is not a surplus accepted either, so a
+# sign flip counts again. A
+# failure with no numeric deviation (blank or disagreeing
+# total column, missing group) records an observed deviation
+# of zero, so a later numeric deviation over one unit, or a
+# later no-deviation failure under a numeric acknowledgement,
+# resurfaces instead of hiding under a different failure mode.
+ACK_DEVIATION_MULTIPLIER = 2
+ACK_DEVIATION_FLOOR = Decimal("1")
+MAX_ACK_DEVIATION_BOUND = Decimal("1000000000000000")
+NUMERIC_AGGREGATE_RULES = frozenset((
+    "sum_equals", "balance", "total_band", "group_sum_equals",
+))
+# Matched-volume history kept per acknowledgement; the dataset
+# page shows the last five deliveries as plain numbers.
+ACK_MATCHED_HISTORY_KEEP = 50
+ACK_MATCHED_TREND_SHOW = 5
 
 
 def ack_near_ceiling(ack):
@@ -2601,6 +2685,65 @@ def ack_ceiling_for(observed_count):
         ACK_GROWTH_MULTIPLIER * observed_count,
         observed_count + ACK_GROWTH_HEADROOM,
     )
+
+
+def _decimal_or_none(value):
+    if value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _decimal_text(number):
+    if not number:
+        return "0"
+    return format(number.normalize(), "f")
+
+
+def ack_deviation_bound_for(observed_deviation):
+    return max(
+        ACK_DEVIATION_MULTIPLIER * observed_deviation,
+        observed_deviation + ACK_DEVIATION_FLOOR,
+    )
+
+
+def ack_aggregate_cap_for(owner_cap, acknowledgements):
+    """Effective dataset aggregate cap for one delivery.
+
+    An owner-set cap wins and bounds every acknowledgement,
+    legacy ones included. Unset, the cap derives from the
+    acknowledgements in force (see MAX_ACK_AGGREGATE_CAP note):
+    total observed volume plus headroom (ten, or a quarter of
+    the reviewed volume), so one large ceiling cannot fund
+    growth in other acknowledgements. A single acknowledgement
+    keeps its own ceiling. None means no aggregate cap
+    applies, which happens when no acknowledgement is in force
+    or any in force predates the growth guard: a derived cap
+    never silently bounds a legacy acknowledgement that was
+    promised unlimited, so bounding a mixed set is the owner's
+    explicit cap.
+    """
+    if owner_cap is not None:
+        return owner_cap
+    if not acknowledgements:
+        return None
+    if any(
+        ack.get("ceiling") is None
+        or ack.get("observed_count") is None
+        for ack in acknowledgements
+    ):
+        return None
+    reviewed = sum(
+        ack["observed_count"] for ack in acknowledgements
+    )
+    headroom = max(ACK_GROWTH_HEADROOM, reviewed // 4)
+    derived = reviewed + headroom
+    if len(acknowledgements) == 1:
+        derived = max(derived, acknowledgements[0]["ceiling"])
+    return derived
 _ACK_RULE_TO_SEVERITY_KIND = {
     "required": "required",
     "type": "type",
@@ -2672,6 +2815,29 @@ def _init_warning_acknowledgements(conn) -> None:
     )
     _add_column_if_missing(
         conn, "warning_acknowledgements", "rule_fingerprint", "TEXT"
+    )
+    # Deviation bound for numeric aggregate rules, stored as
+    # exact decimal text. Legacy acknowledgements keep NULL,
+    # which means no deviation guard.
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "observed_deviation", "TEXT"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "deviation_bound", "TEXT"
+    )
+    # Matched volume per delivery, for the near-ceiling trend.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ack_matched_history (
+            id INTEGER PRIMARY KEY,
+            acknowledgement_id INTEGER NOT NULL,
+            run_id INTEGER NOT NULL,
+            matched_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ack_matched_history_ack
+            ON ack_matched_history (acknowledgement_id, id);
+        """
     )
 
 
@@ -2928,6 +3094,55 @@ def create_warning_acknowledgement(
             )
             observed_count = max(observed_count, exact)
         ceiling = ack_ceiling_for(observed_count)
+        # Deviation bound for numeric aggregate rules: the largest
+        # deviation on the reviewed run, or zero when the failure
+        # carried no numeric distance. The retained list is
+        # capped, but aggregate rules fire once per rule or group,
+        # so their deviations are never crowded out by row volume
+        # in practice; a truncated list understates at worst and
+        # the bound headroom plus raise control cover it.
+        observed_deviation = None
+        deviation_bound = None
+        if rule in NUMERIC_AGGREGATE_RULES:
+            if group is not None:
+                deviation_rows = conn.execute(
+                    "SELECT deviation FROM violations"
+                    " WHERE run_id = ? AND rule = ?"
+                    " AND severity = 'warning'"
+                    " AND group_by = ? AND group_value = ?"
+                    " AND (? IS NULL OR rule_fingerprint = ?)"
+                    " AND deviation IS NOT NULL",
+                    (
+                        latest["id"], rule, column_name, group,
+                        rule_fingerprint, rule_fingerprint,
+                    ),
+                ).fetchall()
+            else:
+                deviation_rows = conn.execute(
+                    "SELECT deviation FROM violations"
+                    " WHERE run_id = ?"
+                    " AND (column_name = ?"
+                    "      OR (? = '' AND column_name IS NULL))"
+                    " AND rule = ? AND severity = 'warning'"
+                    " AND (? IS NULL OR rule_fingerprint = ?)"
+                    " AND deviation IS NOT NULL",
+                    (
+                        latest["id"], column_name, column_name, rule,
+                        rule_fingerprint, rule_fingerprint,
+                    ),
+                ).fetchall()
+            deviations = [
+                number for number in (
+                    _decimal_or_none(row["deviation"])
+                    for row in deviation_rows
+                ) if number is not None
+            ]
+            observed_deviation = max(
+                deviations, key=abs, default=Decimal(0)
+            )
+            deviation_bound = ack_deviation_bound_for(
+                abs(observed_deviation)
+            )
         existing = conn.execute(
             "SELECT * FROM warning_acknowledgements WHERE dataset_id = ?",
             (dataset_id,),
@@ -2995,8 +3210,8 @@ def create_warning_acknowledgement(
             " (dataset_id, contract_version_id, column_name, rule,"
             "  value, note, scope, expires_at, created_by_user_id,"
             "  created_at, observed_count, ceiling, group_value,"
-            "  rule_fingerprint)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  rule_fingerprint, observed_deviation, deviation_bound)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 dataset_id,
                 row["current_contract_version_id"],
@@ -3012,6 +3227,14 @@ def create_warning_acknowledgement(
                 ceiling,
                 group,
                 rule_fingerprint,
+                (
+                    _decimal_text(observed_deviation)
+                    if observed_deviation is not None else None
+                ),
+                (
+                    _decimal_text(deviation_bound)
+                    if deviation_bound is not None else None
+                ),
             ),
         ).lastrowid
         _audit(
@@ -3028,6 +3251,7 @@ def create_warning_acknowledgement(
             has_note=note is not None,
             observed_count=observed_count,
             ceiling=ceiling,
+            deviation_bounded=deviation_bound is not None,
         )
         return ack_id, None
 
@@ -3045,6 +3269,21 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
             " WHERE dataset_id = ? ORDER BY id DESC LIMIT 100",
             (dataset_id,),
         ).fetchall()
+    trend = {}
+    if rows:
+        with _connect(db_path) as conn:
+            history = conn.execute(
+                "SELECT acknowledgement_id, matched_count"
+                " FROM ack_matched_history"
+                " WHERE acknowledgement_id IN (%s)"
+                " ORDER BY id DESC"
+                % ",".join("?" for _ in rows),
+                [ack["id"] for ack in rows],
+            ).fetchall()
+        for item in history:
+            bucket = trend.setdefault(item["acknowledgement_id"], [])
+            if len(bucket) < ACK_MATCHED_TREND_SHOW:
+                bucket.append(item["matched_count"])
     result = []
     for ack in rows:
         entry = dict(ack)
@@ -3055,6 +3294,13 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
         entry["near_ceiling"] = bool(
             entry["active"] and ack_near_ceiling(entry)
         )
+        # Last deliveries matched volume, oldest first, as plain
+        # numbers. Acknowledgements from before the history fall
+        # back to their latest matched count alone.
+        matched_trend = list(reversed(trend.get(entry["id"], [])))
+        if not matched_trend and entry.get("last_matched_count") is not None:
+            matched_trend = [entry["last_matched_count"]]
+        entry["matched_trend"] = matched_trend
         result.append(entry)
     return result
 
@@ -3108,7 +3354,9 @@ def active_warning_acknowledgements(
     ]
 
 
-def warning_acknowledgement_matcher(acknowledgements):
+def warning_acknowledgement_matcher(
+    acknowledgements, aggregate_cap=None
+):
     """Engine matcher (column, rule, value, group, group_by) ->
     bool. A value-specific acknowledgement matches only that exact
     value; a value-free one matches every value for the column and
@@ -3123,6 +3371,24 @@ def warning_acknowledgement_matcher(acknowledgements):
     are tallied on matcher.excess for disclosure. A NULL ceiling
     (acknowledgements made before the guard) is unlimited. One
     matcher serves one validation; counts never carry across runs.
+
+    Two more guards share the excess tally, each tallied apart so
+    disclosure can name the guard that fired. Deviation bound: a
+    numeric aggregate acknowledgement covers only deviations up
+    to its bound; a larger deviation, or a failure with no
+    numeric deviation under a bounded acknowledgement, counts
+    again. Aggregate cap: total acknowledged warnings in the
+    delivery stop at the dataset cap, so many per-group
+    ceilings cannot multiply into unbounded cover. Streaming
+    credits in validation order, then finalize() reassigns cap
+    credit fairly: each acknowledgement's reviewed volume is
+    reserved first and shared headroom is split in proportion
+    to growth past reviewed volume, so excess is attributed to
+    the acknowledgements that grew, independent of row or rule
+    order. Each excess warning carries exactly one reason:
+    ceiling, then deviation, then aggregate cap, in that
+    precedence. Per-acknowledgement reasons land on
+    ack_info[id]["excess_reasons"].
     """
     groups = {}
     group_entries = {}
@@ -3143,7 +3409,11 @@ def warning_acknowledgement_matcher(acknowledgements):
             ),
             "rule_fingerprint": ack.get("rule_fingerprint"),
             "ceiling": ack.get("ceiling"),
+            "observed_count": ack.get("observed_count"),
+            "deviation_bound": ack.get("deviation_bound"),
+            "observed_deviation": ack.get("observed_deviation"),
             "matched": 0,
+            "excess_reasons": {},
         }
         if entry["group"] is not None:
             group_entries.setdefault(
@@ -3153,9 +3423,29 @@ def warning_acknowledgement_matcher(acknowledgements):
             groups.setdefault((column, ack["rule"]), []).append(entry)
         ack_info[ack["id"]] = entry
 
+    credited_keys = {}
+    aggregate_excess_keys = {}
+
+    def _excess(entry, reason, key=None):
+        matches.excess += 1
+        matches.excess_by_ack[entry["id"]] = (
+            matches.excess_by_ack.get(entry["id"], 0) + 1
+        )
+        reasons = entry["excess_reasons"]
+        reasons[reason] = reasons.get(reason, 0) + 1
+        if reason == "aggregate_cap":
+            matches.aggregate_excess += 1
+            if key is not None:
+                aggregate_excess_keys.setdefault(
+                    entry["id"], []
+                ).append(key)
+        elif reason == "deviation":
+            matches.deviation_excess += 1
+        return False
+
     def matches(
         column, rule, value, group=None, group_by=None,
-        rule_fingerprint=None,
+        rule_fingerprint=None, deviation=None, row=None,
     ):
         candidates = list(groups.get((column, rule), ()))
         if group is not None:
@@ -3171,16 +3461,148 @@ def warning_acknowledgement_matcher(acknowledgements):
             entry["matched"] += 1
             ceiling = entry["ceiling"]
             if ceiling is not None and entry["matched"] > ceiling:
-                matches.excess += 1
-                matches.excess_by_ack[entry["id"]] = (
-                    matches.excess_by_ack.get(entry["id"], 0) + 1
+                return _excess(entry, "ceiling")
+            bound = _decimal_or_none(entry["deviation_bound"])
+            if bound is not None:
+                delivered = _decimal_or_none(deviation)
+                observed = _decimal_or_none(
+                    entry["observed_deviation"]
                 )
-                return False
+                sign_flip = (
+                    delivered is not None
+                    and observed not in (None, Decimal(0))
+                    and delivered != 0
+                    and (delivered < 0) != (observed < 0)
+                )
+                # A non-numeric failure (missing group, blank
+                # total) under an acknowledgement that reviewed
+                # no amount is the same failure mode the owner
+                # accepted; under one that reviewed an amount it
+                # is a mode change and counts again.
+                same_non_numeric = (
+                    delivered is None
+                    and observed == Decimal(0)
+                )
+                if not same_non_numeric and (
+                    delivered is None
+                    or abs(delivered) > bound
+                    or sign_flip
+                ):
+                    return _excess(entry, "deviation")
+            key = (column, rule, group, group_by, row)
+            if (
+                aggregate_cap is not None
+                and matches.acknowledged_total >= aggregate_cap
+            ):
+                return _excess(entry, "aggregate_cap", key)
+            matches.acknowledged_total += 1
+            if aggregate_cap is not None:
+                credited_keys.setdefault(entry["id"], []).append(
+                    key
+                )
             return True
         return False
 
+    def finalize():
+        """Reassign aggregate-cap credit fairly; return
+        (demoted_keys, promoted_keys) for the engine counts.
+        Idempotent: a second call moves nothing."""
+        if aggregate_cap is None or matches._finalized:
+            return [], []
+        matches._finalized = True
+        candidates = {}
+        for ack_id, entry in ack_info.items():
+            credited = len(credited_keys.get(ack_id, ()))
+            excess = len(aggregate_excess_keys.get(ack_id, ()))
+            if credited or excess:
+                candidates[ack_id] = credited + excess
+        if sum(candidates.values()) <= aggregate_cap:
+            return [], []
+        reserves = {}
+        for ack_id, total in candidates.items():
+            observed = ack_info[ack_id]["observed_count"]
+            reserves[ack_id] = (
+                total if observed is None
+                else min(total, observed)
+            )
+
+        def split(amount, weights):
+            total_weight = sum(weights.values())
+            if amount <= 0 or total_weight <= 0:
+                return {ack_id: 0 for ack_id in weights}
+            shares = {}
+            remainders = []
+            for ack_id, weight in weights.items():
+                exact = amount * weight
+                shares[ack_id] = exact // total_weight
+                remainders.append(
+                    (exact % total_weight, ack_id)
+                )
+            leftover = amount - sum(shares.values())
+            for _remainder, ack_id in sorted(
+                remainders, reverse=True
+            )[:leftover]:
+                shares[ack_id] += 1
+            return shares
+
+        if sum(reserves.values()) <= aggregate_cap:
+            growth = {
+                ack_id: candidates[ack_id] - reserves[ack_id]
+                for ack_id in candidates
+            }
+            extra = split(
+                aggregate_cap - sum(reserves.values()), growth
+            )
+            quotas = {
+                ack_id: reserves[ack_id] + extra[ack_id]
+                for ack_id in candidates
+            }
+        else:
+            quotas = split(aggregate_cap, reserves)
+        demoted = []
+        promoted = []
+        for ack_id, quota in quotas.items():
+            credited = credited_keys.get(ack_id, [])
+            excess_keys = aggregate_excess_keys.get(ack_id, [])
+            entry = ack_info[ack_id]
+            if len(credited) > quota:
+                move = credited[quota:]
+                demoted.extend(move)
+                entry["excess_reasons"]["aggregate_cap"] = (
+                    entry["excess_reasons"].get(
+                        "aggregate_cap", 0
+                    )
+                    + len(move)
+                )
+                matches.excess += len(move)
+                matches.aggregate_excess += len(move)
+                matches.excess_by_ack[ack_id] = (
+                    matches.excess_by_ack.get(ack_id, 0)
+                    + len(move)
+                )
+            elif quota > len(credited):
+                move = excess_keys[: quota - len(credited)]
+                promoted.extend(move)
+                entry["excess_reasons"]["aggregate_cap"] -= len(
+                    move
+                )
+                if not entry["excess_reasons"]["aggregate_cap"]:
+                    del entry["excess_reasons"]["aggregate_cap"]
+                matches.excess -= len(move)
+                matches.aggregate_excess -= len(move)
+                matches.excess_by_ack[ack_id] -= len(move)
+                if not matches.excess_by_ack[ack_id]:
+                    del matches.excess_by_ack[ack_id]
+        return demoted, promoted
+
+    matches.finalize = finalize
+    matches._finalized = False
     matches.excess = 0
     matches.excess_by_ack = {}
+    matches.aggregate_excess = 0
+    matches.deviation_excess = 0
+    matches.aggregate_cap = aggregate_cap
+    matches.acknowledged_total = 0
     matches.ack_info = ack_info
     return matches
 
@@ -3241,6 +3663,107 @@ def raise_acknowledgement_ceiling(
             acknowledgement_id=ack_id,
             previous_ceiling=current,
             ceiling=ceiling,
+        )
+        return True, None
+
+
+def raise_acknowledgement_deviation_bound(
+    db_path, ack_id, dataset_id, user_id, bound, now=None
+):
+    """Raise one active acknowledgement's deviation bound. Owner
+    only. Returns (True, None) or (False, plain_error). The raise
+    is audit-logged with the bounds the owner set."""
+    parsed = _decimal_or_none(bound)
+    if (
+        parsed is None
+        or parsed <= 0
+        or parsed > MAX_ACK_DEVIATION_BOUND
+    ):
+        return False, (
+            "The deviation bound must be a number above 0 and at "
+            f"most {_decimal_text(MAX_ACK_DEVIATION_BOUND)}."
+        )
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        ack = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE id = ? AND dataset_id = ?",
+            (ack_id, dataset_id),
+        ).fetchone()
+        if ack is None or not _ack_is_active(
+            ack, row["current_contract_version_id"], now_iso
+        ):
+            return False, "That acknowledgement is no longer active."
+        current = _decimal_or_none(ack["deviation_bound"])
+        if current is None:
+            return False, (
+                "That acknowledgement has no deviation bound to "
+                "raise."
+            )
+        if parsed <= current:
+            return False, (
+                f"The deviation bound is already "
+                f"{_decimal_text(current)}. Enter a larger number "
+                "to raise it."
+            )
+        conn.execute(
+            "UPDATE warning_acknowledgements"
+            " SET deviation_bound = ? WHERE id = ?",
+            (_decimal_text(parsed), ack_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_deviation_bound_raised",
+            "Warning acknowledgement deviation bound raised",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            previous_deviation_bound=_decimal_text(current),
+            deviation_bound=_decimal_text(parsed),
+        )
+        return True, None
+
+
+def set_ack_aggregate_cap(db_path, dataset_id, user_id, cap):
+    """Set or clear (cap None) the dataset cap on total
+    acknowledged warnings per delivery. Owner only, audit-logged
+    with counts. Clearing returns to the derived default.
+    Returns (True, None) or (False, plain_error)."""
+    if cap is not None and (
+        not isinstance(cap, int)
+        or isinstance(cap, bool)
+        or cap < 1
+        or cap > MAX_ACK_AGGREGATE_CAP
+    ):
+        return False, (
+            "The dataset acknowledgement cap must be a whole "
+            f"number between 1 and {MAX_ACK_AGGREGATE_CAP:,}, or "
+            "blank for the derived default."
+        )
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        previous = row["ack_aggregate_cap"]
+        conn.execute(
+            "UPDATE datasets SET ack_aggregate_cap = ? WHERE id = ?",
+            (cap, dataset_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_aggregate_cap_set",
+            "Dataset acknowledgement aggregate cap set",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            previous_aggregate_cap=previous,
+            aggregate_cap=cap,
         )
         return True, None
 
@@ -3440,6 +3963,23 @@ def record_ack_matched_counts(db_path, matcher, run_id):
                 " WHERE id = ?",
                 (info.get("matched", 0), run_id, ack_id),
             )
+            # Trend history: one row per delivery the
+            # acknowledgement was in force for, pruned to the
+            # newest rows so the table stays bounded.
+            conn.execute(
+                "INSERT INTO ack_matched_history"
+                " (acknowledgement_id, run_id, matched_count,"
+                "  created_at) VALUES (?, ?, ?, ?)",
+                (ack_id, run_id, info.get("matched", 0), _utc_now()),
+            )
+            conn.execute(
+                "DELETE FROM ack_matched_history"
+                " WHERE acknowledgement_id = ? AND id NOT IN"
+                " (SELECT id FROM ack_matched_history"
+                "  WHERE acknowledgement_id = ?"
+                "  ORDER BY id DESC LIMIT ?)",
+                (ack_id, ack_id, ACK_MATCHED_HISTORY_KEEP),
+            )
 
 
 def near_ceiling_acknowledgements(db_path, user_id, now=None):
@@ -3607,6 +4147,12 @@ def _delete_dataset_rows(conn, dataset_id):
             (dataset_id,),
         )
     run_ids = "SELECT id FROM runs WHERE dataset_id = ?"
+    conn.execute(
+        "DELETE FROM ack_matched_history WHERE acknowledgement_id IN"
+        " (SELECT id FROM warning_acknowledgements"
+        "  WHERE dataset_id = ?)",
+        (dataset_id,),
+    )
     conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
     conn.execute(f"DELETE FROM share_links WHERE run_id IN ({run_ids})", (dataset_id,))
     for table in (
@@ -3839,6 +4385,8 @@ def _run_summary(conn, row):
 _SUMMARY_COLUMNS = (
     "r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,"
     " r.acknowledged_warnings, r.acknowledgement_excess_warnings,"
+    " r.acknowledgement_aggregate_excess_warnings,"
+    " r.acknowledgement_deviation_excess_warnings,"
     " r.total_rows, r.checks_run, r.source, r.created_at,"
     " r.contract_version_id, r.violation_metadata_json, r.duplicate_of_run_id,"
     " v.version_no AS contract_version_no"

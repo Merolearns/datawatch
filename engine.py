@@ -2383,8 +2383,8 @@ class ViolationCounts:
         self.column_warnings = Counter()
         self.column_acknowledged = Counter()
         self.bad_rows = set()
-        self.warning_rows = set()
-        self.acknowledged_rows = set()
+        self.warning_row_counts = Counter()
+        self.acknowledged_row_counts = Counter()
         self.total = 0
         self.errors = 0
         self.warnings = 0
@@ -2405,6 +2405,8 @@ class ViolationCounts:
                     violation.get("group"),
                     violation.get("group_by"),
                     violation.get("rule_fingerprint"),
+                    violation.get("deviation"),
+                    row,
                 )
             )
         )
@@ -2422,12 +2424,12 @@ class ViolationCounts:
             self.acknowledged_warnings += 1
             self.column_acknowledged[column] += 1
             if row is not None:
-                self.acknowledged_rows.add(row)
+                self.acknowledged_row_counts[row] += 1
         elif severity == "warning":
             self.warnings += 1
             self.column_warnings[column] += 1
             if row is not None:
-                self.warning_rows.add(row)
+                self.warning_row_counts[row] += 1
         else:
             self.errors += 1
             if row is not None:
@@ -2443,6 +2445,65 @@ class ViolationCounts:
             violation["message"] = shorten(violation.get("message"))
             violation["value"] = shorten(violation.get("value"))
             retained.append(violation)
+
+    def reallocate_acknowledged(self, demoted, promoted):
+        """Move aggregate-cap credit between acknowledgements.
+
+        The matcher streams in validation order, so the aggregate
+        cap first credits whoever validates first. Finalize
+        reassigns credit fairly (reviewed volume reserved,
+        headroom shared by growth); this moves the exact counts,
+        groups, row lists, and retained flags to match. Keys are
+        (column, rule, group, group_by, row).
+        """
+        def move(key, was_acknowledged):
+            column, rule, group, group_by, row = key
+            old = (column, rule, "warning", was_acknowledged,
+                   group, group_by)
+            new = (column, rule, "warning", not was_acknowledged,
+                   group, group_by)
+            self.groups[old] -= 1
+            if self.groups[old] <= 0:
+                del self.groups[old]
+            self.groups[new] += 1
+            if was_acknowledged:
+                self.acknowledged_warnings -= 1
+                self.warnings += 1
+                self.column_acknowledged[column] -= 1
+                self.column_warnings[column] += 1
+                if row is not None:
+                    self.acknowledged_row_counts[row] -= 1
+                    self.warning_row_counts[row] += 1
+                bucket = self._retained_acknowledged
+            else:
+                self.warnings -= 1
+                self.acknowledged_warnings += 1
+                self.column_warnings[column] -= 1
+                self.column_acknowledged[column] += 1
+                if row is not None:
+                    self.warning_row_counts[row] -= 1
+                    self.acknowledged_row_counts[row] += 1
+                bucket = self._retained_warnings
+            for violation in bucket:
+                if (
+                    violation.get("column") == column
+                    and violation.get("rule") == rule
+                    and violation.get("group") == group
+                    and violation.get("group_by") == group_by
+                    and violation.get("row") == row
+                    and bool(violation.get("acknowledged"))
+                    == was_acknowledged
+                ):
+                    if was_acknowledged:
+                        violation.pop("acknowledged", None)
+                    else:
+                        violation["acknowledged"] = True
+                    break
+
+        for key in demoted:
+            move(key, True)
+        for key in promoted:
+            move(key, False)
 
     @property
     def retained(self):
@@ -2483,8 +2544,14 @@ class ViolationCounts:
                 ), count in self.groups.most_common()
             ],
             "bad_rows": sorted(self.bad_rows),
-            "warning_rows": sorted(self.warning_rows),
-            "acknowledged_warning_rows": sorted(self.acknowledged_rows),
+            "warning_rows": sorted(
+                row for row, count
+                in self.warning_row_counts.items() if count > 0
+            ),
+            "acknowledged_warning_rows": sorted(
+                row for row, count
+                in self.acknowledged_row_counts.items() if count > 0
+            ),
         }
 
 
@@ -2502,6 +2569,15 @@ def violation_metadata(result):
     )
     metadata["acknowledgement_excess_detail"] = result.get(
         "acknowledgement_excess_detail", []
+    )
+    metadata["acknowledgement_aggregate_excess_warnings"] = (
+        result.get("acknowledgement_aggregate_excess_warnings", 0)
+    )
+    metadata["acknowledgement_deviation_excess_warnings"] = (
+        result.get("acknowledgement_deviation_excess_warnings", 0)
+    )
+    metadata["acknowledgement_aggregate_cap"] = result.get(
+        "acknowledgement_aggregate_cap"
     )
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
@@ -2652,7 +2728,7 @@ def value_satisfies_column(column, value):
 
 def _violation(
     row, column, rule, message, value, severity="error",
-    group=None, group_by=None,
+    group=None, group_by=None, deviation=None,
 ):
     violation = {
         "row": row,
@@ -2668,6 +2744,16 @@ def _violation(
         # every group the rule judges.
         violation["group"] = group
         violation["group_by"] = group_by
+    if deviation is not None:
+        # Numeric aggregate failures carry how far the delivered
+        # total sits from what the rule expects, signed (negative
+        # is short, positive is over), as an exact decimal
+        # string, so a deviation-bound acknowledgement can tell
+        # a cent from a fortune and a shortfall from a surplus.
+        # Failures with no
+        # numeric distance (a blank or disagreeing total column,
+        # a missing group) carry none.
+        violation["deviation"] = _show_decimal(deviation)
     return violation
 
 
@@ -2838,18 +2924,22 @@ def _report_group_failures(
 ):
     """Append one violation per failing group.
 
-    Each failure is (message, value, attributed column, group).
+    Each failure is (message, value, attributed column, group),
+    with an optional fifth element: the numeric deviation.
     Counts
     stay exact against the per-group check count; the retained
     violation cap bounds the listed rows, with truncation
     disclosed on the result.
     """
-    for message, value, attributed, group in failures:
+    for failure in failures:
+        message, value, attributed, group = failure[:4]
+        deviation = failure[4] if len(failure) > 4 else None
         violations.append(
             _violation(
                 None, attributed, kind, message, value, severity,
                 group=group,
                 group_by=group_by if group is not None else None,
+                deviation=deviation,
             )
         )
 
@@ -3148,9 +3238,10 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             if tolerance:
                 message += f" (tolerance {_show_decimal(tolerance)})"
             message += _excluded_note(excluded, column)
-            failures.append(
-                (message, _show_decimal(total), column, group)
-            )
+            failures.append((
+                message, _show_decimal(total), column, group,
+                difference,
+            ))
     presence, presence_checks = _expected_group_failures(
         rule, set(groups), filtered, len(rows), ungroupable
     )
@@ -3304,6 +3395,7 @@ def _evaluate_aggregate_rule(
                     None, left, "balance", message,
                     _show_decimal(left_total),
                     severity,
+                    deviation=difference,
                 )
             )
         return 1, left_excluded + right_excluded + filter_skipped, filtered
@@ -3322,12 +3414,17 @@ def _evaluate_aggregate_rule(
             else None
         )
         message = None
+        deviation = None
         if low is not None and total < low:
+            with _exact_decimal(total, low):
+                deviation = total - low
             message = (
                 f"{column} sums to {_show_decimal(total)}, below "
                 f"the expected minimum {_show_decimal(low)}"
             )
         elif high is not None and total > high:
+            with _exact_decimal(total, high):
+                deviation = total - high
             message = (
                 f"{column} sums to {_show_decimal(total)}, above "
                 f"the expected maximum {_show_decimal(high)}"
@@ -3340,6 +3437,7 @@ def _evaluate_aggregate_rule(
                     None, column, "total_band", message,
                     _show_decimal(total),
                     severity,
+                    deviation=deviation,
                 )
             )
         return 1, excluded + filter_skipped, filtered
@@ -3415,6 +3513,7 @@ def _evaluate_aggregate_rule(
             _violation(
                 None, column, "sum_equals", message,
                 _show_decimal(total), severity,
+                deviation=difference,
             )
         )
     return 1, excluded + filter_skipped, filtered
@@ -3691,6 +3790,8 @@ def _excess_detail(matcher):
                 "ceiling": info.get("ceiling"),
                 "matched": info.get("matched"),
                 "excess": excess,
+                "reasons": info.get("excess_reasons", {}),
+                "deviation_bound": info.get("deviation_bound"),
             }
         )
     detail.sort(key=lambda item: -item["excess"])
@@ -3975,6 +4076,13 @@ def validate(
         group_aliases=group_aliases,
     )
     checks_run += cross_checks
+    finalize = getattr(
+        violations._acknowledged_matcher, "finalize", None
+    )
+    if finalize is not None:
+        demoted, promoted = finalize()
+        if demoted or promoted:
+            violations.reallocate_acknowledged(demoted, promoted)
     for name, stats in column_stats.items():
         stats["violations"] = violations.columns[name]
         stats["warnings"] = violations.column_warnings[name]
@@ -4040,6 +4148,20 @@ def validate(
         # reconciliation instead of a bare total.
         "acknowledgement_excess_detail": _excess_detail(acknowledged)
         if counts is None else [],
+        # Subsets of the excess above, by guard: warnings held
+        # back by the dataset aggregate cap, and numeric
+        # aggregate warnings whose deviation outgrew the bound
+        # the owner acknowledged. The cap that applied is
+        # reported so the run page can name it.
+        "acknowledgement_aggregate_excess_warnings": getattr(
+            acknowledged, "aggregate_excess", 0
+        ) if counts is None else 0,
+        "acknowledgement_deviation_excess_warnings": getattr(
+            acknowledged, "deviation_excess", 0
+        ) if counts is None else 0,
+        "acknowledgement_aggregate_cap": getattr(
+            acknowledged, "aggregate_cap", None
+        ) if counts is None else None,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

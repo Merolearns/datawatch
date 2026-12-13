@@ -231,7 +231,12 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             or ack["id"] in claimed_ack_ids
         ]
     ack_matcher = (
-        store.warning_acknowledgement_matcher(acknowledgements)
+        store.warning_acknowledgement_matcher(
+            acknowledgements,
+            aggregate_cap=store.ack_aggregate_cap_for(
+                dataset.get("ack_aggregate_cap"), acknowledgements
+            ),
+        )
         if acknowledgements
         else None
     )
@@ -273,6 +278,9 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             "summary": {"errors": 1, "warnings": 0},
             "acknowledged_warnings": 0,
             "acknowledgement_excess_warnings": 0,
+            "acknowledgement_aggregate_excess_warnings": 0,
+            "acknowledgement_deviation_excess_warnings": 0,
+            "acknowledgement_aggregate_cap": None,
         }
         result.update(engine.violation_metadata(result))
         result["column_sources"] = {}

@@ -19,7 +19,9 @@ Definitions, stated on the page so the numbers are checkable:
   anyone. Acknowledged warnings are excluded from that count and
   reported separately, so the exclusion is disclosed. Warnings
   that grew past an acknowledgement ceiling are back in the
-  warnings count and also reported separately as excess.
+  warnings count and also reported separately as excess, with
+  the dataset aggregate cap and numeric deviation bound subsets
+  named apart so the guard that fired is visible.
 - Acknowledgement expiries: active warning acknowledgements
   expiring within the next seven days, per dataset.
 - Near-ceiling acknowledgements: active acknowledgements whose
@@ -99,6 +101,14 @@ def weekly_digest(db_path, user_id, now=None):
         ),
         "acknowledgement_excess_warnings": sum(
             r.get("acknowledgement_excess_total") or 0 for r in datasets
+        ),
+        "acknowledgement_aggregate_excess_warnings": sum(
+            r.get("acknowledgement_aggregate_excess_total") or 0
+            for r in datasets
+        ),
+        "acknowledgement_deviation_excess_warnings": sum(
+            r.get("acknowledgement_deviation_excess_total") or 0
+            for r in datasets
         ),
         "upcoming_ack_expiries": sum(
             r["upcoming_ack_expiries"] for r in datasets

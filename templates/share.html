@@ -30,7 +30,8 @@
     {% if run.acknowledgement_excess_warnings %}
     <p class="note" role="status">
       {{ run.acknowledgement_excess_warnings }} warning{{ 's' if run.acknowledgement_excess_warnings != 1 }}
-      in an acknowledged group exceeded the volume the owner accepted
+      in an acknowledged group exceeded what the owner accepted
+      (volume, dataset total, or deviation from the expected total)
       and need review; they are counted in the warnings above.
     </p>
     {% endif %}

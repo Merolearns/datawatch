@@ -2206,6 +2206,30 @@ def create_app(db_path=None):
         alert_rules = store.get_alert_rules(db_path, dataset["id"])
         if alert_prefill is not None:
             alert_rules = alert_prefill
+        ack_list = (
+            store.list_warning_acknowledgements(
+                db_path, dataset["id"], dataset["user_id"]
+            )
+            or []
+        )
+        active_acks = [a for a in ack_list if a["active"]]
+        ack_cap = {
+            "owner_cap": dataset.get("ack_aggregate_cap"),
+            "effective_cap": store.ack_aggregate_cap_for(
+                dataset.get("ack_aggregate_cap"), active_acks
+            ),
+            "active_count": len(active_acks),
+            "ceiling_exposure": sum(
+                a["ceiling"] for a in active_acks
+                if a.get("ceiling") is not None
+            ),
+            "unlimited_count": sum(
+                1 for a in active_acks if a.get("ceiling") is None
+            ),
+            "observed_total": sum(
+                a["observed_count"] or 0 for a in active_acks
+            ),
+        }
         return render_template(
             "dataset.html",
             dataset=dataset,
@@ -2233,11 +2257,9 @@ def create_app(db_path=None):
                 )
             ),
             warning_acknowledgements=(
-                store.list_warning_acknowledgements(
-                    db_path, dataset["id"], dataset["user_id"]
-                )
-                or []
+                ack_list
             ),
+            ack_cap=ack_cap,
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
@@ -2700,6 +2722,57 @@ def create_app(db_path=None):
             + "#warning-acknowledgements"
         )
 
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/deviation-bound",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_raise_acknowledgement_deviation_bound(
+        dataset_id, ack_id
+    ):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.raise_acknowledgement_deviation_bound(
+            db_path, ack_id, dataset_id, session["user_id"],
+            request.form.get("deviation_bound", ""),
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/aggregate-cap",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_set_ack_aggregate_cap(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        raw = request.form.get("aggregate_cap", "").strip()
+        if raw == "":
+            cap = None
+        else:
+            try:
+                cap = int(raw)
+            except ValueError:
+                cap = -1
+        _ok, error = store.set_ack_aggregate_cap(
+            db_path, dataset_id, session["user_id"], cap
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
     @app.route("/digest")
     @login_required
     def weekly_digest():
@@ -2806,6 +2879,16 @@ def create_app(db_path=None):
                 ),
                 "acknowledgement_excess_warnings": summary.get(
                     "acknowledgement_excess_warnings", 0
+                ),
+                "acknowledgement_aggregate_excess_warnings": (
+                    summary.get(
+                        "acknowledgement_aggregate_excess_warnings", 0
+                    )
+                ),
+                "acknowledgement_deviation_excess_warnings": (
+                    summary.get(
+                        "acknowledgement_deviation_excess_warnings", 0
+                    )
                 ),
                 "total_rows": summary["total_rows"],
                 "created_at": summary["created_at"],
