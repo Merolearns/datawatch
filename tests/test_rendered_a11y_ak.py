@@ -519,7 +519,9 @@ def test_micro_interactions_polish_layer():
     busy = [r for r in BASE_RULES
             if any("aria-busy" in s for s in r["selectors"])]
     assert busy and busy[0]["decls"]["cursor"] == "progress"
-    assert 'setAttribute("aria-busy", "true")' in TEMPLATES["base.html"]
+    app_js = Path("static/app.js").read_text()
+    assert 'setAttribute("aria-busy", "true")' in app_js
+    assert "print-date" in app_js
     assert '"Downloaded"' in TEMPLATES["check_result.html"]
     # Every transition lives in the no-preference gate (or the
     # reduce override) and durations stay at or under 300ms.
@@ -577,5 +579,7 @@ def test_print_margin_boxes_carry_report_identity():
         text = TEMPLATES[name]
         assert 'class="print-date sr-only"' in text, name
         assert 'aria-hidden="true"' in text, name
-        assert 'nonce="{{ csp_nonce() }}"' in text, name
-        assert "print-date" in text.split("<script")[1], name
+        # External script, no per-response nonce in the body:
+        # identical requests stay byte-identical.
+        assert "static_url('app.js')" in text, name
+        assert "csp_nonce" not in text, name

@@ -209,9 +209,6 @@
 
     <p class="share-foot muted small">Shared from DataWatch. This link is read-only and expires {{ link.expires_at[:16]|replace('T', ' ') }} UTC.</p>
   </main>
-  <script nonce="{{ csp_nonce() }}">
-    document.querySelector(".print-date").textContent =
-      "Printed " + new Date().toISOString().slice(0, 10);
-  </script>
+  <script src="{{ static_url('app.js') }}" defer></script>
 </body>
 </html>

@@ -45,21 +45,6 @@
     <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot;
     <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">Contact</a>
   </footer>
-  <script nonce="{{ csp_nonce() }}">
-    document.querySelector(".print-date").textContent =
-      "Printed " + new Date().toISOString().slice(0, 10);
-    // Busy feedback: the clicked submit button dims and shows a
-    // progress cursor until the next page loads. Runs after
-    // native validation, so invalid forms stay usable.
-    document.querySelectorAll("form").forEach(function (form) {
-      form.addEventListener("submit", function () {
-        var btn = form.querySelector(
-          'button[type="submit"], input[type="submit"]');
-        if (btn) {
-          btn.setAttribute("aria-busy", "true");
-        }
-      });
-    });
-  </script>
+  <script src="{{ static_url('app.js') }}" defer></script>
 </body>
 </html>
