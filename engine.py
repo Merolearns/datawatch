@@ -2354,7 +2354,9 @@ def _zero_filter_failure(rule, kind, attributed, violations, severity):
     )
 
 
-def _expected_group_failures(rule, present, filtered, matched):
+def _expected_group_failures(
+    rule, present, filtered, matched, ungroupable=0
+):
     """Presence failures for expected and strict-unlisted groups.
 
     Returns (failures, checks). Each expected group adds one
@@ -2374,13 +2376,18 @@ def _expected_group_failures(rule, present, filtered, matched):
     for group in expected:
         checks += 1
         if group not in present:
-            failures.append((
+            message = (
                 f"{group_by} {group!r} is expected in every "
-                "delivery but no counted rows for it arrived"
-                f"{_filter_note(rule, filtered, matched)}",
-                group,
-                group_by,
-            ))
+                "delivery but no rows for it were counted in "
+                f"this file{_filter_note(rule, filtered, matched)}"
+            )
+            if ungroupable:
+                rows_word = "row" if ungroupable == 1 else "rows"
+                message += (
+                    f"; {ungroupable} {rows_word} had a blank or "
+                    f"invalid {group_by} and could not be checked"
+                )
+            failures.append((message, group, group_by))
     if rule.get("strict_groups"):
         listed = set(expected)
         for group in sorted(present):
@@ -2425,16 +2432,16 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
     if rule.get("filter_column") is not None and not rows:
         _zero_filter_failure(rule, kind, attributed, violations, severity)
         return 1, filter_skipped, filtered
-    groups, skipped = _group_rows(
+    groups, ungroupable = _group_rows(
         rows, headers[group_by], columns[group_by]
     )
-    skipped += filter_skipped
+    skipped = ungroupable + filter_skipped
     if not groups:
         # A control that judged nothing must not look like a pass.
         # With an expected list, every listed group is missing and
         # each is named; without one, one check, one failure.
         failures, checks = _expected_group_failures(
-            rule, set(), filtered, len(rows)
+            rule, set(), filtered, len(rows), ungroupable
         )
         if failures:
             _report_group_failures(failures, violations, kind, severity)
@@ -2473,7 +2480,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
                     group_by,
                 ))
         presence, presence_checks = _expected_group_failures(
-            rule, set(groups), filtered, len(rows)
+            rule, set(groups), filtered, len(rows), ungroupable
         )
         failures += presence
         _report_group_failures(failures, violations, kind, severity)
@@ -2548,7 +2555,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             message += _excluded_note(excluded, column)
             failures.append((message, _show_decimal(total), column))
     presence, presence_checks = _expected_group_failures(
-        rule, set(groups), filtered, len(rows)
+        rule, set(groups), filtered, len(rows), ungroupable
     )
     failures += presence
     _report_group_failures(failures, violations, kind, severity)
@@ -2601,6 +2608,7 @@ def _evaluate_aggregate_rule(
         seen = {}
         present = set()
         checks = 0
+        ungroupable = 0
         for row_idx, row in matched:
             value = row.get(arrived[0], "")
             group = row.get(arrived[1], "")
@@ -2608,6 +2616,7 @@ def _evaluate_aggregate_rule(
                 group, columns[group_by].get("type", "string"),
                 columns[group_by].get("date_format"),
             ):
+                ungroupable += 1
                 continue
             # The group arrived even when this row's value cell
             # cannot be judged; presence is about the group.
@@ -2635,7 +2644,7 @@ def _evaluate_aggregate_rule(
             else:
                 seen[key] = row_idx + 1
         presence, presence_checks = _expected_group_failures(
-            rule, present, filtered, len(matched)
+            rule, present, filtered, len(matched), ungroupable
         )
         _report_group_failures(presence, violations, kind, severity)
         return checks + presence_checks, filter_skipped, filtered

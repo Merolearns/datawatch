@@ -199,6 +199,17 @@ def test_group_arrived_even_when_value_cell_blank():
     assert result["passed"] is True
 
 
+def test_missing_group_message_discloses_blank_group_rows():
+    rows = [full(), full(location="", sku="B1"),
+            full(location="", sku="B2")]
+    result = engine.validate(rows, only_rule(COUNT_BAND))
+    assert result["cross_errors"] == 1
+    message = result["violations"][0]["message"]
+    assert "no rows for it were counted in this file" in message
+    assert "2 rows had a blank or invalid location" in message
+    assert result["cross_skipped"] == 2
+
+
 def test_missing_group_warning_severity_passes_with_warnings():
     rule = dict(COUNT_BAND, severity="warning")
     result = engine.validate([full()], only_rule(rule))
