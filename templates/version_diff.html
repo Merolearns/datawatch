@@ -12,7 +12,7 @@
 
 {% if not previous %}
 <p>This is the initial version of the contract, so there is nothing to compare it with.</p>
-{% elif not diff.added and not diff.removed and not diff.changed and not diff.cross_rules_added and not diff.cross_rules_removed %}
+{% elif not diff.added and not diff.removed and not diff.changed and not diff.cross_rules_added and not diff.cross_rules_removed and not diff.expected_lists_changed %}
 <p>No column rules changed between version {{ previous.version_no }} and version {{ version.version_no }}.</p>
 {% else %}
 <p>Changes from version {{ previous.version_no }} to version {{ version.version_no }}:</p>
@@ -71,6 +71,15 @@
 <ul>
   {% for rule in diff.cross_rules_removed %}
   <li>{{ rule }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if diff.expected_lists_changed %}
+<h2>Expected group lists</h2>
+<ul>
+  {% for change in diff.expected_lists_changed %}
+  <li>{{ change }}</li>
   {% endfor %}
 </ul>
 {% endif %}

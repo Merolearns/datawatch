@@ -92,7 +92,16 @@
 <h3>Cross-field rules</h3>
 <ul>
   {% for rule in dataset.contract.cross_rules %}
-  <li>{{ describe_cross_rule(rule) }}</li>
+  <li>{{ describe_cross_rule(rule, dataset.contract) }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if dataset.contract.expected_lists %}
+<h3>Expected group lists</h3>
+<ul>
+  {% for name, values in dataset.contract.expected_lists.items() %}
+  <li><strong>{{ name }}</strong>: {{ values | join(", ") }}</li>
   {% endfor %}
 </ul>
 {% endif %}
@@ -204,6 +213,30 @@
 </form>
 
 {% include "_recurring_settings.html" %}
+
+{% if group_renames %}
+<h2 id="group-renames">Possible group renames</h2>
+<p class="muted">The latest run is missing an expected group, and a look-alike group arrived instead. If the sender renamed it, accept the rename: the expected list updates to the new name, that saves a new contract version, is recorded in the audit log, and reactivates any acknowledged warnings, because acknowledgements are bound to the contract version. Nothing changes until you accept.</p>
+<ul>
+  {% for item in group_renames %}
+  <li>
+    <strong>{{ item.group_by }}</strong>: expected &ldquo;{{ item.expected }}&rdquo;,
+    arrived &ldquo;{{ item.arrived }}&rdquo;{% if item.list_name %} (list &ldquo;{{ item.list_name }}&rdquo;, used by {{ item.rule_count }} rule{{ 's' if item.rule_count != 1 }}){% endif %}
+    <span class="muted small">Seen on the run of {{ item.run_created_at[:16]|replace('T', ' ') }} UTC. Accepting replaces the old name everywhere the list is used, so a delivery still using the old name will flag as missing.</span>
+    <form method="post" action="/datasets/{{ dataset.id }}/group-renames" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="list_name" value="{{ item.list_name or '' }}">
+      <input type="hidden" name="rule_index" value="{{ item.rule_index }}">
+      <input type="hidden" name="expected" value="{{ item.expected }}">
+      <input type="hidden" name="arrived" value="{{ item.arrived }}">
+      <input type="hidden" name="run_id" value="{{ item.run_id }}">
+      <input type="hidden" name="contract_version_id" value="{{ item.contract_version_id or '' }}">
+      <button type="submit" class="btn btn-small">Accept rename</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 
 {% if warning_suggestions %}
 <h2 id="warning-values">New values seen as warnings</h2>

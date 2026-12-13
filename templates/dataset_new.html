@@ -335,8 +335,11 @@
     groups, one per line: a listed group with no counted rows in
     a delivery is flagged by name, so a missing location cannot
     pass silently, and strict mode flags arrived groups that are
-    not listed. Without an expected list, grouped checks judge
-    groups present in the file only. Rows with a blank group are
+    not listed. Rules that expect the same groups can share a named
+    expected list below instead of repeating the values, so the
+    lists cannot drift apart; editing a named list is a contract
+    change like any other. Without an expected list, grouped checks
+    judge groups present in the file only. Rows with a blank group are
     not judged by group rules, and group values appear in
     results and shared fix lists. Sums skip blank and invalid cells the
     way a spreadsheet SUM does, and the report says how many were
@@ -349,6 +352,31 @@
     as 0.30 with no floating-point rounding. Leave the kind blank to
     skip a row. Up to 20 rules.
   </p>
+  <h3>Expected group lists</h3>
+  <p class="muted small">
+    Named lists of groups that must arrive in every delivery, shared
+    by the grouped rules below. Define a list once (for example,
+    Locations: North, South) and pick it on each rule that expects
+    those groups; editing the list updates every rule that names it
+    and saves as a new contract version. Leave the name blank to
+    skip a row. Up to 20 lists, 200 groups each, one group per line.
+  </p>
+  <div id="expected-lists">
+    {% for lst in (prefill_lists or []) + [{}] %}
+    <div class="col-row list-row">
+      <div class="field">
+        <label>List name</label>
+        <input type="text" name="list_name" aria-label="Expected list name" placeholder="Locations" value="{{ lst.name or '' }}">
+      </div>
+      <div class="field">
+        <label>Groups (one per line){% if lst.name %} <span class="muted small">used by {{ (prefill_rules or [])|selectattr('expected_list', 'equalto', lst.name)|list|length }} rule(s); editing it changes all of them</span>{% endif %}</label>
+        <textarea name="list_values" aria-label="Expected list groups" rows="2" placeholder="North&#10;South">{{ lst.groups or '' }}</textarea>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <button type="button" id="add-list" class="btn">Add expected list</button>
+
   <div id="cross-rules">
     {% for rule in (prefill_rules or []) + [{}] %}
     <div class="col-row rule-row">
@@ -435,6 +463,22 @@
       <div class="field">
         <label>Expected groups (one per line, grouped rules)</label>
         <textarea name="rule_expected_groups" aria-label="Expected groups" rows="2" placeholder="North&#10;South">{{ rule.expected_groups or '' }}</textarea>
+        {% if edit_dataset and last_delivery_groups %}
+        <button type="button" class="btn populate-groups">Fill from last delivery</button>
+        <span class="muted small populate-note" aria-live="polite"></span>
+        {% endif %}
+      </div>
+      <div class="field">
+        <label>Or expected list (grouped rules)</label>
+        <select name="rule_expected_list" aria-label="Expected list" class="rule-expected-list">
+          <option value="" {% if not rule.expected_list %}selected{% endif %}>typed groups above</option>
+          {% for lst in prefill_lists or [] %}
+          <option value="{{ lst.name }}" {% if rule.expected_list == lst.name %}selected{% endif %}>{{ lst.name }}</option>
+          {% endfor %}
+          {% if rule.expected_list and rule.expected_list not in (prefill_lists or [])|map(attribute='name')|list %}
+          <option value="{{ rule.expected_list }}" selected>{{ rule.expected_list }} (missing list)</option>
+          {% endif %}
+        </select>
       </div>
       <div class="field">
         <label>Unlisted groups</label>
@@ -554,7 +598,10 @@ function describeRule(row) {
   var expectedGroups = row.querySelector('textarea[name="rule_expected_groups"]').value
     .split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
   var strict = row.querySelector('select[name="rule_strict_groups"]').value === 'yes';
-  var expectedNote = expectedGroups.length
+  var expectedList = row.querySelector('select[name="rule_expected_list"]').value;
+  var expectedNote = expectedList
+    ? ' Expects groups from the "' + expectedList + '" list every delivery' + (strict ? '; unlisted groups flag' : '') + '.'
+    : expectedGroups.length
     ? ' Expects ' + expectedGroups.map(function (v) { return '"' + v + '"'; }).join(', ') + ' every delivery' + (strict ? '; unlisted groups flag' : '') + '.'
     : '';
   if (kind === 'sum_equals') return 'Whole file: ' + left + ' sums to ' + (expected || '(expected total)') + filter + '.';
@@ -573,6 +620,77 @@ function refreshRulePreviews() {
     row.querySelector('.rule-preview').textContent = describeRule(row);
   });
 }
+// Keep rule expected-list pickers in step with the list names above.
+function refreshExpectedLists() {
+  var names = [];
+  document.querySelectorAll('input[name="list_name"]').forEach(function (i) {
+    var name = i.value.trim();
+    if (name && names.indexOf(name) === -1) names.push(name);
+  });
+  document.querySelectorAll('select.rule-expected-list').forEach(function (s) {
+    var current = s.value;
+    s.innerHTML = '';
+    var typed = document.createElement('option');
+    typed.value = '';
+    typed.textContent = 'typed groups above';
+    s.appendChild(typed);
+    names.forEach(function (name) {
+      var option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      s.appendChild(option);
+    });
+    if (names.indexOf(current) !== -1) {
+      s.value = current;
+    } else if (current) {
+      var missing = document.createElement('option');
+      missing.value = current;
+      missing.textContent = current + ' (missing list)';
+      s.appendChild(missing);
+      s.value = current;
+    }
+  });
+}
+document.getElementById('expected-lists').addEventListener('change', refreshExpectedLists);
+document.getElementById('add-list').addEventListener('click', function () {
+  var rows = document.querySelectorAll('.list-row');
+  var last = rows[rows.length - 1];
+  var clone = last.cloneNode(true);
+  clone.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
+  last.after(clone);
+});
+{% if edit_dataset and last_delivery_groups %}
+// Fill a rule's typed expected groups from the last delivery's
+// distinct group values. Review before saving; nothing auto-saves.
+var lastDeliveryGroups = {{ last_delivery_groups|tojson }};
+document.getElementById('cross-rules').addEventListener('click', function (event) {
+  if (!event.target.classList.contains('populate-groups')) return;
+  var row = event.target.closest('.rule-row');
+  var kind = row.querySelector('select[name="rule_kind"]').value;
+  var groupBy = kind === 'group_count_band'
+    ? row.querySelector('select[name="rule_left"]').value
+    : row.querySelector('select[name="rule_right"]').value;
+  var note = row.querySelector('.populate-note');
+  var entry = lastDeliveryGroups[groupBy];
+  if (!entry || !entry.values.length) {
+    note.textContent = 'The last delivery has no ' + groupBy + ' groups to fill from.';
+    return;
+  }
+  var box = row.querySelector('textarea[name="rule_expected_groups"]');
+  if (box.value.trim() && !window.confirm(
+    'Replace the typed expected groups with the last delivery values?'
+  )) return;
+  box.value = entry.values.join('\n');
+  row.querySelector('select[name="rule_expected_list"]').value = '';
+  note.textContent = 'Filled ' + entry.values.length + ' of ' + entry.total +
+    ' distinct ' + groupBy + ' groups from the delivery of ' +
+    (entry.run_created_at || '').slice(0, 16).replace('T', ' ') + ' UTC' +
+    (entry.total > entry.values.length ? ' (incomplete: list cap reached, the rest would flag)' : '') +
+    ', counting every row (the rule filter is not applied)' +
+    '; review before saving.';
+  refreshRulePreviews();
+});
+{% endif %}
 document.getElementById('cross-rules').addEventListener('change', refreshRulePreviews);
 document.getElementById('cross-rules').addEventListener('input', refreshRulePreviews);
 refreshRulePreviews();
@@ -585,6 +703,7 @@ document.getElementById('add-rule').addEventListener('click', function () {
   clone.querySelector('select[name="rule_severity"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_strict_groups"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_filter_column"]').selectedIndex = 0;
+  clone.querySelector('select[name="rule_expected_list"]').selectedIndex = 0;
   last.after(clone);
   refreshRuleColumns();
   refreshRulePreviews();

@@ -153,7 +153,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   no counted rows in a delivery is flagged by name, so a missing
   location cannot pass silently, each listed group adds one
   presence check whether it arrived or not, and strict mode also
-  flags arrived groups outside the list. Without a list, groups
+  flags arrived groups outside the list. Rules expecting the same
+  groups can share a named expected list on the contract
+  (`expected_lists`, up to 20 lists, referenced by `expected_list`)
+  instead of repeating values, so the lists cannot drift; editing
+  a list is a contract change (new version, acknowledgements
+  reactivated, diff by value) and lists ride in export, import,
+  clones, and checker saves. The builder can fill typed groups
+  from the last delivery's distinct group values for review, and
+  a missing group beside a look-alike arrival (case, spacing, or
+  punctuation folded, or a small edit distance) pairs as a likely
+  rename in the violation and on the dataset page, where the
+  owner can accept it as a new version; nothing auto-accepts. Without a list, groups
   are judged as present in the file, and a rule that can judge
   no group fails visibly. Sum, balance, total band, and grouped
   rules can count only rows matching a filter (filter column
@@ -609,7 +620,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1217 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1248 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

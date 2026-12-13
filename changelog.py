@@ -20,6 +20,17 @@ ENTRIES = [
             "with the numbers shown, and cosmetic contract saves "
             "such as reordering an allowed list no longer create "
             "a version or reactivate acknowledgements.",
+            "Shared expected lists: grouped rules that expect the "
+            "same groups can now share one named list on the "
+            "contract instead of repeating the values, so the "
+            "lists cannot drift apart. Editing a list saves a new "
+            "contract version and the version diff shows the "
+            "change by value. The contract builder can fill "
+            "expected groups from the last delivery for review, "
+            "and when an expected group is missing but a "
+            "look-alike arrived, the result pairs them as a "
+            "likely rename and the dataset page offers one-click "
+            "accept; nothing changes until you accept.",
             "Expected groups: grouped rules can now list the "
             "groups that must arrive in every delivery, so a "
             "missing location or account is flagged by name "

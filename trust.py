@@ -124,7 +124,8 @@ def send_reset_email(db_path, user):
 
 def register_routes(
     app, db_path, login_required, parse_contract_form, render_dataset,
-    confirm_limiter, rule_rows=None, builder_rule_prefill=None
+    confirm_limiter, rule_rows=None, builder_rule_prefill=None,
+    list_rows=None, builder_list_prefill=None
 ):
     # confirm_limiter is an app.LoginRateLimiter keyed by user id: 5 wrong
     # current-password confirmations in 15 minutes lock both account forms.
@@ -136,15 +137,20 @@ def register_routes(
             abort(404)
         return dataset
 
-    def edit_page(dataset, error=None, status=200, prefill_rules=None):
+    def edit_page(
+        dataset, error=None, status=200, prefill_rules=None,
+        prefill_lists=None,
+    ):
         columns = dataset["contract"]["columns"]
         rules = dataset["contract"].get("cross_rules")
+        lists = dataset["contract"].get("expected_lists")
         try:
             engine.validate_contract(dataset["contract"])
         except ValueError as exc:
             error = error or f"Replace the legacy contract to edit this dataset. {exc}"
             columns = []
             rules = []
+            lists = None
             status = 400
         return render_template(
             "dataset_new.html",
@@ -154,6 +160,14 @@ def register_routes(
                 prefill_rules
                 if prefill_rules is not None
                 else (rule_rows(rules) if rule_rows else [])
+            ),
+            prefill_lists=(
+                prefill_lists
+                if prefill_lists is not None
+                else (list_rows(lists) if list_rows else [])
+            ),
+            last_delivery_groups=store.latest_group_values(
+                db_path, dataset["id"], dataset["contract"]
             ),
             dataset_name=dataset["name"],
             edit_dataset=dataset,
@@ -181,14 +195,22 @@ def register_routes(
             if builder_rule_prefill
             else None
         )
+        submitted_lists = (
+            builder_list_prefill(request.form)
+            if builder_list_prefill
+            else None
+        )
         if error:
-            return edit_page(dataset, error, 400, submitted_rules)
+            return edit_page(
+                dataset, error, 400, submitted_rules, submitted_lists
+            )
         if not contract["columns"]:
             return edit_page(
                 dataset,
                 "A dataset needs at least one column.",
                 400,
                 submitted_rules,
+                submitted_lists,
             )
         result = store.update_dataset_contract(
             db_path,

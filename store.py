@@ -1695,6 +1695,322 @@ def add_allowed_value(
         )
         return new_no, None
 
+
+# --- Expected group lists: populate and rename review -------------------
+#
+# Named expected lists live in the contract JSON, so they version,
+# clone, export, and reactivate acknowledgements with the contract.
+# The helpers below read the latest run's retained source text:
+# populate offers its distinct group values for the builder, and
+# rename review pairs a missing expected group with a look-alike
+# arrival for the owner to accept or ignore. Nothing auto-applies.
+
+
+def _latest_run_source(conn, dataset_id):
+    """(run_id, source_text, created_at) of the latest run.
+
+    (None, None, None) when there is no run or it kept no source.
+    """
+    row = conn.execute(
+        "SELECT id, source_csv_text, created_at FROM runs"
+        " WHERE dataset_id = ?"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (dataset_id,),
+    ).fetchone()
+    if row is None or row["source_csv_text"] is None:
+        return None, None, None
+    return row["id"], row["source_csv_text"], row["created_at"]
+
+
+def _contract_headers(contract, rows):
+    """Contract column name to arrived file header (alias resolved)."""
+    arrived = set(rows[0]) if rows else set()
+    headers = {}
+    for column in (contract or {}).get("columns", []):
+        if not isinstance(column, dict) or not column.get("name"):
+            continue
+        name = column["name"]
+        if name in arrived:
+            headers[name] = name
+            continue
+        headers[name] = next(
+            (
+                alias
+                for alias in column.get("aliases") or []
+                if alias in arrived
+            ),
+            None,
+        )
+    return headers
+
+
+def latest_group_values(db_path, dataset_id, contract):
+    """Distinct group values from the latest delivery, per group column.
+
+    Returns {group_by: {"values": [...], "total": n, "run_id": id}}
+    for each column a grouped rule groups by. Values are sorted,
+    blank and type-invalid cells excluded, capped at the expected
+    list cap with the true total disclosed so truncation never
+    looks complete. Empty when the latest run kept no source text.
+    The builder fills a list from this for owner review; nothing
+    is saved until the owner submits the contract form.
+    """
+    group_columns = []
+    for rule in (contract or {}).get("cross_rules") or []:
+        if (
+            isinstance(rule, dict)
+            and rule.get("kind") in engine.GROUP_KINDS
+            and rule.get("group_by")
+            and rule["group_by"] not in group_columns
+        ):
+            group_columns.append(rule["group_by"])
+    if not group_columns:
+        return {}
+    with _connect(db_path) as conn:
+        run_id, text, created_at = _latest_run_source(conn, dataset_id)
+    if text is None:
+        return {}
+    try:
+        rows = engine.parse_csv_text(text)
+    except ValueError:
+        return {}
+    headers = _contract_headers(contract, rows)
+    columns = {
+        column["name"]: column
+        for column in (contract or {}).get("columns", [])
+        if isinstance(column, dict) and column.get("name")
+    }
+    result = {}
+    for group_by in group_columns:
+        header = headers.get(group_by)
+        column = columns.get(group_by)
+        if header is None or column is None:
+            continue
+        values = {
+            row.get(header, "")
+            for row in rows
+            if row.get(header, "")
+            and engine.type_is_valid(
+                row.get(header, ""),
+                column.get("type", "string"),
+                column.get("date_format"),
+            )
+        }
+        ordered = sorted(values)
+        result[group_by] = {
+            "values": ordered[:engine.MAX_EXPECTED_GROUPS],
+            "total": len(ordered),
+            "run_id": run_id,
+            "run_created_at": created_at,
+        }
+    return result
+
+
+def group_rename_suggestions(
+    db_path, dataset_id, contract, contract_version_id=None
+):
+    """Likely group renames on the latest run, for owner review.
+
+    Returns [{list_name, rule_index, group_by, expected, arrived,
+    run_id, run_created_at, rule_count, contract_version_id}].
+    Only suggestions already proven acceptable (the renamed
+    contract validates whole) are offered, so the button never
+    dead-ends. Empty when the latest run kept no source text.
+    """
+    with _connect(db_path) as conn:
+        run_id, text, created_at = _latest_run_source(conn, dataset_id)
+    if text is None:
+        return []
+    try:
+        rows = engine.parse_csv_text(text)
+    except ValueError:
+        return []
+    headers = _contract_headers(contract, rows)
+    rules = (contract or {}).get("cross_rules") or []
+    suggestions = []
+    for suggestion in engine.expected_group_renames(
+        contract, rows, headers
+    ):
+        if suggestion["list_name"]:
+            rule_count = sum(
+                1
+                for rule in rules
+                if isinstance(rule, dict)
+                and rule.get("expected_list")
+                == suggestion["list_name"]
+            )
+        else:
+            rule_count = 1
+        # Prove acceptance would succeed before offering it: the
+        # arrived value must fit every rule reading the list.
+        mutated = json.loads(json.dumps(contract))
+        if suggestion["list_name"]:
+            values = mutated["expected_lists"][
+                suggestion["list_name"]
+            ]
+            mutated["expected_lists"][suggestion["list_name"]] = [
+                suggestion["arrived"]
+                if value == suggestion["expected"]
+                else value
+                for value in values
+            ]
+        else:
+            rule = mutated["cross_rules"][suggestion["rule_index"]]
+            rule["expected_groups"] = [
+                suggestion["arrived"]
+                if value == suggestion["expected"]
+                else value
+                for value in rule.get("expected_groups") or []
+            ]
+        try:
+            engine.validate_contract(mutated)
+        except ValueError:
+            continue
+        suggestions.append(
+            {
+                **suggestion,
+                "run_id": run_id,
+                "run_created_at": created_at,
+                "rule_count": rule_count,
+                "contract_version_id": contract_version_id,
+            }
+        )
+    return suggestions
+
+
+def accept_group_rename(
+    db_path, dataset_id, user_id, *, list_name, rule_index,
+    expected, arrived, run_id=None, contract_version_id=None,
+):
+    """Accept a suggested group rename as a new contract version.
+
+    Replaces the expected value with the arrived one in the named
+    list (or the rule's embedded list), so every rule reading that
+    list follows. Guards: owner only, the rename must still be a
+    current suggestion on the latest run (no arbitrary edits
+    through this route, no stale page), the new value must fit the
+    contract (allowed lists, filters, caps revalidated whole).
+    Audit metadata carries counts and version numbers only, never
+    the values. Returns (new_version_no, None) or (None, error).
+    """
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return None, "Dataset not found."
+        if (
+            contract_version_id is not None
+            and row["current_contract_version_id"]
+            != contract_version_id
+        ):
+            return None, (
+                "The contract changed since this suggestion. "
+                "Review the current suggestions."
+            )
+        latest_id, text, _created = _latest_run_source(conn, dataset_id)
+        if text is None or (run_id is not None and run_id != latest_id):
+            return None, (
+                "A newer run has arrived since this suggestion. "
+                "Review the latest run before accepting renames."
+            )
+        contract = json.loads(row["contract_json"])
+        try:
+            rows = engine.parse_csv_text(text)
+        except ValueError:
+            rows = []
+        headers = _contract_headers(contract, rows)
+        current = engine.expected_group_renames(contract, rows, headers)
+        match = next(
+            (
+                suggestion
+                for suggestion in current
+                if suggestion["expected"] == expected
+                and suggestion["arrived"] == arrived
+                and (
+                    suggestion["list_name"] == list_name
+                    if list_name
+                    else suggestion["list_name"] is None
+                    and suggestion["rule_index"] == rule_index
+                )
+            ),
+            None,
+        )
+        if match is None:
+            return None, (
+                "That rename is no longer suggested by the latest "
+                "run. Review the current suggestions."
+            )
+        if list_name:
+            values = (contract.get("expected_lists") or {}).get(
+                list_name
+            )
+            if not isinstance(values, list) or expected not in values:
+                return None, "That expected list has changed."
+            if arrived in values:
+                return None, "That group is already in the list."
+            contract["expected_lists"][list_name] = [
+                arrived if value == expected else value
+                for value in values
+            ]
+            list_count = len(values)
+        else:
+            rules = contract.get("cross_rules") or []
+            if not 0 <= rule_index < len(rules):
+                return None, "That rule has changed."
+            values = rules[rule_index].get("expected_groups") or []
+            if expected not in values:
+                return None, "That expected list has changed."
+            if arrived in values:
+                return None, "That group is already in the list."
+            rules[rule_index]["expected_groups"] = [
+                arrived if value == expected else value
+                for value in values
+            ]
+            list_count = len(values)
+        try:
+            engine.validate_contract(contract, name=row["name"])
+        except ValueError as exc:
+            return None, str(exc)
+        prev_no = conn.execute(
+            "SELECT MAX(version_no) FROM contract_versions"
+            " WHERE dataset_id = ?",
+            (dataset_id,),
+        ).fetchone()[0] or 0
+        new_no = prev_no + 1
+        contract_json = json.dumps(contract)
+        version_id = conn.execute(
+            "INSERT INTO contract_versions (dataset_id, version_no,"
+            " contract_json, created_by_user_id, change_summary,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                dataset_id,
+                new_no,
+                contract_json,
+                user_id,
+                "Expected group rename accepted",
+                _utc_now(),
+            ),
+        ).lastrowid
+        conn.execute(
+            "UPDATE datasets SET contract_json = ?,"
+            " current_contract_version_id = ? WHERE id = ?",
+            (contract_json, version_id, dataset_id),
+        )
+        _audit(
+            conn,
+            "expected_group_renamed",
+            f"Expected group rename accepted; contract version "
+            f"{new_no} created",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            previous_version_no=prev_no,
+            new_version_no=new_no,
+            list_count=list_count,
+            named_list=bool(list_name),
+        )
+        return new_no, None
+
 # --- Warning acknowledgements -------------------------------------------
 #
 # The owner can acknowledge a warning group (column, rule, and

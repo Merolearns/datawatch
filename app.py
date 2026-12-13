@@ -210,12 +210,101 @@ def _parse_contract_form(form):
         return None, error
     if rules:
         contract["cross_rules"] = rules
+    lists, error = _parse_expected_lists_form(form)
+    if error:
+        return None, error
+    if lists:
+        contract["expected_lists"] = lists
     try:
         engine.validate_contract(contract, name=contract["name"], check_patterns=True)
     except ValueError as exc:
         return None, str(exc)
     return contract, None
 
+
+
+def _parse_expected_lists_form(form):
+    """Named expected lists from the builder. Returns (lists, error).
+
+    One row per list: a name plus values one per line. Blank rows
+    are the spare row and are skipped; a name without values or
+    values without a name is unfinished, never dropped quietly.
+    Shape caps are judged by engine.validate_contract.
+    """
+    names = form.getlist("list_name")
+    values_list = form.getlist("list_values")
+    if len(names) > engine.MAX_EXPECTED_LISTS + 1:
+        return None, (
+            f"A contract can have up to {engine.MAX_EXPECTED_LISTS} "
+            "named expected lists."
+        )
+    lists = {}
+    for i, raw_name in enumerate(names):
+        name = raw_name.strip()
+        raw_values = values_list[i] if i < len(values_list) else ""
+        values = [
+            value.strip()
+            for value in raw_values.splitlines()
+            if value.strip()
+        ]
+        if not name and not values:
+            continue
+        if not name:
+            return None, (
+                "One expected list has values but no name. Name "
+                "it so rules can reference it, or clear its values."
+            )
+        if not values:
+            return None, (
+                f"Expected list {name!r} has no groups. Add one "
+                "group per line, or clear its name."
+            )
+        if name in lists:
+            return None, f"Expected list {name!r} is defined twice."
+        lists[name] = values
+    return lists, None
+
+
+def _list_rows(lists):
+    """Normalize contract expected lists to builder row shape.
+
+    Accepts the contract dict or already-built builder rows (a
+    rejected form's prefill), so callers never double-convert.
+    """
+    if isinstance(lists, list):
+        return lists
+    rows = []
+    if isinstance(lists, dict):
+        for name, values in lists.items():
+            rows.append(
+                {
+                    "name": name,
+                    "groups": "\n".join(values or []),
+                }
+            )
+    return rows
+
+
+def _builder_list_prefill(form):
+    """Rebuild expected-list rows from a rejected form."""
+    names = form.getlist("list_name")[:engine.MAX_EXPECTED_LISTS + 1]
+    values_list = form.getlist("list_values")
+    rows = []
+    for i, name in enumerate(names):
+        rows.append(
+            {
+                "name": name[:engine.MAX_EXPECTED_LIST_NAME],
+                "groups": (
+                    values_list[i][
+                        : engine.MAX_EXPECTED_GROUPS
+                        * (engine.MAX_ALLOWED_VALUE + 2)
+                    ]
+                    if i < len(values_list)
+                    else ""
+                ),
+            }
+        )
+    return rows
 
 def _parse_cross_rules_form(form):
     """Cross-field rules from the builder form. Returns (rules, error).
@@ -245,6 +334,7 @@ def _parse_cross_rules_form(form):
     filter_columns = form.getlist("rule_filter_column")
     filter_values = form.getlist("rule_filter_values")
     expected_groups = form.getlist("rule_expected_groups")
+    expected_lists = form.getlist("rule_expected_list")
     strict_groups = form.getlist("rule_strict_groups")
 
     def field(values, i):
@@ -289,6 +379,7 @@ def _parse_cross_rules_form(form):
                 or field(maximums, i)
                 or field(filter_values, i)
                 or field(expected_groups, i)
+                or field(expected_lists, i)
                 or field(strict_groups, i) == "yes"
                 or field(rule_severities, i) == "warning"
             ):
@@ -471,8 +562,9 @@ def _parse_cross_rules_form(form):
         # must arrive every delivery, one per line; strict mode
         # also flags arrived groups outside the list.
         groups = lines(expected_groups, i)
+        list_name = field(expected_lists, i)
         strict = field(strict_groups, i)
-        if groups or strict:
+        if groups or list_name or strict:
             if rule["kind"] not in engine.GROUP_KINDS:
                 return None, (
                     "Only grouped rules can expect named groups; "
@@ -480,13 +572,22 @@ def _parse_cross_rules_form(form):
                 )
             if strict not in ("", "yes"):
                 return None, "Strict groups is on or off."
-            if strict == "yes" and not groups:
+            if groups and list_name:
+                return None, (
+                    "A grouped rule takes its expected groups from "
+                    "one place: the typed list or a named list, "
+                    "not both. Clear one of them."
+                )
+            if strict == "yes" and not groups and not list_name:
                 return None, (
                     "Strict groups needs the expected group list "
-                    "it compares against, one group per line."
+                    "it compares against, one group per line, or "
+                    "a named list."
                 )
             if groups:
                 rule["expected_groups"] = groups
+            if list_name:
+                rule["expected_list"] = list_name
             if strict == "yes":
                 rule["strict_groups"] = True
         severity = field(rule_severities, i)
@@ -579,6 +680,7 @@ def _rule_rows(rules):
                 "expected_groups": "\n".join(
                     rule.get("expected_groups") or []
                 ),
+                "expected_list": rule.get("expected_list") or "",
                 "strict_groups": (
                     "yes" if rule.get("strict_groups") else ""
                 ),
@@ -604,6 +706,7 @@ def _builder_rule_prefill(form):
     filter_columns = form.getlist("rule_filter_column")
     filter_values = form.getlist("rule_filter_values")
     expected_groups = form.getlist("rule_expected_groups")
+    expected_lists = form.getlist("rule_expected_list")
     strict_groups = form.getlist("rule_strict_groups")
 
     def field(values, i, limit=engine.MAX_COLUMN_NAME):
@@ -646,6 +749,9 @@ def _builder_rule_prefill(form):
                     i,
                     engine.MAX_EXPECTED_GROUPS
                     * (engine.MAX_ALLOWED_VALUE + 2),
+                ),
+                "expected_list": field(
+                    expected_lists, i, engine.MAX_EXPECTED_LIST_NAME
                 ),
                 "strict_groups": (
                     "yes"
@@ -742,9 +848,19 @@ def _parse_contract_import(text):
             "Some cross-field rules could not be imported: a rule "
             "carries fields this version does not understand."
         )
+    raw_lists = contract_in.get("expected_lists")
+    lists = checker.sanitize_expected_lists(raw_lists)
+    if raw_lists is not None and lists != raw_lists:
+        # A list that does not survive sanitizing whole would
+        # silently change what referencing rules expect.
+        return None, (
+            "Some expected group lists could not be imported: "
+            "check list names and values against the limits."
+        )
     rules = checker.sanitize_cross_rules(
         raw_rules,
         {column["name"] for column in columns},
+        set(lists),
     )
     if raw_rules is not None and (
         not isinstance(raw_rules, list) or len(rules) != len(raw_rules)
@@ -756,6 +872,8 @@ def _parse_contract_import(text):
         )
     if rules:
         contract["cross_rules"] = rules
+    if lists:
+        contract["expected_lists"] = lists
     try:
         engine.validate_contract(contract, name=name, check_patterns=True)
     except ValueError as exc:
@@ -1532,11 +1650,17 @@ def create_app(db_path=None):
                 if isinstance(column, dict)
             ],
         }
+        lists = checker.sanitize_expected_lists(
+            dataset["contract"].get("expected_lists")
+        )
         if dataset["contract"].get("cross_rules"):
             contract["cross_rules"] = checker.sanitize_cross_rules(
                 dataset["contract"]["cross_rules"],
                 {column["name"] for column in contract["columns"]},
+                set(lists),
             )
+        if lists:
+            contract["expected_lists"] = lists
         payload = {
             "format": CONTRACT_EXPORT_FORMAT,
             "version": 1,
@@ -1758,6 +1882,7 @@ def create_app(db_path=None):
         error=None,
         prefill=None,
         prefill_rules=None,
+        prefill_lists=None,
         dataset_name="orders",
         draft=None,
         contract_origin="manual",
@@ -1775,6 +1900,7 @@ def create_app(db_path=None):
             error=error,
             prefill=prefill or ORDERS_CONTRACT["columns"],
             prefill_rules=_rule_rows(prefill_rules),
+            prefill_lists=_list_rows(prefill_lists),
             dataset_name=dataset_name,
             draft=draft,
             contract_origin=contract_origin,
@@ -2000,6 +2126,7 @@ def create_app(db_path=None):
                 error=error,
                 prefill=_builder_prefill(request.form),
                 prefill_rules=_builder_rule_prefill(request.form),
+                prefill_lists=_builder_list_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -2012,6 +2139,7 @@ def create_app(db_path=None):
                 error="A dataset needs at least one column.",
                 prefill=_builder_prefill(request.form),
                 prefill_rules=_builder_rule_prefill(request.form),
+                prefill_lists=_builder_list_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -2028,6 +2156,7 @@ def create_app(db_path=None):
                 error=str(exc),
                 prefill=contract["columns"],
                 prefill_rules=contract.get("cross_rules"),
+                prefill_lists=contract.get("expected_lists"),
                 dataset_name=contract["name"],
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -2093,6 +2222,10 @@ def create_app(db_path=None):
             ),
             warning_groups=store.latest_warning_groups(
                 db_path, dataset["id"]
+            ),
+            group_renames=store.group_rename_suggestions(
+                db_path, dataset["id"], dataset["contract"],
+                dataset.get("current_contract_version_id"),
             ),
             warning_acknowledgements=(
                 store.list_warning_acknowledgements(
@@ -2369,6 +2502,46 @@ def create_app(db_path=None):
         )
 
     @app.route(
+        "/datasets/<int:dataset_id>/group-renames", methods=["POST"]
+    )
+    @login_required
+    def dataset_accept_group_rename(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        try:
+            run_id = int(request.form.get("run_id", ""))
+        except ValueError:
+            run_id = None
+        try:
+            rule_index = int(request.form.get("rule_index", ""))
+        except ValueError:
+            rule_index = -1
+        try:
+            contract_version_id = int(
+                request.form.get("contract_version_id", "")
+            )
+        except ValueError:
+            contract_version_id = None
+        _version, error = store.accept_group_rename(
+            db_path,
+            dataset_id,
+            session["user_id"],
+            list_name=request.form.get("list_name", "") or None,
+            rule_index=rule_index,
+            expected=request.form.get("expected", ""),
+            arrived=request.form.get("arrived", ""),
+            run_id=run_id,
+            contract_version_id=contract_version_id,
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#group-renames"
+        )
+
+    @app.route(
         "/datasets/<int:dataset_id>/warning-acknowledgements",
         methods=["POST"],
     )
@@ -2605,7 +2778,9 @@ def create_app(db_path=None):
     trust.register_routes(app, db_path, login_required, _parse_contract_form,
                           _render_dataset, LoginRateLimiter(),
                           rule_rows=_rule_rows,
-                          builder_rule_prefill=_builder_rule_prefill)
+                          builder_rule_prefill=_builder_rule_prefill,
+                          list_rows=_list_rows,
+                          builder_list_prefill=_builder_list_prefill)
 
     # Scheduled monitoring runs while the server is running. One thread per
     # app, started once; skipped entirely when DATAWATCH_NO_SCHEDULER=1

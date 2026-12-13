@@ -135,6 +135,14 @@ GROUP_KINDS = frozenset((
     "group_unique", "group_sum_equals", "group_count_band",
 ))
 MAX_EXPECTED_GROUPS = 200
+# Named expected lists live on the contract under "expected_lists"
+# (name to values) so several grouped rules share one list and the
+# values cannot drift apart rule by rule. A rule references a list
+# with "expected_list" instead of embedding "expected_groups";
+# embedded lists keep working. Editing a list is a contract change
+# like any other: new version, acknowledgements reactivated.
+MAX_EXPECTED_LISTS = 20
+MAX_EXPECTED_LIST_NAME = 64
 # Failing groups each produce a violation so error counts stay
 # exact against the per-group check count; the retained-violation
 # cap bounds how many are listed, with truncation disclosed.
@@ -307,6 +315,7 @@ def validate_contract(contract, *, name=None, check_patterns=False):
                     redos.validate_pattern(pattern)
                 except redos.PatternUnsafeError as exc:
                     raise ValueError(f"Pattern for {label!r} is not allowed: {exc}") from exc
+    _validate_expected_lists(contract)
     _validate_cross_rules(contract, columns)
 
 
@@ -616,24 +625,239 @@ def _validate_filter(rule, columns):
             )
 
 
-def _validate_expected_groups(rule, columns):
-    """Optional expected-group list on grouped rules.
 
-    expected_groups names groups that must arrive in every
-    delivery; a listed group with zero counted rows is a
+def group_values_problem(values):
+    """True when a group value list breaks the shared shape rules."""
+    return (
+        not isinstance(values, list)
+        or not 1 <= len(values) <= MAX_EXPECTED_GROUPS
+        or any(
+            not isinstance(value, str)
+            or not value
+            or value != value.strip()
+            or "\n" in value
+            or "\r" in value
+            or len(value) > MAX_ALLOWED_VALUE
+            for value in values
+        )
+        or len(set(values)) != len(values)
+    )
+
+
+def _validate_expected_lists(contract):
+    """Named expected lists on the contract: name to group values.
+
+    The lists are part of the contract, so they version, export,
+    import, clone, and diff with it, and editing one reactivates
+    acknowledgements like any contract change. An unused list is
+    allowed (the owner may stage it before wiring a rule), but its
+    shape is still checked so a broken list cannot sit dormant.
+    """
+    lists = contract.get("expected_lists")
+    if lists is None:
+        return
+    if not isinstance(lists, dict) or len(lists) > MAX_EXPECTED_LISTS:
+        raise ValueError(
+            f"A contract can have up to {MAX_EXPECTED_LISTS} "
+            "named expected lists."
+        )
+    for name, values in lists.items():
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= MAX_EXPECTED_LIST_NAME
+            or name != name.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+        ):
+            raise ValueError(
+                "Expected list names must be 1 to "
+                f"{MAX_EXPECTED_LIST_NAME} characters with no "
+                "surrounding spaces or control characters."
+            )
+        if group_values_problem(values):
+            raise ValueError(
+                f"Expected list {name!r} must hold 1 to "
+                f"{MAX_EXPECTED_GROUPS} different values of 1 to "
+                f"{MAX_ALLOWED_VALUE} characters, with no leading "
+                "or trailing spaces or line breaks."
+            )
+
+
+def expected_group_values(contract, rule):
+    """The expected groups a rule checks: its embedded list, or the
+    named contract list it references. Empty when the rule expects
+    nothing or the reference dangles (validation rejects dangling
+    references at save; evaluation stays silent rather than crash
+    on a legacy contract)."""
+    embedded = rule.get("expected_groups")
+    if embedded:
+        return list(embedded)
+    name = rule.get("expected_list")
+    lists = (contract or {}).get("expected_lists")
+    if isinstance(name, str) and isinstance(lists, dict):
+        values = lists.get(name)
+        if isinstance(values, list):
+            return list(values)
+    return []
+
+
+def materialize_expected_list(contract, rule):
+    """Rule copy with a named-list reference resolved to values.
+
+    Evaluation and presence checks work on values; the reference
+    stays in the saved contract so one list edit reaches every
+    rule that names it.
+    """
+    if not rule.get("expected_list"):
+        return rule
+    resolved = dict(rule)
+    resolved["expected_groups"] = expected_group_values(contract, rule)
+    return resolved
+
+
+def _normalize_group_name(value):
+    """Name folded for rename comparison: case, spacing, and
+    punctuation differences disappear, so "North-West", "north west",
+    and "NORTH  WEST" all read as the same group typed differently."""
+    folded = re.sub(r"[^0-9a-z]+", " ", value.casefold())
+    return " ".join(folded.split())
+
+
+def _edit_distance(left, right):
+    """Optimal string alignment distance: insert, delete, substitute,
+    or transpose adjacent characters, each costing one. A transposed
+    pair ("Nroth" for "North") is one typo, not two."""
+    rows = [list(range(len(right) + 1))]
+    for i, lch in enumerate(left, 1):
+        row = [i]
+        for j, rch in enumerate(right, 1):
+            cost = 0 if lch == rch else 1
+            best = min(
+                rows[i - 1][j] + 1,
+                row[j - 1] + 1,
+                rows[i - 1][j - 1] + cost,
+            )
+            if (
+                i > 1 and j > 1
+                and lch == right[j - 2] and left[i - 2] == rch
+            ):
+                best = min(best, rows[i - 2][j - 2] + 1)
+            row.append(best)
+        rows.append(row)
+    return rows[-1][-1]
+
+
+def group_names_look_alike(expected, arrived):
+    """True when an arrived group reads as a mistyped expected one.
+
+    Equal after folding case, spacing, and punctuation, or within a
+    small edit distance: one edit for names up to six characters,
+    two for longer names, and never half the name or more, so short
+    distinct codes (A1 against A2 is one edit on two characters,
+    half the name) do not pair.
+    """
+    if expected == arrived:
+        return False
+    folded_expected = _normalize_group_name(expected)
+    folded_arrived = _normalize_group_name(arrived)
+    if not folded_expected or not folded_arrived:
+        return False
+    if folded_expected == folded_arrived:
+        return True
+    # Names differing only in their numbers are distinct groups
+    # (Store 1001 against Store 1002, FY2024 against FY2025), not
+    # typos of each other.
+    if re.sub(r"\d+", "#", folded_expected) == re.sub(
+        r"\d+", "#", folded_arrived
+    ):
+        return False
+    shortest = min(len(folded_expected), len(folded_arrived))
+    if shortest < 4:
+        return False
+    limit = 1 if shortest <= 10 else 2
+    if abs(len(folded_expected) - len(folded_arrived)) > limit:
+        return False
+    distance = _edit_distance(folded_expected, folded_arrived)
+    return distance <= limit and distance * 2 < shortest
+
+
+def pair_group_renames(missing, unexpected):
+    """Pair missing expected groups with look-alike arrived groups.
+
+    Returns {missing: arrived}. Each arrived group pairs with at
+    most one missing group, closest match first (folded-equal beats
+    edited, then smaller distance), so two missing names never both
+    claim the same arrival. Pairing is a suggestion for the owner;
+    nothing is accepted silently.
+    """
+    # Bound the pairing work: arrived names longer than any legal
+    # expected value can never be accepted as a rename, and the
+    # candidate set is capped deterministically.
+    unexpected = sorted(
+        name for name in unexpected
+        if len(name) <= MAX_ALLOWED_VALUE
+    )[:2000]
+    candidates = []
+    for expected in missing:
+        for arrived in unexpected:
+            if not group_names_look_alike(expected, arrived):
+                continue
+            folded = (
+                _normalize_group_name(expected)
+                == _normalize_group_name(arrived)
+            )
+            distance = _edit_distance(
+                _normalize_group_name(expected),
+                _normalize_group_name(arrived),
+            )
+            candidates.append(
+                (0 if folded else 1, distance, expected, arrived)
+            )
+    # An ambiguous tie (two arrivals equally close to one missing
+    # group) pairs nothing: guessing wrong renames the wrong group.
+    best = {}
+    for folded, distance, expected, _arrived in candidates:
+        score = (folded, distance)
+        if expected not in best or score < best[expected][0]:
+            best[expected] = (score, 1)
+        elif score == best[expected][0]:
+            best[expected] = (score, best[expected][1] + 1)
+    candidates = [
+        candidate for candidate in candidates
+        if best[candidate[2]][1] == 1
+    ]
+    pairs = {}
+    claimed = set()
+    for _folded, _distance, expected, arrived in sorted(candidates):
+        if expected in pairs or arrived in claimed:
+            continue
+        pairs[expected] = arrived
+        claimed.add(arrived)
+    return pairs
+
+
+def _validate_expected_groups(rule, columns, contract=None):
+    """Optional expected groups on grouped rules.
+
+    expected_groups embeds the values on the rule; expected_list
+    names a shared list on the contract instead, so several rules
+    read one list and cannot drift. Exactly one source: both set
+    is ambiguous about which list governs. The groups must arrive
+    in every delivery; a listed group with zero counted rows is a
     violation, so a missing location or account cannot pass
-    silently. strict_groups additionally flags groups that
-    arrive without being listed; present groups are still judged
-    normally either way. An expected group outside the group
-    column's allowed list is dead on arrival, rejected at save
-    like a dead filter value. When the row filter is on the group
-    column itself, an expected group the filter excludes could
-    never arrive, so that combination is rejected too.
+    silently. strict_groups additionally flags groups that arrive
+    without being listed; present groups are still judged normally
+    either way. An expected group outside the group column's
+    allowed list is dead on arrival, rejected at save like a dead
+    filter value. When the row filter is on the group column
+    itself, an expected group the filter excludes could never
+    arrive, so that combination is rejected too. A reference to a
+    list the contract does not define is rejected plainly.
     """
     kind = rule.get("kind")
-    expected = rule.get("expected_groups")
+    embedded = rule.get("expected_groups")
+    list_name = rule.get("expected_list")
     strict = rule.get("strict_groups")
-    if expected is None and strict is None:
+    if embedded is None and list_name is None and strict is None:
         return
     if kind not in GROUP_KINDS:
         raise ValueError(
@@ -644,31 +868,37 @@ def _validate_expected_groups(rule, columns):
         raise ValueError(
             "Strict groups is either on or omitted from the rule."
         )
-    if expected is None:
+    if embedded is not None and list_name is not None:
+        raise ValueError(
+            "A grouped rule takes its expected groups from one "
+            "place: the typed list or a named list, not both. "
+            "Clear one of them."
+        )
+    if embedded is None and list_name is None:
         raise ValueError(
             "Strict groups needs the expected group list it "
             "compares against."
         )
-    if (
-        not isinstance(expected, list)
-        or not 1 <= len(expected) <= MAX_EXPECTED_GROUPS
-        or any(
-            not isinstance(value, str)
-            or not value
-            or value != value.strip()
-            or "\n" in value
-            or "\r" in value
-            or len(value) > MAX_ALLOWED_VALUE
-            for value in expected
-        )
-        or len(set(expected)) != len(expected)
-    ):
-        raise ValueError(
-            f"Expected groups must be 1 to {MAX_EXPECTED_GROUPS} "
-            f"different values of 1 to {MAX_ALLOWED_VALUE} "
-            "characters, with no leading or trailing spaces or "
-            "line breaks."
-        )
+    if list_name is not None:
+        lists = (contract or {}).get("expected_lists")
+        if not isinstance(list_name, str) or not isinstance(
+            lists, dict
+        ) or list_name not in lists:
+            raise ValueError(
+                f"Expected list {list_name!r} does not exist on "
+                "this contract. Define it under expected group "
+                "lists, or type the groups on the rule."
+            )
+        expected = lists[list_name]
+    else:
+        expected = embedded
+        if group_values_problem(expected):
+            raise ValueError(
+                f"Expected groups must be 1 to {MAX_EXPECTED_GROUPS} "
+                f"different values of 1 to {MAX_ALLOWED_VALUE} "
+                "characters, with no leading or trailing spaces or "
+                "line breaks."
+            )
     group_by = rule.get("group_by")
     allowed = next(
         (
@@ -698,6 +928,82 @@ def _validate_expected_groups(rule, columns):
                 "expected groups."
             )
 
+
+def expected_group_renames(contract, rows, headers):
+    """Likely group renames in one delivery, for owner review.
+
+    For each grouped rule with expected groups (embedded or named
+    list), pairs a missing expected group with a look-alike arrived
+    group (see pair_group_renames). Presence counts the same rows
+    evaluation counts: the rule filter applies, and blank or
+    type-invalid group cells do not count as arrived. headers maps
+    contract column names to the file header that arrived (alias
+    resolved), or None when the column did not arrive. Returns
+    [{list_name, rule_index, group_by, expected, arrived}], deduped
+    so rules sharing one named list suggest the rename once.
+    Nothing is applied here; accepting is the owner's action.
+    """
+    columns = {
+        column["name"]: column
+        for column in (contract or {}).get("columns", [])
+        if isinstance(column, dict) and column.get("name")
+    }
+    suggestions = []
+    seen = set()
+    for index, rule in enumerate(
+        (contract or {}).get("cross_rules") or []
+    ):
+        if not isinstance(rule, dict):
+            continue
+        if rule.get("kind") not in GROUP_KINDS:
+            continue
+        expected = expected_group_values(contract, rule)
+        if not expected:
+            continue
+        group_by = rule.get("group_by")
+        group_column = columns.get(group_by)
+        if group_column is None:
+            continue
+        header = headers.get(group_by)
+        if header is None:
+            present = set()
+        else:
+            if rule.get("filter_column") is not None and (
+                headers.get(rule["filter_column"]) is None
+            ):
+                # Evaluation skips the rule whole when a referenced
+                # column did not arrive; no presence, no pairing.
+                continue
+            matched, _filtered, _skipped = _filtered_rows(
+                rule, rows, columns, headers
+            )
+            present = set()
+            for _index, row in matched:
+                group = row.get(header, "")
+                if group and type_is_valid(
+                    group,
+                    group_column.get("type", "string"),
+                    group_column.get("date_format"),
+                ):
+                    present.add(group)
+        missing = [g for g in expected if g not in present]
+        unexpected = [g for g in present if g not in set(expected)]
+        for old, new in pair_group_renames(missing, unexpected).items():
+            list_name = rule.get("expected_list")
+            key = (list_name or index, old, new)
+            if key in seen:
+                continue
+            seen.add(key)
+            suggestions.append(
+                {
+                    "list_name": list_name,
+                    "rule_index": index,
+                    "group_by": group_by,
+                    "expected": old,
+                    "arrived": new,
+                }
+            )
+    return suggestions
 
 def _validate_cross_rules(contract, columns):
     rules = contract.get("cross_rules")
@@ -735,7 +1041,7 @@ def _validate_cross_rules(contract, columns):
                     f"Cross-field rule references unknown column {name!r}."
                 )
         _validate_filter(rule, columns)
-        _validate_expected_groups(rule, columns)
+        _validate_expected_groups(rule, columns, contract)
         if kind == "date_order":
             left, right = names
             if left == right:
@@ -958,15 +1264,15 @@ def _validate_cross_rules(contract, columns):
         seen.add(marker)
 
 
-def describe_cross_rule(rule):
+def describe_cross_rule(rule, contract=None):
     """One cross-field rule in plain words, for pages and diffs."""
-    text = _describe_cross_rule(rule)
+    text = _describe_cross_rule(rule, contract)
     if isinstance(rule, dict) and rule.get("severity") == "warning":
         text += " (warning)"
     return text
 
 
-def _describe_cross_rule(rule):
+def _describe_cross_rule(rule, contract=None):
     kind = rule.get("kind")
     if kind == "date_order":
         return f"{rule.get('left')} on or before {rule.get('right')}"
@@ -1036,7 +1342,7 @@ def _describe_cross_rule(rule):
         return (
             f"{rule.get('column')} unique within "
             f"{rule.get('group_by')}"
-            f"{_filter_words(rule)}{_expected_group_words(rule)}"
+            f"{_filter_words(rule)}{_expected_group_words(rule, contract)}"
         )
     if kind == "group_sum_equals":
         if rule.get("expected_column") is not None:
@@ -1052,7 +1358,7 @@ def _describe_cross_rule(rule):
                 f"each {rule.get('group_by')}"
             )
         text += _filter_words(rule)
-        text += _expected_group_words(rule)
+        text += _expected_group_words(rule, contract)
         if rule.get("tolerance"):
             text += f" (tolerance {rule['tolerance']:g})"
         return text
@@ -1060,7 +1366,7 @@ def _describe_cross_rule(rule):
         return (
             f"rows per {rule.get('group_by')} "
             f"{_band_words(rule.get('min_rows'), rule.get('max_rows'))}"
-            f"{_filter_words(rule)}{_expected_group_words(rule)}"
+            f"{_filter_words(rule)}{_expected_group_words(rule, contract)}"
         )
     return "cross-field rule"
 
@@ -1077,8 +1383,24 @@ def _filter_words(rule):
     return f" counting only rows where {column} is one of {shown}"
 
 
-def _expected_group_words(rule):
-    """Plain words for a rule's expected groups, or empty."""
+def _expected_group_words(rule, contract=None):
+    """Plain words for a rule's expected groups, or empty.
+
+    A named-list reference is described by name (and size, when the
+    contract is at hand) so a diff shows which shared list governs
+    the rule; the list contents diff separately by value.
+    """
+    list_name = rule.get("expected_list")
+    if list_name:
+        values = expected_group_values(contract, rule)
+        size = f" ({len(values)} groups)" if values else ""
+        text = (
+            f"; expects {rule.get('group_by')} from the "
+            f"{list_name!r} list{size} every delivery"
+        )
+        if rule.get("strict_groups"):
+            text += "; unlisted groups flag"
+        return text
     expected = rule.get("expected_groups") or []
     if not expected:
         return ""
@@ -2249,7 +2571,7 @@ def parse_date(value, date_format=None):
         return None, False
 
 
-def _type_is_valid(value: str, col_type: str, date_format=None) -> bool:
+def type_is_valid(value: str, col_type: str, date_format=None) -> bool:
     if col_type == "string":
         return True
     if col_type == "integer":
@@ -2300,7 +2622,7 @@ def value_satisfies_column(column, value):
     """
     col_type = column.get("type", "string")
     date_format = column.get("date_format")
-    if not _type_is_valid(value, col_type, date_format):
+    if not type_is_valid(value, col_type, date_format):
         return False
     if col_type in ("integer", "number", "date"):
         comparable = _comparable(value, col_type, date_format)
@@ -2409,7 +2731,7 @@ def _column_total(rows, header, col_type):
         value = row.get(header, "")
         number = (
             _decimal(value)
-            if value != "" and _type_is_valid(value, col_type)
+            if value != "" and type_is_valid(value, col_type)
             else None
         )
         if number is None:
@@ -2454,7 +2776,7 @@ def _filtered_rows(rule, rows, columns, headers):
     matched, filtered, skipped = [], 0, 0
     for index, row in enumerate(rows):
         value = row.get(header, "")
-        if value == "" or not _type_is_valid(
+        if value == "" or not type_is_valid(
             value, filter_type, filter_format
         ):
             skipped += 1
@@ -2496,7 +2818,7 @@ def _group_rows(rows, header, group_column):
     skipped = 0
     for row in rows:
         group = row.get(header, "")
-        if group == "" or not _type_is_valid(
+        if group == "" or not type_is_valid(
             group,
             group_column.get("type", "string"),
             group_column.get("date_format"),
@@ -2572,6 +2894,12 @@ def _expected_group_failures(
     group_by = rule["group_by"]
     failures = []
     checks = 0
+    missing = [group for group in expected if group not in present]
+    unexpected = [group for group in present if group not in set(expected)]
+    # A missing group beside a look-alike arrival reads as a rename
+    # or typo, not two unrelated facts. Pair them in the message;
+    # accepting the rename stays the owner's explicit action.
+    renames = pair_group_renames(missing, unexpected)
     for group in expected:
         checks += 1
         if group not in present:
@@ -2580,6 +2908,11 @@ def _expected_group_failures(
                 "delivery but no rows for it were counted in "
                 f"this file{_filter_note(rule, filtered, matched)}"
             )
+            if group in renames:
+                message += (
+                    f"; {renames[group]!r} arrived instead and "
+                    "looks like a rename or typo of it"
+                )
             if ungroupable:
                 rows_word = "row" if ungroupable == 1 else "rows"
                 message += (
@@ -2718,7 +3051,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             totals = set()
             for row in group_rows:
                 value = row.get(headers[expected_column], "")
-                if value == "" or not _type_is_valid(
+                if value == "" or not type_is_valid(
                     value,
                     columns[expected_column].get("type", "string"),
                 ):
@@ -2840,7 +3173,7 @@ def _evaluate_aggregate_rule(
         for row_idx, row in matched:
             value = row.get(arrived[0], "")
             group = row.get(arrived[1], "")
-            if group == "" or not _type_is_valid(
+            if group == "" or not type_is_valid(
                 group, columns[group_by].get("type", "string"),
                 columns[group_by].get("date_format"),
             ):
@@ -2849,7 +3182,7 @@ def _evaluate_aggregate_rule(
             # The group arrived even when this row's value cell
             # cannot be judged; presence is about the group.
             present.add(group)
-            if value == "" or not _type_is_valid(
+            if value == "" or not type_is_valid(
                 value, columns[column].get("type", "string"),
                 columns[column].get("date_format"),
             ):
@@ -2976,7 +3309,7 @@ def _evaluate_aggregate_rule(
         totals = set()
         for row in rows:
             value = row.get(arrived[1], "")
-            if value == "" or not _type_is_valid(
+            if value == "" or not type_is_valid(
                 value, columns[expected_column].get("type", "string")
             ):
                 continue
@@ -3095,6 +3428,9 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     filtered = 0
     base_violations = violations
     for rule in rules:
+        # Named expected lists resolve to values for judging; the
+        # saved contract keeps the reference.
+        rule = materialize_expected_list(contract, rule)
         violations = _RuleViolations(
             base_violations, cross_rule_fingerprint(rule)
         )
@@ -3168,7 +3504,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
             if any(value == "" for value in values):
                 continue
             if any(
-                not _type_is_valid(
+                not type_is_valid(
                     value,
                     columns[name].get("type", "string"),
                     columns[name].get("date_format"),
@@ -3440,7 +3776,7 @@ def validate(
 
             # Type check.
             checks_run += 1
-            if not _type_is_valid(value, col_type, date_format):
+            if not type_is_valid(value, col_type, date_format):
                 if col_type == "date" and parse_date(value, date_format)[1]:
                     message = (
                         f"{name} date {value!r} is ambiguous "

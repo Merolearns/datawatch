@@ -2,9 +2,10 @@
 
 Compares columns added or removed, per-column rule changes (type,
 required, unique, min, max, pattern, allowed values, header
-aliases, date format, severity, per-rule severity overrides), and
-cross-field rules added or removed. No cell data is involved;
-contracts never contain any.
+aliases, date format, severity, per-rule severity overrides),
+cross-field rules added or removed, and named expected lists added,
+removed, or changed by value. No cell data is involved; contracts
+never contain any.
 """
 
 import json
@@ -99,11 +100,53 @@ def contract_diff(previous, current):
         for rule in (contract or {}).get("cross_rules") or []:
             if isinstance(rule, dict):
                 marker = json.dumps(rule, sort_keys=True, default=str)
-                rules[marker] = engine.describe_cross_rule(rule)
+                rules[marker] = engine.describe_cross_rule(rule, contract)
         return rules
 
     before_rules = rule_set(previous)
     after_rules = rule_set(current)
+
+    def expected_lists(contract):
+        lists = (contract or {}).get("expected_lists")
+        if not isinstance(lists, dict):
+            return {}
+        return {
+            name: list(values)
+            for name, values in lists.items()
+            if isinstance(name, str) and isinstance(values, list)
+        }
+
+    before_lists = expected_lists(previous)
+    after_lists = expected_lists(current)
+    lists_changed = []
+    for name in sorted(set(before_lists) | set(after_lists)):
+        old_values = before_lists.get(name)
+        new_values = after_lists.get(name)
+        if old_values == new_values:
+            continue
+        if old_values is None:
+            lists_changed.append(
+                f"Expected list {name!r} added: "
+                f"{', '.join(new_values)}"
+            )
+        elif new_values is None:
+            lists_changed.append(
+                f"Expected list {name!r} removed: "
+                f"{', '.join(old_values)}"
+            )
+        else:
+            gained = [v for v in new_values if v not in old_values]
+            lost = [v for v in old_values if v not in new_values]
+            parts = []
+            if gained:
+                parts.append(f"added {', '.join(gained)}")
+            if lost:
+                parts.append(f"removed {', '.join(lost)}")
+            if not parts:
+                parts.append("reordered")
+            lists_changed.append(
+                f"Expected list {name!r} changed: {'; '.join(parts)}"
+            )
     return {
         "added": added,
         "removed": removed,
@@ -118,4 +161,5 @@ def contract_diff(previous, current):
             for marker in before_rules
             if marker not in after_rules
         ],
+        "expected_lists_changed": lists_changed,
     }
