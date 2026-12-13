@@ -45,6 +45,19 @@
     {% if run.acknowledged_warnings %}<span class="stat">Acknowledged warnings: {{ run.acknowledged_warnings }}</span>{% endif %}
   </div>
 
+  {% if run.acknowledgement_excess_warnings %}
+  <section class="note" role="status">
+    <p>
+      <strong>Acknowledged warnings grew.</strong>
+      {{ run.acknowledgement_excess_warnings }} warning{{ 's' if run.acknowledgement_excess_warnings != 1 }}
+      exceeded the acknowledged volume for their group and were treated as
+      unacknowledged for this run: they are in the warnings count and the
+      score. The acknowledgement itself still covers its original volume.
+      <a href="/datasets/{{ run.dataset_id }}#warning-acknowledgements">Review or raise the ceiling</a>.
+    </p>
+  </section>
+  {% endif %}
+
   {% if run.duplicate_of_run_id %}
   <section class="note" role="status">
     <p>

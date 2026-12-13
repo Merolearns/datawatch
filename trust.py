@@ -180,17 +180,22 @@ def register_routes(
                 400,
                 submitted_rules,
             )
-        new_no = store.update_dataset_contract(
+        result = store.update_dataset_contract(
             db_path,
             dataset_id,
             session["user_id"],
             contract["name"],
             contract,
             request.form.get("change_summary"),
+            return_changed=True,
         )
-        if new_no is None:
+        if result is None:
             abort(404)
-        return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+        _new_no, changed = result
+        target = url_for("dataset_detail", dataset_id=dataset_id)
+        if not changed:
+            target += "?notice=unchanged"
+        return redirect(target)
 
     @app.route("/datasets/<int:dataset_id>/versions/<int:version_no>")
     @login_required

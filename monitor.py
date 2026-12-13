@@ -268,6 +268,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             "column_stats": {},
             "summary": {"errors": 1, "warnings": 0},
             "acknowledged_warnings": 0,
+            "acknowledgement_excess_warnings": 0,
         }
         result.update(engine.violation_metadata(result))
         result["column_sources"] = {}
@@ -724,6 +725,106 @@ def evaluate_freshness(db_path, now=None):
     return created
 
 
+def evaluate_acknowledgement_alerts(db_path, now=None):
+    """Alert once per acknowledgement lifecycle event: expiring
+    within the warning window, expired, or reactivated by a
+    contract change. Dedupe is persisted on the acknowledgement
+    row, so repeat ticks never re-alert. Expiry and reactivation
+    alert only when observed within the recent window, so
+    acknowledgements that ended before this shipped do not flood
+    on the first tick; the marker and audit entry still record
+    that the end was observed. Messages carry column and rule
+    only, never the acknowledged value or note."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now_iso = now.isoformat()
+    warn_until = (
+        now + datetime.timedelta(days=store.ACK_EXPIRY_WARNING_DAYS)
+    ).isoformat()
+    recent_from = (
+        now - datetime.timedelta(days=store.ACK_ALERT_RECENT_DAYS)
+    ).isoformat()
+    created = []
+    for ack in store.acknowledgement_alert_candidates(db_path):
+        try:
+            kind = None
+            message = None
+            group = (
+                f"{ack['column_name'] or 'whole file'} {ack['rule']}"
+            )
+            if ack["contract_version_id"] != (
+                ack["current_contract_version_id"]
+            ):
+                if ack["reactivated_alerted_at"]:
+                    continue
+                kind = "reactivated"
+                version_at = ack["current_version_created_at"] or ""
+                if version_at > recent_from:
+                    message = (
+                        f"A warning acknowledgement ({group}) was "
+                        "reactivated by a contract change. Those "
+                        "warnings count again from the next run."
+                    )
+            elif ack["expires_at"] and ack["expires_at"] <= now_iso:
+                if ack["expired_alerted_at"]:
+                    continue
+                kind = "expired"
+                if ack["expires_at"] > recent_from:
+                    message = (
+                        f"A warning acknowledgement ({group}) has "
+                        "expired. Those warnings count again from "
+                        "the next run."
+                    )
+            elif ack["expires_at"] and ack["expires_at"] <= warn_until:
+                if ack["expiry_alerted_at"]:
+                    continue
+                kind = "expiring"
+                message = (
+                    f"A warning acknowledgement ({group}) expires "
+                    f"on {ack['expires_at'][:10]}. After that, "
+                    "those warnings count again."
+                )
+            if kind is None:
+                continue
+            if not store.mark_acknowledgement_alerted(
+                db_path, ack, kind, now=now
+            ):
+                continue
+            if message is None:
+                continue
+            alert_id = store.create_alert(
+                db_path,
+                ack["dataset_id"],
+                None,
+                f"ack_{kind}",
+                message,
+                dedupe_key=f"ack-{kind}:{ack['id']}",
+            )
+            if alert_id is None:
+                continue
+            alert = {
+                "id": alert_id,
+                "dataset_id": ack["dataset_id"],
+                "run_id": None,
+                "rule": f"ack_{kind}",
+                "message": message,
+                "acknowledged": 0,
+            }
+            created.append(alert)
+            dataset = {
+                "id": ack["dataset_id"],
+                "name": ack["dataset_name"],
+            }
+            dispatch_webhook(db_path, dataset, alert)
+            dispatch_email_alert(db_path, dataset, alert)
+        except Exception as exc:  # one ack must not stop the others
+            logger.warning(
+                "event=ack_alert_error ack_id=%s error_type=%s",
+                ack["id"],
+                type(exc).__name__,
+            )
+    return created
+
+
 def _add_minutes(iso, minutes):
     when = datetime.datetime.fromisoformat(iso)
     return (when + datetime.timedelta(minutes=minutes)).isoformat()
@@ -884,6 +985,10 @@ def start_scheduler(db_path, interval_seconds=60):
                 evaluate_freshness(db_path)
             except Exception as exc:
                 logger.warning("event=freshness_tick_error error_type=%s", type(exc).__name__)
+            try:
+                evaluate_acknowledgement_alerts(db_path)
+            except Exception as exc:
+                logger.warning("event=ack_alert_tick_error error_type=%s", type(exc).__name__)
             try:
                 run_due_checks(db_path)
             except Exception as exc:

@@ -137,6 +137,9 @@
 </form>
 
 <h2 id="run-check">Run a check</h2>
+{% if notice %}
+<p class="note" role="status">{{ notice }}</p>
+{% endif %}
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}
@@ -225,7 +228,7 @@
 {% set ack_run_id, ack_groups, ack_truncated = warning_groups %}
 {% if ack_groups or warning_acknowledgements %}
 <h2 id="warning-acknowledgements">Warning acknowledgements</h2>
-<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings.</p>
+<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below.</p>
 {% if ack_groups %}
 <h3>Warnings on the latest run</h3>
 {% if ack_truncated %}<p class="muted small">The latest run stored a capped violation list, so these groups may be partial.</p>{% endif %}
@@ -279,9 +282,17 @@
     {% if ack.value is not none %}&ldquo;{{ ack.value }}&rdquo;{% else %}(all values){% endif %}
     &middot; {{ ack.scope|replace('_', ' ') }}
     &middot; <span class="badge">{{ ack.status }}</span>
+    {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} acknowledged){% endif %}
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
     {% if ack.note %}&middot; {{ ack.note }}{% endif %}
     {% if ack.active %}
+    {% if ack.ceiling is not none %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/ceiling" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Raise ceiling to <input type="number" name="ceiling" min="{{ ack.ceiling + 1 }}" max="1000000" step="1" required aria-label="New acknowledgement ceiling"></label>
+      <button type="submit" class="btn btn-small">Raise ceiling</button>
+    </form>
+    {% endif %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/revoke" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-small">Revoke</button>

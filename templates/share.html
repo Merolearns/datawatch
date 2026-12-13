@@ -27,6 +27,15 @@
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
 
+    {% if run.acknowledgement_excess_warnings %}
+    <p class="note" role="status">
+      <strong>Acknowledged warnings grew.</strong>
+      {{ run.acknowledgement_excess_warnings }} warning{{ 's' if run.acknowledgement_excess_warnings != 1 }}
+      exceeded the volume the owner acknowledged and are counted as
+      unacknowledged warnings above.
+    </p>
+    {% endif %}
+
     {% if run.duplicate_of_run_id %}
     <p class="note" role="status">
       <strong>Duplicate delivery.</strong> This file has exactly the same

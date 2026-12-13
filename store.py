@@ -180,6 +180,13 @@ def init_db(db_path) -> None:
             conn, "violations", "acknowledged",
             "INTEGER NOT NULL DEFAULT 0",
         )
+        # Warnings that matched an acknowledgement group but grew
+        # past its ceiling: counted in runs.warnings, disclosed in
+        # their own column so the growth is visible in the digest.
+        _add_column_if_missing(
+            conn, "runs", "acknowledgement_excess_warnings",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
         _init_warning_acknowledgements(conn)
         _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
         _add_column_if_missing(conn, "datasets", "last_csv_text", "TEXT")
@@ -861,6 +868,7 @@ def save_run(
     errors = summary.get("errors", 0)
     warnings = summary.get("warnings", 0)
     acknowledged_warnings = result.get("acknowledged_warnings", 0)
+    excess_warnings = result.get("acknowledgement_excess_warnings", 0)
     metadata = engine.violation_metadata(result)
     if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
         metadata["violations_truncated"] = True
@@ -879,8 +887,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -889,6 +897,7 @@ def save_run(
                 errors,
                 warnings,
                 acknowledged_warnings,
+                excess_warnings,
                 result["total_rows"],
                 result["checks_run"],
                 json.dumps(result["column_stats"]),
@@ -962,7 +971,7 @@ def get_run(db_path, run_id):
         row = conn.execute(
             """
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
-                   r.acknowledged_warnings,
+                   r.acknowledged_warnings, r.acknowledgement_excess_warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
                    r.content_hash, r.duplicate_of_run_id, r.column_sources_json, r.source_info,
@@ -1284,6 +1293,10 @@ def digest_rows(db_path, user_id, since_iso):
                 (SELECT COALESCE(SUM(r.acknowledged_warnings), 0)
                  FROM runs r WHERE {delivery})
                     AS acknowledged_warnings_total,
+                (SELECT COALESCE(
+                    SUM(r.acknowledgement_excess_warnings), 0)
+                 FROM runs r WHERE {delivery})
+                    AS acknowledgement_excess_total,
                 (SELECT COUNT(*) FROM alerts a
                  WHERE a.dataset_id = d.id AND a.created_at > ?)
                     AS alerts_fired,
@@ -1296,7 +1309,7 @@ def digest_rows(db_path, user_id, since_iso):
             FROM datasets d
             WHERE d.user_id = ?
             """,
-            (since_iso,) * 9 + (user_id,),
+            (since_iso,) * 10 + (user_id,),
         ).fetchall()
         result = []
         for row in rows:
@@ -1414,13 +1427,20 @@ def _column_diff(old_columns, new_columns):
 
 
 def update_dataset_contract(
-    db_path, dataset_id, user_id, name, contract, change_summary=None
+    db_path, dataset_id, user_id, name, contract, change_summary=None,
+    return_changed=False,
 ):
     """Save an edited contract as a new immutable version and make it current.
 
     Old version rows are never updated. Editing alone leaves pattern_blocked
     as it is: only a passing run against the new version clears it.
     Returns the new version number, or None when the user does not own it.
+    With return_changed, returns (version_number, changed) instead.
+
+    A save whose contract is identical to the current version
+    creates no version: acknowledgements are bound to the version,
+    and a no-op edit must not reactivate them. A rename alone
+    updates the dataset name without a version for the same reason.
     """
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1428,6 +1448,21 @@ def update_dataset_contract(
         if row is None:
             return None
         engine.validate_contract(contract, name=name)
+        old_contract = json.loads(row["contract_json"])
+        if json.dumps(contract, sort_keys=True) == json.dumps(
+            old_contract, sort_keys=True
+        ):
+            if name != row["name"]:
+                conn.execute(
+                    "UPDATE datasets SET name = ? WHERE id = ?",
+                    (name, dataset_id),
+                )
+            current_no = conn.execute(
+                "SELECT MAX(version_no) FROM contract_versions"
+                " WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0] or 0
+            return (current_no, False) if return_changed else current_no
         prev_no = conn.execute(
             "SELECT MAX(version_no) FROM contract_versions WHERE dataset_id = ?",
             (dataset_id,),
@@ -1451,7 +1486,6 @@ def update_dataset_contract(
             " current_contract_version_id = ? WHERE id = ?",
             (name, contract_json, version_id, dataset_id),
         )
-        old_contract = json.loads(row["contract_json"])
         old_columns = old_contract.get("columns", [])
         converted_from_sample = _is_sample_contract(
             old_contract
@@ -1476,7 +1510,7 @@ def update_dataset_contract(
             # point that sample creation deliberately did not count.
             with events.isolated(conn):
                 events.contract_saved(conn, user_id, dataset_id)
-        return new_no
+        return (new_no, True) if return_changed else new_no
 
 
 def warning_allowed_suggestions(db_path, dataset_id, contract, limit=20):
@@ -1651,6 +1685,25 @@ def add_allowed_value(
 ACK_SCOPES = ("next_delivery", "days_30", "until_contract_change")
 MAX_ACTIVE_ACKNOWLEDGEMENTS = 100
 MAX_ACK_NOTE = 500
+# Growth guard: an acknowledgement covers the volume it was made
+# for, not unbounded growth. The ceiling is the greater of twice
+# the observed count or the observed count plus ten; warnings past
+# the ceiling in one delivery count as unacknowledged for that run.
+ACK_GROWTH_MULTIPLIER = 2
+ACK_GROWTH_HEADROOM = 10
+MAX_ACK_CEILING = 1_000_000
+# Expiry alerts: warn this many days before expiry, and only alert
+# on expiry or contract-change reactivation observed within this
+# window, so pre-existing acknowledgements never flood on deploy.
+ACK_EXPIRY_WARNING_DAYS = 3
+ACK_ALERT_RECENT_DAYS = 7
+
+
+def ack_ceiling_for(observed_count):
+    return max(
+        ACK_GROWTH_MULTIPLIER * observed_count,
+        observed_count + ACK_GROWTH_HEADROOM,
+    )
 _ACK_RULE_TO_SEVERITY_KIND = {
     "required": "required",
     "type": "type",
@@ -1684,6 +1737,26 @@ def _init_warning_acknowledgements(conn) -> None:
         CREATE INDEX IF NOT EXISTS idx_warning_acks_dataset
             ON warning_acknowledgements (dataset_id, id);
         """
+    )
+    # Growth guard volume and one-shot alert markers. Legacy
+    # acknowledgements keep NULL observed_count and ceiling, which
+    # means no growth guard: they were made without a volume, so
+    # they keep covering the group until they end another way.
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "observed_count", "INTEGER"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "ceiling", "INTEGER"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "expiry_alerted_at", "TEXT"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "expired_alerted_at", "TEXT"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "reactivated_alerted_at",
+        "TEXT",
     )
 
 
@@ -1822,23 +1895,28 @@ def create_warning_acknowledgement(
                 "A newer run has arrived since this warning list. "
                 "Review the latest run before acknowledging."
             )
-        observed = conn.execute(
-            "SELECT 1 FROM violations WHERE run_id = ?"
+        observed_count = conn.execute(
+            "SELECT COUNT(*) FROM violations WHERE run_id = ?"
             " AND (column_name = ?"
             "      OR (? = '' AND column_name IS NULL))"
             " AND rule = ?"
             " AND severity = 'warning'"
-            " AND (? IS NULL OR value = ?) LIMIT 1",
+            " AND (? IS NULL OR value = ?)",
             (
                 latest["id"], column_name, column_name, rule,
                 value, value,
             ),
-        ).fetchone()
-        if observed is None:
+        ).fetchone()[0]
+        if not observed_count:
             return None, (
                 "That warning was not on the latest run, so it "
                 "cannot be acknowledged yet."
             )
+        # Growth guard volume: the count on the run the owner
+        # reviewed. When that run's violation list was truncated
+        # the count can understate the group; the ceiling headroom
+        # and the raise control cover that.
+        ceiling = ack_ceiling_for(observed_count)
         existing = conn.execute(
             "SELECT * FROM warning_acknowledgements WHERE dataset_id = ?",
             (dataset_id,),
@@ -1869,8 +1947,8 @@ def create_warning_acknowledgement(
             "INSERT INTO warning_acknowledgements"
             " (dataset_id, contract_version_id, column_name, rule,"
             "  value, note, scope, expires_at, created_by_user_id,"
-            "  created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  created_at, observed_count, ceiling)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 dataset_id,
                 row["current_contract_version_id"],
@@ -1882,6 +1960,8 @@ def create_warning_acknowledgement(
                 expires_at,
                 user_id,
                 now_iso,
+                observed_count,
+                ceiling,
             ),
         ).lastrowid
         _audit(
@@ -1895,6 +1975,8 @@ def create_warning_acknowledgement(
             scope=scope,
             value_specific=value is not None,
             has_note=note is not None,
+            observed_count=observed_count,
+            ceiling=ceiling,
         )
         return ack_id, None
 
@@ -1975,24 +2057,108 @@ def active_warning_acknowledgements(
 def warning_acknowledgement_matcher(acknowledgements):
     """Engine matcher (column, rule, value) -> bool. A value-specific
     acknowledgement matches only that exact value; a value-free one
-    matches every value for the column and rule."""
+    matches every value for the column and rule.
+
+    Growth guard: each acknowledgement covers up to its ceiling of
+    matching warnings in one delivery, in the order validation
+    reports them. Matches past the ceiling return False, so they
+    count as ordinary unacknowledged warnings for that run, and
+    are tallied on matcher.excess for disclosure. A NULL ceiling
+    (acknowledgements made before the guard) is unlimited. One
+    matcher serves one validation; counts never carry across runs.
+    """
     groups = {}
     for ack in acknowledgements:
         # Whole-file acknowledgements store an empty column; their
         # violations carry no column at all.
         column = ack["column_name"] or None
         groups.setdefault((column, ack["rule"]), []).append(
-            ack["value"]
+            {
+                "id": ack["id"],
+                "value": ack["value"],
+                "ceiling": ack.get("ceiling"),
+                "matched": 0,
+            }
         )
 
     def matches(column, rule, value):
-        values = groups.get((column, rule))
-        if not values:
-            return False
-        return any(ack_value is None or ack_value == value
-                   for ack_value in values)
+        for entry in groups.get((column, rule), ()):
+            if entry["value"] is not None and entry["value"] != value:
+                continue
+            entry["matched"] += 1
+            ceiling = entry["ceiling"]
+            if ceiling is not None and entry["matched"] > ceiling:
+                matches.excess += 1
+                matches.excess_by_ack[entry["id"]] = (
+                    matches.excess_by_ack.get(entry["id"], 0) + 1
+                )
+                return False
+            return True
+        return False
 
+    matches.excess = 0
+    matches.excess_by_ack = {}
     return matches
+
+
+def raise_acknowledgement_ceiling(
+    db_path, ack_id, dataset_id, user_id, ceiling, now=None
+):
+    """Raise one active acknowledgement's growth ceiling. Owner
+    only. Returns (True, None) or (False, plain_error). The raise
+    is audit-logged with counts only."""
+    if (
+        not isinstance(ceiling, int)
+        or isinstance(ceiling, bool)
+        or ceiling < 1
+        or ceiling > MAX_ACK_CEILING
+    ):
+        return False, (
+            f"The ceiling must be a whole number between 1 and "
+            f"{MAX_ACK_CEILING:,}."
+        )
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        ack = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE id = ? AND dataset_id = ?",
+            (ack_id, dataset_id),
+        ).fetchone()
+        if ack is None or not _ack_is_active(
+            ack, row["current_contract_version_id"], now_iso
+        ):
+            return False, "That acknowledgement is no longer active."
+        current = ack["ceiling"]
+        if current is None:
+            return False, (
+                "That acknowledgement has no ceiling to raise."
+            )
+        if ceiling <= current:
+            return False, (
+                f"The ceiling is already {current:,}. Enter a "
+                "larger number to raise it."
+            )
+        conn.execute(
+            "UPDATE warning_acknowledgements SET ceiling = ?"
+            " WHERE id = ?",
+            (ceiling, ack_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_ceiling_raised",
+            "Warning acknowledgement ceiling raised",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            previous_ceiling=current,
+            ceiling=ceiling,
+        )
+        return True, None
 
 
 def claim_next_delivery_acknowledgements(db_path, ack_ids):
@@ -2021,17 +2187,129 @@ def claim_next_delivery_acknowledgements(db_path, ack_ids):
 
 def consume_next_delivery_acknowledgements(db_path, ack_ids, run_id):
     """Attach the claiming delivery's run id to claimed
-    next-delivery acknowledgements."""
+    next-delivery acknowledgements and audit the consumption
+    (metadata only: acknowledgement and run ids)."""
     if not ack_ids:
         return
     with _connect(db_path) as conn:
-        conn.executemany(
-            "UPDATE warning_acknowledgements"
-            " SET consumed_run_id = ?"
-            " WHERE id = ? AND consumed_run_id IS NULL"
-            " AND scope = 'next_delivery'",
-            [(run_id, ack_id) for ack_id in ack_ids],
+        conn.execute("BEGIN IMMEDIATE")
+        for ack_id in ack_ids:
+            ack = conn.execute(
+                "SELECT a.dataset_id, d.user_id, d.workspace_id"
+                " FROM warning_acknowledgements a"
+                " JOIN datasets d ON d.id = a.dataset_id"
+                " WHERE a.id = ? AND a.consumed_run_id IS NULL"
+                " AND a.scope = 'next_delivery'",
+                (ack_id,),
+            ).fetchone()
+            if ack is None:
+                continue
+            conn.execute(
+                "UPDATE warning_acknowledgements"
+                " SET consumed_run_id = ? WHERE id = ?",
+                (run_id, ack_id),
+            )
+            _audit(
+                conn,
+                "warning_acknowledgement_consumed",
+                "Next-delivery warning acknowledgement consumed",
+                ack["user_id"],
+                ack["workspace_id"],
+                ack["dataset_id"],
+                acknowledgement_id=ack_id,
+                run_id=run_id,
+            )
+
+
+_ACK_ALERT_MARKERS = {
+    "expiring": "expiry_alerted_at",
+    "expired": "expired_alerted_at",
+    "reactivated": "reactivated_alerted_at",
+}
+
+
+def acknowledgement_alert_candidates(db_path):
+    """Acknowledgements that may need an expiry or reactivation
+    alert: not revoked, not consumed, with the dataset facts the
+    scheduler needs to judge and route the alert. Sample datasets
+    are excluded; their warnings are onboarding help."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT a.*, d.name AS dataset_name, d.user_id,"
+            " d.workspace_id, d.contract_json,"
+            " d.current_contract_version_id,"
+            " v.created_at AS current_version_created_at"
+            " FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " LEFT JOIN contract_versions v"
+            "   ON v.id = d.current_contract_version_id"
+            " WHERE a.revoked_at IS NULL AND a.consumed_at IS NULL"
+            " ORDER BY a.id"
+        ).fetchall()
+    return [
+        dict(row)
+        for row in rows
+        if not _is_sample_contract_json(row["contract_json"])
+    ]
+
+
+def mark_acknowledgement_alerted(db_path, ack, kind, now=None):
+    """Record that one lifecycle alert fired for an acknowledgement,
+    exactly once per kind. Returns True when this call marked it.
+    Expiry and reactivation are audit-logged (metadata only);
+    the expiring-soon warning is an alert, not a state change,
+    so it is not audited."""
+    column = _ACK_ALERT_MARKERS[kind]
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            f"UPDATE warning_acknowledgements SET {column} = ?"
+            f" WHERE id = ? AND {column} IS NULL",
+            (now_iso, ack["id"]),
         )
+        if cur.rowcount == 0:
+            return False
+        if kind in ("expired", "reactivated"):
+            _audit(
+                conn,
+                f"warning_acknowledgement_{kind}",
+                "Warning acknowledgement "
+                + (
+                    "expired"
+                    if kind == "expired"
+                    else "reactivated by a contract change"
+                ),
+                ack["user_id"],
+                ack["workspace_id"],
+                ack["dataset_id"],
+                acknowledgement_id=ack["id"],
+                scope=ack["scope"],
+            )
+        return True
+
+
+def upcoming_ack_expiries(db_path, user_id, now=None, days=7):
+    """Active acknowledgements expiring within the next days,
+    per dataset, for the digest. Returns {dataset_id: count}."""
+    now_dt = now or datetime.now(timezone.utc)
+    horizon = (now_dt + timedelta(days=days)).isoformat()
+    now_iso = now_dt.isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT a.dataset_id, COUNT(*) AS n"
+            " FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " WHERE d.user_id = ? AND a.revoked_at IS NULL"
+            " AND a.consumed_at IS NULL"
+            " AND a.contract_version_id"
+            "     = d.current_contract_version_id"
+            " AND a.expires_at IS NOT NULL"
+            " AND a.expires_at > ? AND a.expires_at <= ?"
+            " GROUP BY a.dataset_id",
+            (user_id, now_iso, horizon),
+        ).fetchall()
+    return {row["dataset_id"]: row["n"] for row in rows}
 
 
 def latest_warning_groups(db_path, dataset_id, limit=50):
@@ -2374,7 +2652,7 @@ def _run_summary(conn, row):
 
 _SUMMARY_COLUMNS = (
     "r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,"
-    " r.acknowledged_warnings,"
+    " r.acknowledged_warnings, r.acknowledgement_excess_warnings,"
     " r.total_rows, r.checks_run, r.source, r.created_at,"
     " r.contract_version_id, r.violation_metadata_json, r.duplicate_of_run_id,"
     " v.version_no AS contract_version_no"

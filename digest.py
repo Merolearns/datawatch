@@ -17,7 +17,11 @@ Definitions, stated on the page so the numbers are checkable:
   deliveries in the window. Warnings never fail a delivery; they
   are counted here so soft rules stay visible without paging
   anyone. Acknowledged warnings are excluded from that count and
-  reported separately, so the exclusion is disclosed.
+  reported separately, so the exclusion is disclosed. Warnings
+  that grew past an acknowledgement ceiling are back in the
+  warnings count and also reported separately as excess.
+- Acknowledgement expiries: active warning acknowledgements
+  expiring within the next seven days, per dataset.
 - Active share links: distinct share links whose most recent open
   falls in the window. Open counts are cumulative per link, so this
   counts links, not individual opens.
@@ -37,6 +41,9 @@ def weekly_digest(db_path, user_id, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     since = now - datetime.timedelta(days=WINDOW_DAYS)
     rows = store.digest_rows(db_path, user_id, since.isoformat())
+    upcoming_expiries = store.upcoming_ack_expiries(
+        db_path, user_id, now=now, days=WINDOW_DAYS
+    )
     health_rows = {
         row["id"]: row
         for row in health.sort_health(store.dataset_health(db_path, user_id), now)
@@ -52,6 +59,9 @@ def weekly_digest(db_path, user_id, now=None):
         datasets.append(
             {
                 **row,
+                "upcoming_ack_expiries": upcoming_expiries.get(
+                    row["id"], 0
+                ),
                 "status": health_row.get("status", "No data yet"),
                 "trend": trend,
                 "avg_score": (
@@ -77,6 +87,12 @@ def weekly_digest(db_path, user_id, now=None):
         "warnings": sum(r.get("warnings_total") or 0 for r in datasets),
         "acknowledged_warnings": sum(
             r.get("acknowledged_warnings_total") or 0 for r in datasets
+        ),
+        "acknowledgement_excess_warnings": sum(
+            r.get("acknowledgement_excess_total") or 0 for r in datasets
+        ),
+        "upcoming_ack_expiries": sum(
+            r["upcoming_ack_expiries"] for r in datasets
         ),
         "share_links_opened": sum(r["share_links_opened"] for r in datasets),
         "late": sum(1 for r in datasets if r["status"] == "Late"),

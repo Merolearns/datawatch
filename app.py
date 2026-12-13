@@ -2037,7 +2037,8 @@ def create_app(db_path=None):
             )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
-    def _render_dataset(dataset, error=None, alert_prefill=None):
+    def _render_dataset(dataset, error=None, alert_prefill=None,
+                        notice=None):
         try:
             engine.validate_contract(dataset["contract"])
         except ValueError as exc:
@@ -2102,6 +2103,7 @@ def create_app(db_path=None):
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
+            notice=notice,
         )
 
     @app.route("/datasets/<int:dataset_id>")
@@ -2122,7 +2124,16 @@ def create_app(db_path=None):
                     "score_below": suggestion["score_below"],
                     "errors_above": suggestion["errors_above"],
                 }
-        return _render_dataset(dataset, alert_prefill=alert_prefill)
+        notice = None
+        if request.args.get("notice") == "unchanged":
+            notice = (
+                "Nothing changed: the contract is identical to the "
+                "current version, so no new version was saved and "
+                "warning acknowledgements stay in force."
+            )
+        return _render_dataset(
+            dataset, alert_prefill=alert_prefill, notice=notice
+        )
 
     @app.post("/datasets/<int:dataset_id>/tags")
     @login_required
@@ -2415,6 +2426,30 @@ def create_app(db_path=None):
             + "#warning-acknowledgements"
         )
 
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/ceiling",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_raise_acknowledgement_ceiling(dataset_id, ack_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        try:
+            ceiling = int(request.form.get("ceiling", ""))
+        except ValueError:
+            ceiling = None
+        _ok, error = store.raise_acknowledgement_ceiling(
+            db_path, ack_id, dataset_id, session["user_id"], ceiling
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
     @app.route("/digest")
     @login_required
     def weekly_digest():
@@ -2518,6 +2553,9 @@ def create_app(db_path=None):
                 "warnings": summary["warnings"],
                 "acknowledged_warnings": summary.get(
                     "acknowledged_warnings", 0
+                ),
+                "acknowledgement_excess_warnings": summary.get(
+                    "acknowledgement_excess_warnings", 0
                 ),
                 "total_rows": summary["total_rows"],
                 "created_at": summary["created_at"],

@@ -2003,6 +2003,9 @@ def violation_metadata(result):
     metadata.pop("violations")
     metadata["cross_skipped"] = result.get("cross_skipped", 0)
     metadata["cross_filtered"] = result.get("cross_filtered", 0)
+    metadata["acknowledgement_excess_warnings"] = result.get(
+        "acknowledgement_excess_warnings", 0
+    )
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
         metadata["violations_truncated"] = result.get(
@@ -3064,7 +3067,11 @@ def validate(
     marking warning violations the owner has accepted for now:
     they stay listed, marked acknowledged, but weigh zero in the
     score and stay out of the warnings count (see ViolationCounts).
-    It applies only when counts is not supplied by the caller.
+    It applies only when counts is not supplied by the caller. A
+    matcher may carry an excess tally (matches past an
+    acknowledgement growth ceiling); it is reported as
+    acknowledgement_excess_warnings so the growth is disclosed
+    next to the counts it rejoined.
     """
     validate_contract(contract)
     header = [key for key in rows[0] if key is not None] if rows else []
@@ -3378,6 +3385,12 @@ def validate(
             acknowledged_warnings - acknowledged_before_cross
         ),
         "acknowledged_warnings": acknowledged_warnings,
+        # Warnings that matched an acknowledgement group but grew
+        # past its ceiling: counted in warnings above, disclosed
+        # here so the excess is never silent.
+        "acknowledgement_excess_warnings": getattr(
+            acknowledged, "excess", 0
+        ) if counts is None else 0,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {
