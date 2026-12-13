@@ -11,6 +11,17 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Automated accessibility and print checks now "
+            "press real arrow keys on the dataset-retention "
+            "choices (focus and selection cycle together and "
+            "wrap), fail if a page gains elements the checks "
+            "cannot inspect without a stated reason, and "
+            "verify the dataset name, verification code, and "
+            "share link begin within the page boundaries in "
+            "both browser-print and generated-PDF versions. "
+            "The checks run in an emulated browser, not a "
+            "real phone or screen reader, and do not yet "
+            "cover rows added while building a contract.",
             "Printed share reports are now proof-checked end "
             "to end: the QR code is decoded from a screenshot "
             "of the printed page and must match the printed "

@@ -28,12 +28,26 @@ plus WeasyPrint for print-to-PDF text proof.
   desktop and phone every tabbable element must be reached
   or carry an allowlist reason (radio groups are reached
   with arrow keys after one Tab stop).
+- Radio arrow keys: every visible radio group is exercised
+  for real on desktop and phone. ArrowDown must cycle
+  focus and checked together through every option and
+  wrap; ArrowUp must wrap back. This proves the traversal
+  allowlist reason instead of assuming it.
+- Inventory blind spots: shadow DOM, iframes, canvas,
+  ARIA-role widgets outside the inventory selector, and
+  interactive nodes injected by script after load fail
+  the proof unless allowlisted with a reason.
 - QR decode: the printed share QR code is screenshotted
   under print emulation and decoded from pixels with the
   vendored jsQR; the payload must equal the printed link.
 - Chromium PDF text: identity block, verification code,
   print date and page furniture, share expiry,
   extracted with the stdlib parser in scripts/pdf_text.py.
+- PDF on-page visibility: identity text runs carry page
+  coordinates in both engines (Chromium through the
+  stdlib parser's matrix tracking, WeasyPrint through
+  pypdf) and must sit inside the page MediaBox, so text
+  rendered off-page cannot pass on presence alone.
 - Forced-colors emulation: media engages, buttons keep a
   border, links underlined, focus indicator present.
 - Reduced-motion emulation: button transitions compute to
@@ -45,6 +59,12 @@ plus WeasyPrint for print-to-PDF text proof.
   with expiry and QR caption.
 
 ## Results
+
+46 page-viewport combinations run: eight
+pages at all five viewports plus three error/empty
+states at desktop and 320px. Zero defects below means
+zero defects found by these checks in the combinations
+run, not a claim that the pages are defect-free.
 
 - landing @desktop: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 1265/1280
 - landing @phone: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 375/375
@@ -77,7 +97,9 @@ plus WeasyPrint for print-to-PDF text proof.
 - builder @landscape: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 812/812
 - builder @zoom200: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 625/640
 - dataset @desktop: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 1265/1280
+  radio retention_mode: 3 options arrow-key cycled with wrap, focus and checked together
 - dataset @phone: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 375/375
+  radio retention_mode: 3 options arrow-key cycled with wrap, focus and checked together
 - dataset @small: PASS; 25 tab stops reaching 24/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 320/320
 - dataset @landscape: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 812/812
 - dataset @zoom200: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 625/640
@@ -96,7 +118,7 @@ plus WeasyPrint for print-to-PDF text proof.
 
 ## Defects
 
-None found in this run.
+None found by these checks in this run.
 
 ## Defects this proof found and fixed (first run)
 
@@ -128,8 +150,8 @@ None found in this run.
 
 ## Chromium print-to-PDF text
 
-- run: 3 page(s), 2311 extracted characters, verification code DW-NHJF-JOWG, all expected strings present
-- share: 3 page(s), 1561 extracted characters, verification code DW-NHJF-JOWG, all expected strings present
+- run: 3 page(s), 2311 extracted characters, verification code DW-UZLU-BSOM, all expected strings present
+- share: 3 page(s), 1562 extracted characters, verification code DW-UZLU-BSOM, all expected strings present
 
 ## Honest engine limits
 
@@ -154,5 +176,21 @@ None found in this run.
   paper-only print date line so Chromium printouts are
   dated too. Other print engines may omit furniture.
 - Traversal completeness covers elements present in the
-  DOM with details expanded; content injected later by
-  script after user action is not inventoried.
+  DOM with details expanded. Interactive nodes injected
+  by script after load are flagged as blind spots, but
+  injection that only happens after a user action the
+  harness never takes (such as an add-row button) is
+  still not exercised; the builder's dynamic rows are
+  the known case.
+- PDF positions are text-run origins inside the page box
+  (CropBox where present); they do not prove glyphs are
+  not clipped by a clipping path, covered by later
+  paint, rendered invisible (rendering mode, opacity,
+  optional content), or colored to match the paper.
+- No accessibility-tree or screen-reader assertions:
+  accessible names, roles, states, relationships, and
+  announcement behavior are not checked by this proof.
+- Radio exercise focuses the group programmatically;
+  that Tab reaches the group's stop is proven by the
+  traversal completeness check, and Shift+Tab exit and
+  re-entry are not exercised.

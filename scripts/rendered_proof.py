@@ -1,4 +1,4 @@
-"""Rendered accessibility proof for DataWatch (tracks AP, AQ, AT).
+"""Rendered accessibility proof for DataWatch (AP, AQ, AT, AV).
 
 Boots a scratch instance on loopback with a seeded database, drives
 a headless Chromium shell over the DevTools protocol (Node driver in
@@ -9,7 +9,12 @@ reduced-motion emulation, print-media emulation, and Chromium
 print-to-PDF. Track AT adds traversal completeness (details
 expanded, every tabbable element reached or allowlisted with a
 reason), QR decode from a screenshot of the printed code, and
-Chromium PDF text assertions through scripts/pdf_text.py. A second
+Chromium PDF text assertions through scripts/pdf_text.py. Track
+AV exercises radio arrow keys for real, fails on inventory
+blind spots (shadow DOM, iframes, canvas, ARIA-role widgets,
+post-load script injection) unless allowlisted with a reason,
+and asserts identity text is positioned inside the PDF page
+box in both engines. A second
 step renders the run and share pages through WeasyPrint (when its
 venv is present) and asserts the print identity block, margin-box
 furniture, and share expiry survive into extracted PDF text.
@@ -64,6 +69,18 @@ VIEWPORTS = [
 STATE_VIEWPORTS = ["desktop", "small"]
 CONTROL_MIN = 44.0
 INLINE_LINK_MIN = 24.0
+
+# Blind-spot allowlist (track AV): content the inventory and Tab
+# traversal cannot see (shadow DOM, iframes, canvas, ARIA-role
+# widgets outside the inventory selector, interactive nodes
+# injected by script after load). An entry matches when page,
+# kind, and element substring all match; every entry needs a
+# reason a reviewer can judge. Empty is the healthy state.
+BLIND_SPOT_ALLOWLIST = [
+    # {"page": "builder", "kind": "canvas",
+    #  "match": "canvas#chart",
+    #  "reason": "decorative; data table beside it is inventoried"},
+]
 
 CONTRACT = {
     "name": "weekly-orders",
@@ -226,6 +243,41 @@ def _focus_contrast(stop):
     return None
 
 
+def _radio_defects(where, group):
+    """Judge one radio group's arrow-key exercise steps."""
+    defects = []
+    name = group["name"]
+    count = group["options"]
+    start = group["startIndex"]
+    steps = group["steps"]
+    # Expected focus sequence: start, ArrowDown cycle of length
+    # count wrapping to start, ArrowUp to the previous option
+    # (wrapping), ArrowDown back to start.
+    expected = [start]
+    expected += [(start + i) % count
+                 for i in range(1, count + 1)]
+    expected += [(start - 1) % count, start,
+                 (start + 1) % count, start]
+    if len(steps) != len(expected):
+        defects.append(
+            f"{where}: radio group {name!r} exercise recorded "
+            f"{len(steps)} steps, expected {len(expected)}")
+        return defects
+    for step, want in zip(steps, expected):
+        if step["focusIndex"] != want:
+            defects.append(
+                f"{where}: radio group {name!r} {step['key']} "
+                f"moved focus to option {step['focusIndex']}, "
+                f"expected {want} (arrow keys must cycle every "
+                "option and wrap)")
+        if not step["focusChecked"]:
+            defects.append(
+                f"{where}: radio group {name!r} {step['key']} "
+                "focused an option without checking it; focus "
+                "and selection must move together")
+    return defects
+
+
 def classify(result):
     """Turn one page/width audit into defect strings."""
     defects = []
@@ -380,6 +432,54 @@ def classify(result):
             defects.append(
                 f"{where}: and {len(unreached) - 10} more "
                 "tabbable elements Tab never reaches")
+    # Blind spots (track AV): anything the inventory cannot see
+    # must be allowlisted with a reason, never silently missed.
+    for item in audit.get("blindSpots", []):
+        allowed = any(
+            entry["page"] == result["page"]
+            and entry["kind"] == item["kind"]
+            and entry["match"] == item["element"]
+            and len(entry.get("reason", "").strip()) >= 20
+            for entry in BLIND_SPOT_ALLOWLIST)
+        if not allowed:
+            defects.append(
+                f"{where}: inventory blind spot, {item['kind']} "
+                f"{item['element']} is not inventoried or "
+                "traversed; remove it or allowlist it with a "
+                "reason in BLIND_SPOT_ALLOWLIST")
+    # Radio arrow keys (track AV): the traversal allowlist
+    # claims non-stop options are arrow-key reachable. On
+    # full-Tab viewports the driver exercises every visible
+    # group: ArrowDown must cycle focus and checked together
+    # through every option and wrap, ArrowUp must wrap back.
+    if result.get("fullTabs") and audit.get("radioGroups"):
+        radio = result.get("radio")
+        if radio is None:
+            defects.append(
+                f"{where}: page has radio groups but the "
+                "arrow-key exercise did not run")
+        else:
+            groups = radio["groups"]
+            if radio.get("totalGroups", len(groups)) > len(groups):
+                defects.append(
+                    f"{where}: {radio['totalGroups']} radio "
+                    "groups present but only "
+                    f"{len(groups)} exercised; the cap must not "
+                    "silently truncate coverage")
+            exercised = {group["name"] for group in groups}
+            for group in audit["radioGroups"]:
+                if not group["name"]:
+                    defects.append(
+                        f"{where}: radio inputs without a name "
+                        "form singleton groups that cannot "
+                        "arrow-navigate as a set")
+                elif group["name"] not in exercised:
+                    defects.append(
+                        f"{where}: radio group {group['name']!r} "
+                        "was not arrow-key exercised")
+            for group in groups:
+                defects.extend(
+                    _radio_defects(where, group))
     # QR decode (track AT): the share desktop audit screenshots
     # the printed code and decodes it from pixels; a missing or
     # mismatched payload is a defect, never a silent skip.
@@ -401,6 +501,70 @@ def classify(result):
     return defects
 
 
+def position_defects(label, pages, needles):
+    """Assert identity needles are placed inside the page box.
+
+    pages is [{"mediabox": [x0, y0, x1, y1] or None,
+               "runs": [{"text", "x", "y"}]}] from either
+    engine. A needle must appear in the positioned runs of one
+    page (runs concatenated, whitespace collapsed) with its
+    first and last runs inside that page's MediaBox. Text that
+    exists in the file but renders off-page fails here even
+    though plain text extraction would pass it.
+    """
+    defects = []
+    tolerance = 2.0
+    # Normalize each page once: collapsed text plus, per
+    # character, the index of the run it came from.
+    normalized = []
+    for page in pages:
+        chars = []
+        owners = []
+        for index, run in enumerate(page["runs"]):
+            for char in run["text"]:
+                if char.isspace():
+                    if chars and chars[-1] != " ":
+                        chars.append(" ")
+                        owners.append(index)
+                else:
+                    chars.append(char)
+                    owners.append(index)
+        normalized.append(("".join(chars), owners))
+    for needle in needles:
+        want = re.sub(r"\s+", " ", needle).strip()
+        placed = None
+        for page, (text, owners) in zip(pages, normalized):
+            at = text.find(want)
+            if at < 0:
+                continue
+            span = [page["runs"][index] for index in
+                    sorted(set(owners[at:at + len(want)]))]
+            placed = (page, span)
+            break
+        if placed is None:
+            defects.append(
+                f"{label}: no positioned text run carries "
+                f"{needle!r}; on-page visibility unproven")
+            continue
+        page, span = placed
+        box = page.get("mediabox")
+        if not box:
+            defects.append(
+                f"{label}: page carrying {needle!r} has no "
+                "MediaBox; on-page visibility unproven")
+            continue
+        for run in span:
+            if not (box[0] - tolerance <= run["x"]
+                    <= box[2] + tolerance
+                    and box[1] - tolerance <= run["y"]
+                    <= box[3] + tolerance):
+                defects.append(
+                    f"{label}: {needle!r} is placed at "
+                    f"({run['x']}, {run['y']}), outside the "
+                    f"page box {box}")
+    return defects
+
+
 def check_chromium_pdfs(out_dir, token):
     """Assert identity text in Chromium print-to-PDF output.
 
@@ -409,7 +573,7 @@ def check_chromium_pdfs(out_dir, token):
     because PDF chunks split words across layout runs.
     """
     sys.path.insert(0, os.path.join(REPO, "scripts"))
-    from pdf_text import extract_text
+    from pdf_text import extract_positions, extract_text
 
     expect_common = [
         "Weekly client orders",
@@ -443,12 +607,25 @@ def check_chromium_pdfs(out_dir, token):
             missing.append("print date")
         if label == "share" and token not in flat.replace(" ", ""):
             missing.append("share link token")
+        # On-page visibility (track AV): identity needles must
+        # sit inside the page box, not merely exist in the file.
+        with open(path, "rb") as handle:
+            positioned = extract_positions(handle.read())
+        identity = ["Weekly client orders", "Verification code"]
+        if codes[label]:
+            identity.append(codes[label])
+        if label == "share":
+            identity += ["Share link", token]
+        defects.extend(position_defects(
+            f"chromium {label}", positioned, identity))
         entries.append({
             "label": label,
             "pages": text.count("\f") + 1 if text else 0,
             "text_chars": len(text),
             "code": codes[label],
             "missing": missing,
+            "positioned_runs": sum(
+                len(page["runs"]) for page in positioned),
         })
         for needle in missing:
             defects.append(
@@ -607,12 +784,26 @@ def write_report(path, browser_name, results, defects, weasy,
         "  desktop and phone every tabbable element must be reached",
         "  or carry an allowlist reason (radio groups are reached",
         "  with arrow keys after one Tab stop).",
+        "- Radio arrow keys: every visible radio group is exercised",
+        "  for real on desktop and phone. ArrowDown must cycle",
+        "  focus and checked together through every option and",
+        "  wrap; ArrowUp must wrap back. This proves the traversal",
+        "  allowlist reason instead of assuming it.",
+        "- Inventory blind spots: shadow DOM, iframes, canvas,",
+        "  ARIA-role widgets outside the inventory selector, and",
+        "  interactive nodes injected by script after load fail",
+        "  the proof unless allowlisted with a reason.",
         "- QR decode: the printed share QR code is screenshotted",
         "  under print emulation and decoded from pixels with the",
         "  vendored jsQR; the payload must equal the printed link.",
         "- Chromium PDF text: identity block, verification code,",
         "  print date and page furniture, share expiry,",
         "  extracted with the stdlib parser in scripts/pdf_text.py.",
+        "- PDF on-page visibility: identity text runs carry page",
+        "  coordinates in both engines (Chromium through the",
+        "  stdlib parser's matrix tracking, WeasyPrint through",
+        "  pypdf) and must sit inside the page MediaBox, so text",
+        "  rendered off-page cannot pass on presence alone.",
         "- Forced-colors emulation: media engages, buttons keep a",
         "  border, links underlined, focus indicator present.",
         "- Reduced-motion emulation: button transitions compute to",
@@ -624,6 +815,12 @@ def write_report(path, browser_name, results, defects, weasy,
         "  with expiry and QR caption.",
         "",
         "## Results",
+        "",
+        f"{len(results)} page-viewport combinations run: eight",
+        "pages at all five viewports plus three error/empty",
+        "states at desktop and 320px. Zero defects below means",
+        "zero defects found by these checks in the combinations",
+        "run, not a claim that the pages are defect-free.",
         "",
     ]
     for result in results:
@@ -647,6 +844,17 @@ def write_report(path, browser_name, results, defects, weasy,
             f"elements, scrollWidth "
             f"{result['audit']['scrollWidth']}/"
             f"{result['audit']['innerWidth']}")
+        for group in (result.get("radio") or {}).get(
+                "groups", []):
+            lines.append(
+                f"  radio {group['name']}: {group['options']} "
+                "options arrow-key cycled with wrap, focus and "
+                "checked together")
+        blind = result["audit"].get("blindSpots", [])
+        if blind:
+            lines.append(
+                f"  blind spots: {len(blind)} "
+                f"({', '.join(sorted({b['kind'] for b in blind}))})")
         decode = result.get("qrDecode")
         if decode:
             lines.append(
@@ -659,7 +867,8 @@ def write_report(path, browser_name, results, defects, weasy,
     if defects:
         lines += [f"- {d}" for d in defects]
     else:
-        lines.append("None found in this run.")
+        lines.append(
+            "None found by these checks in this run.")
     lines += [
         "",
         "## Defects this proof found and fixed (first run)",
@@ -735,8 +944,24 @@ def write_report(path, browser_name, results, defects, weasy,
         "  paper-only print date line so Chromium printouts are",
         "  dated too. Other print engines may omit furniture.",
         "- Traversal completeness covers elements present in the",
-        "  DOM with details expanded; content injected later by",
-        "  script after user action is not inventoried.",
+        "  DOM with details expanded. Interactive nodes injected",
+        "  by script after load are flagged as blind spots, but",
+        "  injection that only happens after a user action the",
+        "  harness never takes (such as an add-row button) is",
+        "  still not exercised; the builder's dynamic rows are",
+        "  the known case.",
+        "- PDF positions are text-run origins inside the page box",
+        "  (CropBox where present); they do not prove glyphs are",
+        "  not clipped by a clipping path, covered by later",
+        "  paint, rendered invisible (rendering mode, opacity,",
+        "  optional content), or colored to match the paper.",
+        "- No accessibility-tree or screen-reader assertions:",
+        "  accessible names, roles, states, relationships, and",
+        "  announcement behavior are not checked by this proof.",
+        "- Radio exercise focuses the group programmatically;",
+        "  that Tab reaches the group's stop is proven by the",
+        "  traversal completeness check, and Shift+Tab exit and",
+        "  re-entry are not exercised.",
         "",
     ]
     with open(path, "w") as handle:
@@ -792,11 +1017,28 @@ def main():
         else run_weasy(app, dataset_id, run_id, token, out_dir,
                        password)
     if weasy:
+        code = next((entry["code"] for entry in chromium_pdf
+                     if entry.get("code")), None)
         for entry in weasy:
             for missing in entry["missing"]:
                 defects.append(
                     f"weasy {entry['label']}: PDF text missing "
                     f"{missing!r}")
+            # On-page visibility (track AV), WeasyPrint engine.
+            identity = ["Weekly client orders",
+                        "Verification code"]
+            if code:
+                identity.append(code)
+            if entry["label"] == "share":
+                identity += ["Share link", token]
+            defects.extend(position_defects(
+                f"weasy {entry['label']}",
+                entry.get("positioned", []), identity))
+            entry["positioned_runs"] = sum(
+                len(page["runs"])
+                for page in entry.get("positioned", []))
+            # Positioned runs are proof input, not summary bulk.
+            entry.pop("positioned", None)
     elif weasy_note and "skipped" not in weasy_note:
         defects.append(weasy_note)
 

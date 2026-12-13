@@ -212,9 +212,54 @@ const AUDIT_JS = `(() => {
     }
   }
   window.scrollTo(0, 0);
+  // Blind spots (track AV): content the inventory and Tab
+  // traversal cannot see. Shadow DOM and iframes hide their
+  // controls from querySelectorAll, canvas controls are pixels,
+  // ARIA-role widgets without tabindex never enter the
+  // inventory selector, and interactive nodes injected by
+  // script after load may appear in states the audit never
+  // visits. Each must be allowlisted with a reason in the
+  // harness or it is a defect.
+  const blindSpots = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.shadowRoot) {
+      blindSpots.push({ kind: "shadow-dom", element: describe(el) });
+    }
+  }
+  for (const el of document.querySelectorAll("iframe, frame")) {
+    blindSpots.push({ kind: "iframe",
+      element: describe(el) + " src=" +
+        (el.getAttribute("src") || "(none)") });
+  }
+  for (const el of document.querySelectorAll("canvas")) {
+    blindSpots.push({ kind: "canvas", element: describe(el) });
+  }
+  const roleSelector = '[role="button"], [role="link"],' +
+    ' [role="menuitem"], [role="tab"], [role="checkbox"],' +
+    ' [role="radio"], [role="switch"], [role="slider"],' +
+    ' [role="spinbutton"], [role="combobox"], [role="listbox"],' +
+    ' [role="option"], [role="treeitem"], [role="gridcell"],' +
+    ' [role="textbox"], [role="searchbox"], [role="menu"],' +
+    ' [role="menubar"], [role="dialog"], [role="alertdialog"],' +
+    ' [contenteditable], [onclick], [draggable="true"]';
+  for (const el of document.querySelectorAll(roleSelector)) {
+    if (!el.matches(selector)) {
+      blindSpots.push({ kind: "aria-role-not-inventoried",
+        element: describe(el) });
+    }
+  }
+  for (const item of window.__proofInjected || []) {
+    blindSpots.push({ kind: "script-injected-interactive",
+      element: item });
+  }
   return {
     covered,
     focusable,
+    blindSpots,
+    radioGroups: [...radioGroups.entries()].map(([key, group]) => ({
+      name: key.split("|").slice(1).join("|"),
+      options: group.length,
+    })),
     bodyText: (document.body.innerText || "").slice(0, 6000),
     url: location.pathname,
     title: document.title,
@@ -286,6 +331,106 @@ async function tabTraversal(sessionId, maxTabs) {
   return stops;
 }
 
+/* Radio arrow-key exercise (track AV). The traversal allowlists
+ * non-stop radio options as arrow-key reachable; this proves it:
+ * focus the group's Tab stop, ArrowDown through every option
+ * (focus and checked must move together and wrap to the start),
+ * then ArrowUp wraps to the last option and ArrowDown returns.
+ * Returns raw steps; the classifier judges the sequence. */
+const RADIO_GROUPS_JS = `(() => {
+  function visible(el) {
+    const st = getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden") return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  const groups = new Map();
+  for (const el of document.querySelectorAll(
+      'input[type="radio"]:not([disabled])')) {
+    if (!visible(el)) continue;
+    const key = (el.form ? el.form.id || "form" : "noform") +
+      "|" + el.name;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(el);
+  }
+  const entries = [...groups.entries()];
+  return {
+    totalGroups: entries.length,
+    groups: entries.slice(0, 10).map(([key, group]) => ({
+      name: key.split("|").slice(1).join("|"),
+      optionIds: group.map((el) =>
+        parseInt(el.dataset.proofId, 10)),
+      values: group.map((el) => el.value),
+      checkedIndex: group.findIndex((el) => el.checked),
+    })),
+  };
+})()`;
+
+const RADIO_STATE_JS = `(() => {
+  const el = document.activeElement;
+  return {
+    focusId: el && el.dataset && el.dataset.proofId !== undefined
+      ? parseInt(el.dataset.proofId, 10) : null,
+    focusChecked: !!(el && el.type === "radio" && el.checked),
+  };
+})()`;
+
+async function pressKey(sessionId, key, code, vk) {
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown", key, code,
+    windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+  }, sessionId);
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp", key, code,
+    windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+  }, sessionId);
+  await sleep(15);
+}
+
+async function radioExercise(sessionId) {
+  const found = await evaluate(sessionId, RADIO_GROUPS_JS);
+  const results = [];
+  for (const group of found.groups) {
+    const start = group.checkedIndex >= 0 ? group.checkedIndex : 0;
+    await evaluate(sessionId,
+      "document.querySelector('[data-proof-id=\"" +
+      group.optionIds[start] + "\"]').focus(); true");
+    const steps = [];
+    const record = async (key) => {
+      const state = await evaluate(sessionId, RADIO_STATE_JS);
+      steps.push({
+        key,
+        focusIndex: group.optionIds.indexOf(state.focusId),
+        focusChecked: state.focusChecked,
+      });
+    };
+    await record("focus");
+    // Full ArrowDown cycle back to the start option.
+    for (let i = 0; i < group.optionIds.length; i++) {
+      await pressKey(sessionId, "ArrowDown", "ArrowDown", 40);
+      await record("ArrowDown");
+    }
+    await pressKey(sessionId, "ArrowUp", "ArrowUp", 38);
+    await record("ArrowUp");
+    await pressKey(sessionId, "ArrowDown", "ArrowDown", 40);
+    await record("ArrowDown");
+    // Left/Right are part of the native radio pattern too.
+    await pressKey(sessionId, "ArrowRight", "ArrowRight", 39);
+    await record("ArrowRight");
+    await pressKey(sessionId, "ArrowLeft", "ArrowLeft", 37);
+    await record("ArrowLeft");
+    results.push({
+      name: group.name,
+      options: group.optionIds.length,
+      startIndex: start,
+      steps,
+    });
+  }
+  // Cap is reported, never silent: the classifier fails when
+  // groups exist beyond the exercise cap.
+  return { groups: results, totalGroups: found.totalGroups };
+}
+
 async function auditPage(sessionId, page, viewport) {
   const width = viewport.width;
   const mobile = !!viewport.mobile;
@@ -309,6 +454,11 @@ async function auditPage(sessionId, page, viewport) {
   const audit = await evaluate(sessionId, AUDIT_JS);
   const tabs = await tabTraversal(sessionId,
     viewport.fullTabs ? 400 : 25);
+  // Arrow-key proof for radio groups on full-Tab viewports.
+  // Runs before the skip-link activation and the reload that
+  // follows it, so the changed checked option is discarded.
+  const radio = viewport.fullTabs
+    ? await radioExercise(sessionId) : null;
   // Activate the skip link for real: it must move focus to main.
   const skip = await evaluate(sessionId, `(() => {
     const link = document.querySelector(".skip-link");
@@ -495,7 +645,7 @@ async function auditPage(sessionId, page, viewport) {
 
   return { page: page.name, width, viewport: viewport.label,
            fullTabs: !!viewport.fullTabs, detailsOpened,
-           audit, tabs, skip, forced,
+           audit, tabs, radio, skip, forced,
            forcedTabs, motion, print, qrDecode, screenshot, pdf };
 }
 
@@ -522,6 +672,60 @@ async function main() {
     { targetId, flatten: true });
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
+  // Blind-spot observer (track AV): record interactive nodes
+  // script injects after the load event. Parser-inserted and
+  // synchronous content is inventoried by the audit itself;
+  // post-load injection can appear in states the audit never
+  // visits, so it must be allowlisted with a reason.
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__proofInjected = [];
+      const selector = "a[href], button, input, select," +
+        " textarea, summary, [tabindex], [role='button']," +
+        " [role='link'], [contenteditable]";
+      let loaded = false;
+      window.addEventListener("load", () => { loaded = true; });
+      const describe = (el) => {
+        let s = el.tagName.toLowerCase();
+        if (el.id) s += "#" + el.id;
+        const label = (el.getAttribute("aria-label") ||
+          el.textContent || "").trim()
+          .replace(/\\s+/g, " ").slice(0, 48);
+        return label ? s + " [" + label + "]" : s;
+      };
+      const record = (node) => {
+        if (!loaded || node.nodeType !== 1) return;
+        const hits = [];
+        if (node.matches && node.matches(selector)) hits.push(node);
+        if (node.querySelectorAll) {
+          hits.push(...node.querySelectorAll(selector));
+        }
+        for (const el of hits) {
+          const item = describe(el);
+          if (!window.__proofInjected.includes(item) &&
+              window.__proofInjected.length < 20) {
+            window.__proofInjected.push(item);
+          }
+        }
+      };
+      new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          for (const node of mutation.addedNodes) record(node);
+          // Attribute changes can make an existing node
+          // interactive without adding anything.
+          if (loaded && mutation.type === "attributes" &&
+              mutation.target.matches &&
+              mutation.target.matches(selector)) {
+            record(mutation.target);
+          }
+        }
+      }).observe(document, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["tabindex", "role", "contenteditable",
+          "hidden", "disabled", "href"],
+      });
+    })();`,
+  }, sessionId);
 
   const viewportsFor = (page) => config.viewports.filter(
     (v) => !page.viewports || page.viewports.includes(v.label));
