@@ -1,4 +1,9 @@
     <section class="print-identity" aria-label="Report identity">
+      {# Print-only date line: Chromium renders margin boxes but
+         not string-set, so the margin print date never reaches
+         Chromium printouts. This line carries the same server
+         date inside the identity block on paper only. #}
+      <p class="muted small print-date-line">{{ print_date }}</p>
       <dl class="identity-stats">
         <div><dt>Dataset</dt><dd>{{ dataset_name }}</dd></div>
         <div><dt>Run</dt><dd>#{{ run.id }} &middot; {{ run.created_at[:16]|replace('T', ' ') }} UTC</dd></div>

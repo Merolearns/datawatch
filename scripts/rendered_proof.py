@@ -1,4 +1,4 @@
-"""Rendered accessibility proof for DataWatch (track AP).
+"""Rendered accessibility proof for DataWatch (tracks AP, AQ, AT).
 
 Boots a scratch instance on loopback with a seeded database, drives
 a headless Chromium shell over the DevTools protocol (Node driver in
@@ -6,10 +6,13 @@ rendered_proof_driver.js), and audits the main pages at desktop and
 375px widths: horizontal overflow, tap-target sizes, real Tab-key
 traversal with focus-indicator checks, forced-colors emulation,
 reduced-motion emulation, print-media emulation, and Chromium
-print-to-PDF. A second step renders the run and share pages through
-WeasyPrint (when its venv is present) and asserts the print identity
-block, margin-box furniture, and share expiry survive into extracted
-PDF text.
+print-to-PDF. Track AT adds traversal completeness (details
+expanded, every tabbable element reached or allowlisted with a
+reason), QR decode from a screenshot of the printed code, and
+Chromium PDF text assertions through scripts/pdf_text.py. A second
+step renders the run and share pages through WeasyPrint (when its
+venv is present) and asserts the print identity block, margin-box
+furniture, and share expiry survive into extracted PDF text.
 
 Local only by construction: the harness always starts its own server
 on 127.0.0.1 with a throwaway database and seeds its own account.
@@ -360,7 +363,103 @@ def classify(result):
             defects.append(
                 f"{where}: printed QR code width {qr_width}px, "
                 "expected about 132px (35mm)")
+    # Traversal completeness (track AT): on full-Tab viewports
+    # every tabbable element in the inventory (details expanded)
+    # must be reached, unless it carries an allowlist reason
+    # such as radio-group arrow-key reachability.
+    if result.get("fullTabs"):
+        reached = {stop.get("proofId") for stop in tabs}
+        unreached = [
+            item for item in audit.get("focusable", [])
+            if item["tabbable"] and item["id"] not in reached]
+        for item in unreached[:10]:
+            defects.append(
+                f"{where}: Tab traversal never reaches "
+                f"{item['element']}")
+        if len(unreached) > 10:
+            defects.append(
+                f"{where}: and {len(unreached) - 10} more "
+                "tabbable elements Tab never reaches")
+    # QR decode (track AT): the share desktop audit screenshots
+    # the printed code and decodes it from pixels; a missing or
+    # mismatched payload is a defect, never a silent skip.
+    if result["page"] == "share" and \
+            result.get("viewport") == "desktop":
+        decode = result.get("qrDecode")
+        if not decode:
+            defects.append(
+                f"{where}: QR decode proof did not run")
+        elif not decode.get("payload"):
+            defects.append(
+                f"{where}: printed QR code did not decode from "
+                f"its {decode.get('width')}px screenshot")
+        elif decode["payload"] != decode.get("expected"):
+            defects.append(
+                f"{where}: QR payload {decode['payload']!r} does "
+                f"not equal the printed share link "
+                f"{decode.get('expected')!r}")
     return defects
+
+
+def check_chromium_pdfs(out_dir, token):
+    """Assert identity text in Chromium print-to-PDF output.
+
+    Returns (entries, defects). Text comes from the stdlib
+    extractor in scripts/pdf_text.py; whitespace is normalized
+    because PDF chunks split words across layout runs.
+    """
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    from pdf_text import extract_text
+
+    expect_common = [
+        "Weekly client orders",
+        "Verification code",
+        "Printed",
+        "Page 1 of",
+        "DataWatch report",
+    ]
+    entries = []
+    defects = []
+    codes = {}
+    for label, extra in (
+            ("run", []),
+            ("share", ["Share link", "expires",
+                       "Scan to open this share link"])):
+        path = os.path.join(out_dir, f"{label}-chromium.pdf")
+        if not os.path.isfile(path):
+            defects.append(
+                f"chromium {label}: print-to-PDF missing")
+            continue
+        with open(path, "rb") as handle:
+            text = extract_text(handle.read())
+        flat = re.sub(r"\s+", " ", text)
+        missing = [needle for needle in expect_common + extra
+                   if needle not in flat]
+        code = re.search(r"DW-[A-Z2-7]{4}-[A-Z2-7]{4}", flat)
+        codes[label] = code.group(0) if code else None
+        if not code:
+            missing.append("DW- verification code")
+        if not re.search(r"Printed \d{4}-\d{2}-\d{2}", flat):
+            missing.append("print date")
+        if label == "share" and token not in flat.replace(" ", ""):
+            missing.append("share link token")
+        entries.append({
+            "label": label,
+            "pages": text.count("\f") + 1 if text else 0,
+            "text_chars": len(text),
+            "code": codes[label],
+            "missing": missing,
+        })
+        for needle in missing:
+            defects.append(
+                f"chromium {label}: PDF text missing {needle!r}")
+    if codes.get("run") and codes.get("share") and \
+            codes["run"] != codes["share"]:
+        defects.append(
+            "chromium: run and share PDFs carry different "
+            f"verification codes ({codes['run']} vs "
+            f"{codes['share']})")
+    return entries, defects
 
 
 def run_browser(browser, base, pages, out_dir, password):
@@ -474,7 +573,8 @@ def run_weasy(app, dataset_id, run_id, token, out_dir, password):
     return json.loads(done.stdout)["results"], None
 
 
-def write_report(path, browser_name, results, defects, weasy, weasy_note):
+def write_report(path, browser_name, results, defects, weasy,
+                 weasy_note, chromium_pdf=None):
     today = datetime.date.today().isoformat()
     lines = [
         "# Rendered accessibility checks (sampled)",
@@ -503,7 +603,16 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
         "  background behind the focused element.",
         "- Keyboard: real Tab-key traversal, skip link first, every",
         "  stop shows an outline or shadow indicator and sits in the",
-        "  viewport.",
+        "  viewport. Details sections are expanded first, and on",
+        "  desktop and phone every tabbable element must be reached",
+        "  or carry an allowlist reason (radio groups are reached",
+        "  with arrow keys after one Tab stop).",
+        "- QR decode: the printed share QR code is screenshotted",
+        "  under print emulation and decoded from pixels with the",
+        "  vendored jsQR; the payload must equal the printed link.",
+        "- Chromium PDF text: identity block, verification code,",
+        "  print date and page furniture, share expiry,",
+        "  extracted with the stdlib parser in scripts/pdf_text.py.",
         "- Forced-colors emulation: media engages, buttons keep a",
         "  border, links underlined, focus indicator present.",
         "- Reduced-motion emulation: button transitions compute to",
@@ -524,14 +633,28 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
                             f"@{result.get('viewport', result['width'])}")]
         status = "PASS" if not page_defects else \
             f"{len(page_defects)} defect(s)"
+        focusable = result["audit"].get("focusable", [])
+        tabbable = [item for item in focusable if item["tabbable"]]
+        reached = {stop.get("proofId") for stop in result["tabs"]}
         lines.append(
             f"- {result['page']} "
             f"@{result.get('viewport', result['width'])}: {status}; "
-            f"{len(result['tabs'])} tab stops, "
+            f"{len(result['tabs'])} tab stops reaching "
+            f"{sum(1 for item in tabbable if item['id'] in reached)}"
+            f"/{len(tabbable)} tabbable elements "
+            f"({len(focusable) - len(tabbable)} allowlisted), "
             f"{len(result['audit']['interactive'])} interactive "
             f"elements, scrollWidth "
             f"{result['audit']['scrollWidth']}/"
             f"{result['audit']['innerWidth']}")
+        decode = result.get("qrDecode")
+        if decode:
+            lines.append(
+                f"  QR decode: payload matches printed share link "
+                f"({decode['width']}px screenshot)"
+                if decode.get("payload") == decode.get("expected")
+                else f"  QR decode: payload {decode.get('payload')!r}"
+                f" vs expected {decode.get('expected')!r}")
     lines += ["", "## Defects", ""]
     if defects:
         lines += [f"- {d}" for d in defects]
@@ -575,6 +698,18 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
                    else f"missing: {missing}"))
     else:
         lines.append(f"- {weasy_note}")
+    lines += ["", "## Chromium print-to-PDF text", ""]
+    if chromium_pdf:
+        for entry in chromium_pdf:
+            lines.append(
+                f"- {entry['label']}: {entry['pages']} page(s), "
+                f"{entry['text_chars']} extracted characters, "
+                f"verification code {entry['code']}, "
+                + ("all expected strings present"
+                   if not entry["missing"]
+                   else f"missing: {entry['missing']}"))
+    else:
+        lines.append("- not run")
     lines += [
         "",
         "## Honest engine limits",
@@ -587,13 +722,21 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
         "- Tab traversal proves reachability and a visible",
         "  indicator; it does not prove screen-reader announcement",
         "  quality or reading order sense.",
-        "- QR presence is asserted as inline SVG in the share HTML",
-        "  and its caption in PDF text; the code was not decoded",
-        "  from rendered pixels.",
-        "- Margin-box furniture is asserted through WeasyPrint,",
-        "  which supports @page margin boxes; Chromium print-to-PDF",
-        "  output was produced and sized but its text was not",
-        "  extracted.",
+        "- QR decode uses a screenshot under print emulation at",
+        "  desktop width, decoded by jsQR; a physical printout",
+        "  scanned by a phone camera, real-printer scaling, and",
+        "  Safari or Firefox printing are still unproven. The",
+        "  printed page states link expiry and that anyone",
+        "  holding it can open the report until then.",
+        "- Margin-box furniture is asserted in both WeasyPrint and",
+        "  Chromium PDF text. Chromium renders margin boxes and",
+        "  counters but not string-set, so the margin title and",
+        "  date are WeasyPrint-only; the identity block carries a",
+        "  paper-only print date line so Chromium printouts are",
+        "  dated too. Other print engines may omit furniture.",
+        "- Traversal completeness covers elements present in the",
+        "  DOM with details expanded; content injected later by",
+        "  script after user action is not inventoried.",
         "",
     ]
     with open(path, "w") as handle:
@@ -642,6 +785,8 @@ def main():
     defects = []
     for result in results:
         defects.extend(classify(result))
+    chromium_pdf, pdf_defects = check_chromium_pdfs(out_dir, token)
+    defects.extend(pdf_defects)
 
     weasy, weasy_note = (None, "skipped by flag") if args.skip_weasy \
         else run_weasy(app, dataset_id, run_id, token, out_dir,
@@ -657,11 +802,12 @@ def main():
 
     os.makedirs(os.path.dirname(args.report), exist_ok=True)
     write_report(args.report, payload["browser"], results, defects,
-                 weasy, weasy_note)
+                 weasy, weasy_note, chromium_pdf)
     summary = {
         "browser": payload["browser"],
         "pages": len(results),
         "defects": defects,
+        "chromium_pdf": chromium_pdf,
         "weasy": weasy,
         "out_dir": out_dir,
         "report": args.report,

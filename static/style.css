@@ -1023,6 +1023,12 @@ a.card:hover {
   margin: 0 0 1.5rem;
 }
 
+/* Paper-only print date inside the identity block; the margin
+   date needs string-set, which Chromium does not render. */
+.print-date-line {
+  display: none;
+}
+
 .identity-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1516,6 +1522,10 @@ a.tag-chip:hover {
 
   .print-identity {
     break-inside: avoid;
+  }
+
+  .print-date-line {
+    display: block;
   }
 
   .share-qr {

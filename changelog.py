@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Printed share reports are now proof-checked end "
+            "to end: the QR code is decoded from a screenshot "
+            "of the printed page and must match the printed "
+            "link, keyboard traversal must reach every control "
+            "including collapsed sections, and Chromium "
+            "print-to-PDF text is checked for the identity "
+            "block and verification code. Printouts also "
+            "carry the print date inside the identity block, "
+            "since some browsers drop the margin date.",
             "Keyboard focus is easier to see on share pages and "
             "scrollable tables, and an expired share link now "
             "opens with the same skip link and landmark as a "

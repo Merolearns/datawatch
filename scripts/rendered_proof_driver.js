@@ -15,6 +15,12 @@ const path = require("path");
 
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 
+/* Vendored QR decoder (jsQR 1.4.0, Apache-2.0; see
+ * vendor/jsQR.LICENSE). Injected into the share page to decode a
+ * screenshot of the printed QR code from rendered pixels. */
+const JSQR_SOURCE = fs.readFileSync(
+  path.join(__dirname, "vendor", "jsQR.js"), "utf8");
+
 let nextId = 1;
 const pending = new Map();
 let ws;
@@ -140,6 +146,45 @@ const AUDIT_JS = `(() => {
       viaLabel,
     });
   }
+  // Focusable inventory (track AT): every element Tab could land
+  // on, tagged with a proof id the traversal reports back, so the
+  // classifier can name anything Tab never reaches. Details are
+  // expanded before the audit, so collapsed content counts.
+  // Radio groups contribute one Tab stop by HTML rules; the rest
+  // are arrow-key reachable and carry that reason as allowlist.
+  const focusable = [];
+  const radioStops = new Set();
+  const radioGroups = new Map();
+  for (const el of document.querySelectorAll(
+      'input[type="radio"]:not([disabled])')) {
+    const key = (el.form ? el.form.id || "form" : "noform") +
+      "|" + el.name;
+    if (!radioGroups.has(key)) radioGroups.set(key, []);
+    radioGroups.get(key).push(el);
+  }
+  for (const group of radioGroups.values()) {
+    radioStops.add(group.find((el) => el.checked) || group[0]);
+  }
+  let proofSeq = 0;
+  for (const el of document.querySelectorAll(selector)) {
+    const id = proofSeq++;
+    el.dataset.proofId = String(id);
+    if (el.disabled) continue;
+    const ti = el.getAttribute("tabindex");
+    let tabbable = true;
+    let reason = null;
+    if (ti !== null && parseInt(ti, 10) < 0) {
+      tabbable = false;
+      reason = "tabindex-negative";
+    } else if (el.type === "radio" && !radioStops.has(el)) {
+      tabbable = false;
+      reason = "radio-group-arrow-keys";
+    } else if (!visible(el)) {
+      tabbable = false;
+      reason = "not-visible";
+    }
+    focusable.push({ id, element: describe(el), tabbable, reason });
+  }
   // Hit-testing: primary controls must actually receive the tap
   // at their center, not sit under a sticky bar or overlay.
   const covered = [];
@@ -169,6 +214,7 @@ const AUDIT_JS = `(() => {
   window.scrollTo(0, 0);
   return {
     covered,
+    focusable,
     bodyText: (document.body.innerText || "").slice(0, 6000),
     url: location.pathname,
     title: document.title,
@@ -198,6 +244,8 @@ const FOCUS_STATE_JS = `(() => {
     node = node.parentElement;
   }
   return {
+    proofId: el.dataset && el.dataset.proofId !== undefined
+      ? parseInt(el.dataset.proofId, 10) : null,
     element: s + (label ? " [" + label + "]" : ""),
     outlineStyle: st.outlineStyle,
     outlineWidth: st.outlineWidth,
@@ -215,7 +263,7 @@ async function tabTraversal(sessionId, maxTabs) {
     "window.scrollTo(0, 0); if (document.activeElement)" +
     " document.activeElement.blur(); true");
   const stops = [];
-  let previous = null;
+  const seen = new Set();
   for (let i = 0; i < maxTabs; i++) {
     await send("Input.dispatchKeyEvent", {
       type: "keyDown", key: "Tab", code: "Tab",
@@ -228,12 +276,12 @@ async function tabTraversal(sessionId, maxTabs) {
     await sleep(15);
     const state = await evaluate(sessionId, FOCUS_STATE_JS);
     if (!state) break;
-    const key = state.element + "|" + stops.length;
-    if (previous === state.element && stops.length > 1 &&
-        stops[0].element === state.element) break;
+    // Focus wrapped back to an element already visited: the
+    // traversal is complete. Proof ids make this exact even
+    // when many controls share a description.
+    if (state.proofId !== null && seen.has(state.proofId)) break;
+    if (state.proofId !== null) seen.add(state.proofId);
     stops.push(state);
-    previous = state.element;
-    void key;
   }
   return stops;
 }
@@ -248,9 +296,19 @@ async function auditPage(sessionId, page, viewport) {
   await send("Emulation.setTouchEmulationEnabled",
     { enabled: mobile }, sessionId);
   await navigate(sessionId, config.base + page.path);
+  // Expand every collapsed details section so the inventory and
+  // the Tab traversal cover content a keyboard user reaches by
+  // opening them (track AT).
+  const detailsOpened = await evaluate(sessionId, `(() => {
+    let opened = 0;
+    for (const el of document.querySelectorAll("details")) {
+      if (!el.open) { el.open = true; opened++; }
+    }
+    return opened;
+  })()`);
   const audit = await evaluate(sessionId, AUDIT_JS);
   const tabs = await tabTraversal(sessionId,
-    viewport.fullTabs ? 220 : 25);
+    viewport.fullTabs ? 400 : 25);
   // Activate the skip link for real: it must move focus to main.
   const skip = await evaluate(sessionId, `(() => {
     const link = document.querySelector(".skip-link");
@@ -359,6 +417,59 @@ async function auditPage(sessionId, page, viewport) {
       bodyColor: body.color,
     };
   })()`);
+  // QR decode proof (track AT): screenshot the printed QR code
+  // under print emulation and decode it from rendered pixels
+  // with the vendored jsQR, inside the page. The payload must
+  // equal the share link printed beside it.
+  let qrDecode = null;
+  if (page.name === "share" && viewport.label === "desktop") {
+    const spot = await evaluate(sessionId, `(() => {
+      const qr = document.querySelector(".qr-code");
+      const link = document.querySelector(".share-identity-url a");
+      if (!qr || !link) return null;
+      qr.scrollIntoView({ block: "center" });
+      const r = qr.getBoundingClientRect();
+      // Screenshot clip coordinates are document-relative, not
+      // viewport-relative, so add the scroll offset.
+      return {
+        x: r.left + window.scrollX, y: r.top + window.scrollY,
+        width: r.width, height: r.height,
+        expected: link.href,
+      };
+    })()`);
+    if (spot) {
+      const shot = await send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: {
+          x: spot.x, y: spot.y,
+          width: spot.width, height: spot.height, scale: 3,
+        },
+      }, sessionId);
+      fs.writeFileSync(path.join(config.outDir, "share-qr.png"),
+        Buffer.from(shot.data, "base64"));
+      await evaluate(sessionId, JSQR_SOURCE + "\ntrue");
+      const payload = await evaluate(sessionId, `(async () => {
+        const img = new Image();
+        img.src = "data:image/png;base64,${shot.data}";
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(
+          0, 0, canvas.width, canvas.height);
+        const code = window.jsQR(
+          data.data, canvas.width, canvas.height);
+        return {
+          payload: code ? code.data : null,
+          width: canvas.width, height: canvas.height,
+        };
+      })()`);
+      qrDecode = { ...payload, expected: spot.expected };
+    }
+  }
   await send("Emulation.setEmulatedMedia",
     { media: "", features: [] }, sessionId);
 
@@ -383,8 +494,9 @@ async function auditPage(sessionId, page, viewport) {
   }
 
   return { page: page.name, width, viewport: viewport.label,
+           fullTabs: !!viewport.fullTabs, detailsOpened,
            audit, tabs, skip, forced,
-           forcedTabs, motion, print, screenshot, pdf };
+           forcedTabs, motion, print, qrDecode, screenshot, pdf };
 }
 
 async function main() {

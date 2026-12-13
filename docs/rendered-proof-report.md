@@ -24,7 +24,16 @@ plus WeasyPrint for print-to-PDF text proof.
   background behind the focused element.
 - Keyboard: real Tab-key traversal, skip link first, every
   stop shows an outline or shadow indicator and sits in the
-  viewport.
+  viewport. Details sections are expanded first, and on
+  desktop and phone every tabbable element must be reached
+  or carry an allowlist reason (radio groups are reached
+  with arrow keys after one Tab stop).
+- QR decode: the printed share QR code is screenshotted
+  under print emulation and decoded from pixels with the
+  vendored jsQR; the payload must equal the printed link.
+- Chromium PDF text: identity block, verification code,
+  print date and page furniture, share expiry,
+  extracted with the stdlib parser in scripts/pdf_text.py.
 - Forced-colors emulation: media engages, buttons keep a
   border, links underlined, focus indicator present.
 - Reduced-motion emulation: button transitions compute to
@@ -37,52 +46,53 @@ plus WeasyPrint for print-to-PDF text proof.
 
 ## Results
 
-- landing @desktop: PASS; 37 tab stops, 37 interactive elements, scrollWidth 1265/1280
-- landing @phone: PASS; 37 tab stops, 37 interactive elements, scrollWidth 375/375
-- landing @small: PASS; 25 tab stops, 37 interactive elements, scrollWidth 320/320
-- landing @landscape: PASS; 25 tab stops, 37 interactive elements, scrollWidth 812/812
-- landing @zoom200: PASS; 25 tab stops, 37 interactive elements, scrollWidth 625/640
-- checker @desktop: PASS; 35 tab stops, 35 interactive elements, scrollWidth 1265/1280
-- checker @phone: PASS; 35 tab stops, 35 interactive elements, scrollWidth 375/375
-- checker @small: PASS; 25 tab stops, 35 interactive elements, scrollWidth 320/320
-- checker @landscape: PASS; 25 tab stops, 35 interactive elements, scrollWidth 812/812
-- checker @zoom200: PASS; 25 tab stops, 35 interactive elements, scrollWidth 625/640
-- share @desktop: PASS; 5 tab stops, 5 interactive elements, scrollWidth 1265/1280
-- share @phone: PASS; 5 tab stops, 5 interactive elements, scrollWidth 375/375
-- share @small: PASS; 5 tab stops, 5 interactive elements, scrollWidth 320/320
-- share @landscape: PASS; 5 tab stops, 5 interactive elements, scrollWidth 812/812
-- share @zoom200: PASS; 5 tab stops, 5 interactive elements, scrollWidth 625/640
-- not-found @desktop: PASS; 12 tab stops, 12 interactive elements, scrollWidth 1280/1280
-- not-found @small: PASS; 12 tab stops, 12 interactive elements, scrollWidth 320/320
-- expired-share @desktop: PASS; 1 tab stops, 1 interactive elements, scrollWidth 1280/1280
-- expired-share @small: PASS; 1 tab stops, 1 interactive elements, scrollWidth 320/320
-- dashboard @desktop: PASS; 26 tab stops, 26 interactive elements, scrollWidth 1265/1280
-- dashboard @phone: PASS; 26 tab stops, 26 interactive elements, scrollWidth 375/375
-- dashboard @small: PASS; 25 tab stops, 26 interactive elements, scrollWidth 320/320
-- dashboard @landscape: PASS; 25 tab stops, 26 interactive elements, scrollWidth 812/812
-- dashboard @zoom200: PASS; 25 tab stops, 26 interactive elements, scrollWidth 625/640
-- builder @desktop: PASS; 106 tab stops, 141 interactive elements, scrollWidth 1265/1280
-- builder @phone: PASS; 106 tab stops, 141 interactive elements, scrollWidth 375/375
-- builder @small: PASS; 25 tab stops, 141 interactive elements, scrollWidth 320/320
-- builder @landscape: PASS; 25 tab stops, 141 interactive elements, scrollWidth 812/812
-- builder @zoom200: PASS; 25 tab stops, 141 interactive elements, scrollWidth 625/640
-- dataset @desktop: PASS; 50 tab stops, 52 interactive elements, scrollWidth 1265/1280
-- dataset @phone: PASS; 50 tab stops, 52 interactive elements, scrollWidth 375/375
-- dataset @small: PASS; 25 tab stops, 52 interactive elements, scrollWidth 320/320
-- dataset @landscape: PASS; 25 tab stops, 52 interactive elements, scrollWidth 812/812
-- dataset @zoom200: PASS; 25 tab stops, 52 interactive elements, scrollWidth 625/640
-- run @desktop: PASS; 17 tab stops, 17 interactive elements, scrollWidth 1265/1280
-- run @phone: PASS; 18 tab stops, 17 interactive elements, scrollWidth 375/375
-- run @small: PASS; 18 tab stops, 17 interactive elements, scrollWidth 320/320
-- run @landscape: PASS; 17 tab stops, 17 interactive elements, scrollWidth 812/812
-- run @zoom200: PASS; 17 tab stops, 17 interactive elements, scrollWidth 625/640
-- digest @desktop: PASS; 14 tab stops, 14 interactive elements, scrollWidth 1280/1280
-- digest @phone: PASS; 14 tab stops, 14 interactive elements, scrollWidth 375/375
-- digest @small: PASS; 14 tab stops, 14 interactive elements, scrollWidth 320/320
-- digest @landscape: PASS; 14 tab stops, 14 interactive elements, scrollWidth 812/812
-- digest @zoom200: PASS; 14 tab stops, 14 interactive elements, scrollWidth 625/640
-- empty-dashboard @desktop: PASS; 22 tab stops, 22 interactive elements, scrollWidth 1265/1280
-- empty-dashboard @small: PASS; 22 tab stops, 22 interactive elements, scrollWidth 320/320
+- landing @desktop: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 1265/1280
+- landing @phone: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 375/375
+- landing @small: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 320/320
+- landing @landscape: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 812/812
+- landing @zoom200: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 625/640
+- checker @desktop: PASS; 35 tab stops reaching 35/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 1265/1280
+- checker @phone: PASS; 35 tab stops reaching 35/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 375/375
+- checker @small: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 320/320
+- checker @landscape: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 812/812
+- checker @zoom200: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 625/640
+- share @desktop: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 1265/1280
+  QR decode: payload matches printed share link (397px screenshot)
+- share @phone: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 375/375
+- share @small: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 320/320
+- share @landscape: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 812/812
+- share @zoom200: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 625/640
+- not-found @desktop: PASS; 12 tab stops reaching 12/12 tabbable elements (1 allowlisted), 12 interactive elements, scrollWidth 1280/1280
+- not-found @small: PASS; 12 tab stops reaching 12/12 tabbable elements (1 allowlisted), 12 interactive elements, scrollWidth 320/320
+- expired-share @desktop: PASS; 1 tab stops reaching 1/1 tabbable elements (1 allowlisted), 1 interactive elements, scrollWidth 1280/1280
+- expired-share @small: PASS; 1 tab stops reaching 1/1 tabbable elements (1 allowlisted), 1 interactive elements, scrollWidth 320/320
+- dashboard @desktop: PASS; 26 tab stops reaching 26/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 1265/1280
+- dashboard @phone: PASS; 26 tab stops reaching 26/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 375/375
+- dashboard @small: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 320/320
+- dashboard @landscape: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 812/812
+- dashboard @zoom200: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 625/640
+- builder @desktop: PASS; 141 tab stops reaching 141/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 1265/1280
+- builder @phone: PASS; 141 tab stops reaching 141/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 375/375
+- builder @small: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 320/320
+- builder @landscape: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 812/812
+- builder @zoom200: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 625/640
+- dataset @desktop: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 1265/1280
+- dataset @phone: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 375/375
+- dataset @small: PASS; 25 tab stops reaching 24/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 320/320
+- dataset @landscape: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 812/812
+- dataset @zoom200: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 625/640
+- run @desktop: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 1265/1280
+- run @phone: PASS; 18 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 375/375
+- run @small: PASS; 18 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 320/320
+- run @landscape: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 812/812
+- run @zoom200: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 625/640
+- digest @desktop: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 1280/1280
+- digest @phone: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 375/375
+- digest @small: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 320/320
+- digest @landscape: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 812/812
+- digest @zoom200: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 625/640
+- empty-dashboard @desktop: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 1265/1280
+- empty-dashboard @small: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 320/320
 
 ## Defects
 
@@ -113,8 +123,13 @@ None found in this run.
 
 ## WeasyPrint print-to-PDF
 
-- run: 3 page(s), 2846 extracted characters, all expected strings present
-- share: 3 page(s), 1842 extracted characters, all expected strings present
+- run: 3 page(s), 2869 extracted characters, all expected strings present
+- share: 3 page(s), 1843 extracted characters, all expected strings present
+
+## Chromium print-to-PDF text
+
+- run: 3 page(s), 2311 extracted characters, verification code DW-NHJF-JOWG, all expected strings present
+- share: 3 page(s), 1561 extracted characters, verification code DW-NHJF-JOWG, all expected strings present
 
 ## Honest engine limits
 
@@ -126,10 +141,18 @@ None found in this run.
 - Tab traversal proves reachability and a visible
   indicator; it does not prove screen-reader announcement
   quality or reading order sense.
-- QR presence is asserted as inline SVG in the share HTML
-  and its caption in PDF text; the code was not decoded
-  from rendered pixels.
-- Margin-box furniture is asserted through WeasyPrint,
-  which supports @page margin boxes; Chromium print-to-PDF
-  output was produced and sized but its text was not
-  extracted.
+- QR decode uses a screenshot under print emulation at
+  desktop width, decoded by jsQR; a physical printout
+  scanned by a phone camera, real-printer scaling, and
+  Safari or Firefox printing are still unproven. The
+  printed page states link expiry and that anyone
+  holding it can open the report until then.
+- Margin-box furniture is asserted in both WeasyPrint and
+  Chromium PDF text. Chromium renders margin boxes and
+  counters but not string-set, so the margin title and
+  date are WeasyPrint-only; the identity block carries a
+  paper-only print date line so Chromium printouts are
+  dated too. Other print engines may omit furniture.
+- Traversal completeness covers elements present in the
+  DOM with details expanded; content injected later by
+  script after user action is not inventoried.
