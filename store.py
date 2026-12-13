@@ -2086,18 +2086,21 @@ def warning_acknowledgement_matcher(acknowledgements):
     matcher serves one validation; counts never carry across runs.
     """
     groups = {}
+    ack_info = {}
     for ack in acknowledgements:
         # Whole-file acknowledgements store an empty column; their
         # violations carry no column at all.
         column = ack["column_name"] or None
-        groups.setdefault((column, ack["rule"]), []).append(
-            {
-                "id": ack["id"],
-                "value": ack["value"],
-                "ceiling": ack.get("ceiling"),
-                "matched": 0,
-            }
-        )
+        entry = {
+            "id": ack["id"],
+            "column": column,
+            "rule": ack["rule"],
+            "value": ack["value"],
+            "ceiling": ack.get("ceiling"),
+            "matched": 0,
+        }
+        groups.setdefault((column, ack["rule"]), []).append(entry)
+        ack_info[ack["id"]] = entry
 
     def matches(column, rule, value):
         for entry in groups.get((column, rule), ()):
@@ -2116,6 +2119,7 @@ def warning_acknowledgement_matcher(acknowledgements):
 
     matches.excess = 0
     matches.excess_by_ack = {}
+    matches.ack_info = ack_info
     return matches
 
 

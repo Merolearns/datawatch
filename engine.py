@@ -2006,6 +2006,9 @@ def violation_metadata(result):
     metadata["acknowledgement_excess_warnings"] = result.get(
         "acknowledgement_excess_warnings", 0
     )
+    metadata["acknowledgement_excess_detail"] = result.get(
+        "acknowledgement_excess_detail", []
+    )
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
         metadata["violations_truncated"] = result.get(
@@ -3057,6 +3060,31 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     return checks, skipped, filtered
 
 
+def _excess_detail(matcher):
+    """Per-acknowledgement excess breakdown from a matcher, or []
+    when the matcher carries no tallies."""
+    excess_by_ack = getattr(matcher, "excess_by_ack", None)
+    ack_info = getattr(matcher, "ack_info", None)
+    if not excess_by_ack or not ack_info:
+        return []
+    detail = []
+    for ack_id, excess in excess_by_ack.items():
+        info = ack_info.get(ack_id, {})
+        detail.append(
+            {
+                "acknowledgement_id": ack_id,
+                "column": info.get("column"),
+                "rule": info.get("rule"),
+                "value": info.get("value"),
+                "ceiling": info.get("ceiling"),
+                "matched": info.get("matched"),
+                "excess": excess,
+            }
+        )
+    detail.sort(key=lambda item: -item["excess"])
+    return detail
+
+
 def validate(
     rows: list[dict[str, str]], contract: dict, *, counts=None,
     acknowledged=None,
@@ -3391,6 +3419,11 @@ def validate(
         "acknowledgement_excess_warnings": getattr(
             acknowledged, "excess", 0
         ) if counts is None else 0,
+        # Which acknowledgement each excess warning belonged to, so
+        # the run page can name the group, its ceiling, and the
+        # reconciliation instead of a bare total.
+        "acknowledgement_excess_detail": _excess_detail(acknowledged)
+        if counts is None else [],
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

@@ -48,13 +48,25 @@
   {% if run.acknowledgement_excess_warnings %}
   <section class="note" role="status">
     <p>
-      <strong>Acknowledged warnings grew.</strong>
+      <strong>Acknowledgement ceiling exceeded.</strong>
       {{ run.acknowledgement_excess_warnings }} warning{{ 's' if run.acknowledgement_excess_warnings != 1 }}
-      exceeded the acknowledged volume for their group and were treated as
+      exceeded the acknowledged volume for their group and count as
       unacknowledged for this run: they are in the warnings count and the
-      score. The acknowledgement itself still covers its original volume.
+      score. Each acknowledgement itself remains active and still covers
+      its ceiling.
       <a href="/datasets/{{ run.dataset_id }}#warning-acknowledgements">Review or raise the ceiling</a>.
     </p>
+    {% if run.acknowledgement_excess_detail %}
+    <ul>
+      {% for item in run.acknowledgement_excess_detail %}
+      <li>
+        <strong>{{ item.column or "Whole file" }}</strong> {{ item.rule }}{% if item.value is not none %} &ldquo;{{ item.value }}&rdquo;{% endif %}:
+        {{ item.matched }} warnings, acknowledgement covers {{ item.ceiling }}
+        per delivery, so {{ item.excess }} count{{ 's' if item.excess == 1 }} in this run.
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </section>
   {% endif %}
 

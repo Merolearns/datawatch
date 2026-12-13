@@ -266,6 +266,7 @@
         </select>
       </label>
       <label>Note <input type="text" name="note" maxlength="500" placeholder="optional"></label>
+      <span class="muted small">covers up to {{ [group.count * 2, group.count + 10]|max }} per delivery at this count; more than that counts again</span>
       <button type="submit" class="btn btn-small">Acknowledge</button>
     </form>
     {% endif %}
@@ -282,7 +283,7 @@
     {% if ack.value is not none %}&ldquo;{{ ack.value }}&rdquo;{% else %}(all values){% endif %}
     &middot; {{ ack.scope|replace('_', ' ') }}
     &middot; <span class="badge">{{ ack.status }}</span>
-    {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} acknowledged){% endif %}
+    {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} when acknowledged){% endif %}
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
     {% if ack.note %}&middot; {{ ack.note }}{% endif %}
     {% if ack.active %}
@@ -297,6 +298,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Raise ceiling to <input type="number" name="ceiling" min="{{ ack.ceiling + 1 }}" max="1000000" step="1" required aria-label="New acknowledgement ceiling"></label>
       <button type="submit" class="btn btn-small">Raise ceiling</button>
+      <span class="muted small">applies from the next delivery; past runs do not change</span>
     </form>
     {% endif %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/revoke" class="inline-form">

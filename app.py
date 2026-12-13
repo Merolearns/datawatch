@@ -2128,8 +2128,9 @@ def create_app(db_path=None):
         if request.args.get("notice") == "unchanged":
             notice = (
                 "Nothing changed: the contract is identical to the "
-                "current version, so no new version was saved and "
-                "warning acknowledgements stay in force."
+                "current version, so no new version was saved. "
+                "This save does not reactivate warning "
+                "acknowledgements."
             )
         return _render_dataset(
             dataset, alert_prefill=alert_prefill, notice=notice

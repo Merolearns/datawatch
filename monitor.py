@@ -762,7 +762,8 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                     message = (
                         f"A warning acknowledgement ({group}) was "
                         "reactivated by a contract change. Those "
-                        "warnings count again from the next run."
+                        "warnings count again from the next run. "
+                        "Review it on the dataset page."
                     )
             elif ack["expires_at"] and ack["expires_at"] <= now_iso:
                 if ack["expired_alerted_at"]:
@@ -772,7 +773,8 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                     message = (
                         f"A warning acknowledgement ({group}) has "
                         "expired. Those warnings count again from "
-                        "the next run."
+                        "the next run. Review or renew it on the "
+                        "dataset page."
                     )
             elif ack["expires_at"] and ack["expires_at"] <= warn_until:
                 if ack["expiry_alerted_at"]:
@@ -781,7 +783,8 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 message = (
                     f"A warning acknowledgement ({group}) expires "
                     f"on {ack['expires_at'][:10]}. After that, "
-                    "those warnings count again."
+                    "those warnings count again. Renew it on the "
+                    "dataset page to keep them acknowledged."
                 )
             if kind is None:
                 continue

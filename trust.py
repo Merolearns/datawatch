@@ -157,6 +157,16 @@ def register_routes(
             ),
             dataset_name=dataset["name"],
             edit_dataset=dataset,
+            active_acknowledgements=sum(
+                1
+                for ack in (
+                    store.list_warning_acknowledgements(
+                        db_path, dataset["id"], session["user_id"]
+                    )
+                    or []
+                )
+                if ack["active"]
+            ),
         ), status
 
     @app.route("/datasets/<int:dataset_id>/edit", methods=["GET", "POST"])

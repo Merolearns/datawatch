@@ -29,10 +29,9 @@
 
     {% if run.acknowledgement_excess_warnings %}
     <p class="note" role="status">
-      <strong>Acknowledged warnings grew.</strong>
       {{ run.acknowledgement_excess_warnings }} warning{{ 's' if run.acknowledgement_excess_warnings != 1 }}
-      exceeded the volume the owner acknowledged and are counted as
-      unacknowledged warnings above.
+      in an acknowledged group exceeded the volume the owner accepted
+      and need review; they are counted in the warnings above.
     </p>
     {% endif %}
 

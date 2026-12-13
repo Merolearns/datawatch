@@ -207,7 +207,8 @@ def test_excess_disclosed_on_run_share_and_digest(db, client):
     run_id, _result = run_file(db, dataset_id, partner_csv(15))
     page = client.get(f"/runs/{run_id}")
     assert page.status_code == 200
-    assert b"Acknowledged warnings grew" in page.data
+    assert b"Acknowledgement ceiling exceeded" in page.data
+    assert b"covers 11" in page.data
     assert b"4 warnings" in page.data
     store.create_share_link(
         db, run_id, "growth-share-token",
@@ -215,7 +216,7 @@ def test_excess_disclosed_on_run_share_and_digest(db, client):
     )
     share = client.get("/share/growth-share-token")
     assert share.status_code == 200
-    assert b"Acknowledged warnings grew" in share.data
+    assert b"need review" in share.data
     result = digest.weekly_digest(db, owner_id(db))
     assert result["totals"]["acknowledgement_excess_warnings"] == 4
     # Warnings total: the pre-acknowledgement run plus the excess.
@@ -520,6 +521,17 @@ def test_rename_only_save_creates_no_version(db, client):
     )) == 1
 
 
+def test_builder_edit_warns_about_reactivation(db, client):
+    dataset_id = make_dataset(db)
+    run_file(db, dataset_id, partner_csv(1))
+    acknowledge(db, dataset_id)
+    page = client.get(f"/datasets/{dataset_id}/edit")
+    assert page.status_code == 200
+    assert b"will reactivate 1 active warning acknowledgement" in (
+        page.data
+    )
+
+
 def test_builder_unchanged_save_says_nothing_changed(db, client):
     form = {
         "dataset_name": "orders",
@@ -546,4 +558,4 @@ def test_builder_unchanged_save_says_nothing_changed(db, client):
     )) == 1
     page = client.get(resp.headers["Location"])
     assert b"Nothing changed" in page.data
-    assert b"acknowledgements stay in force" in page.data
+    assert b"does not reactivate" in page.data

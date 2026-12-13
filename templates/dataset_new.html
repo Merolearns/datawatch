@@ -6,6 +6,9 @@
 {% if edit_dataset %}
 <h1>Edit contract</h1>
 <p class="muted">Saving creates contract version {{ (edit_dataset.current_contract_version_no or 0) + 1 }}. Earlier versions and the runs pinned to them stay as they are. <a href="/datasets/{{ edit_dataset.id }}">Cancel</a></p>
+{% if active_acknowledgements %}
+<p class="note" role="status">Saving a changed contract will reactivate {{ active_acknowledgements }} active warning acknowledgement{{ 's' if active_acknowledgements != 1 }}: those warnings will count again from the next delivery. Saving without changes creates no version and reactivates nothing. <a href="/datasets/{{ edit_dataset.id }}#warning-acknowledgements">Review acknowledgements</a></p>
+{% endif %}
 {% else %}
 <h1>New dataset</h1>
 <p class="muted">Start from a vendor template, an example contract, or a good file to draft the contract, or build it manually below. Nothing is saved until you confirm the contract.</p>
