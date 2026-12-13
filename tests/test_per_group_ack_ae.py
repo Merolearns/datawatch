@@ -545,3 +545,52 @@ def test_semantic_noop_save_creates_no_version(db, client):
     assert changed is True and version == 2
     _run_id, result = run_file(db, dataset_id)
     assert result["acknowledged_warnings"] == 0
+
+
+def test_ack_binds_to_rule_instance(db, client):
+    contract = {
+        "name": "sales",
+        "columns": [
+            {"name": "location", "type": "string", "required": True},
+            {"name": "amount", "type": "number", "required": True},
+            {"name": "refund", "type": "number", "required": True},
+        ],
+        "cross_rules": [
+            {
+                "kind": "group_sum_equals", "column": "amount",
+                "group_by": "location", "expected": 100,
+                "severity": "warning",
+            },
+            {
+                "kind": "group_sum_equals", "column": "refund",
+                "group_by": "location", "expected": 50,
+                "severity": "warning",
+            },
+        ],
+    }
+    dataset_id = make_dataset(db, contract)
+    text = "location,amount,refund\nnorth,90,40\n"
+    run_file(db, dataset_id, text)
+    # Without a fingerprint the exact rule is ambiguous.
+    _id, error = ack_group(db, dataset_id)
+    assert error and "More than one rule" in error
+    _run_id, groups, _truncated = store.latest_warning_groups(
+        db, dataset_id
+    )
+    amount_group = next(
+        g for g in groups if g["column"] == "amount"
+    )
+    ack_id, error = ack_group(
+        db, dataset_id,
+        rule_fingerprint=amount_group["rule_fingerprint"],
+    )
+    assert error is None and ack_id
+    _run_id, result = run_file(db, dataset_id, text)
+    # Only the amount rule's north warning is acknowledged; the
+    # refund rule's north warning still counts.
+    assert result["acknowledged_warnings"] == 1
+    assert result["summary"]["warnings"] == 1
+    acked = [
+        v for v in result["violations"] if v.get("acknowledged")
+    ]
+    assert [v["column"] for v in acked] == ["amount"]

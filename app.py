@@ -2406,6 +2406,9 @@ def create_app(db_path=None):
             request.form.get("rule", ""),
             value=value,
             group=group,
+            rule_fingerprint=(
+                request.form.get("rule_fingerprint") or None
+            ),
             note=request.form.get("note", ""),
             scope=request.form.get("scope", ""),
             run_id=run_id,

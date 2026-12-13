@@ -248,6 +248,7 @@
       <input type="hidden" name="rule" value="{{ group.rule }}">
       <input type="hidden" name="value" value="{{ group.value if group.value is not none else '' }}">
       <input type="hidden" name="run_id" value="{{ group.run_id }}">
+      <input type="hidden" name="rule_fingerprint" value="{{ group.rule_fingerprint or '' }}">
       {% if group.group_value is not none %}
       <input type="hidden" name="group" value="{{ group.group_value }}">
       <input type="hidden" name="group_by" value="{{ group.group_by }}">
@@ -286,6 +287,8 @@
 {% endif %}
 {% if warning_acknowledgements %}
 <h3>Acknowledgements</h3>
+{% set active_acks = warning_acknowledgements|selectattr('active')|list %}
+{% if active_acks %}<p class="muted small">{{ active_acks|length }} active acknowledgement{{ 's' if active_acks|length != 1 }} covering up to {{ active_acks|map(attribute='ceiling')|select('number')|sum }} warnings per delivery in total.</p>{% endif %}
 <ul>
   {% for ack in warning_acknowledgements %}
   <li>
@@ -294,7 +297,8 @@
     &middot; {{ ack.scope|replace('_', ' ') }}
     &middot; <span class="badge">{{ ack.status }}</span>
     {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} when acknowledged){% endif %}
-    {% if ack.last_matched_count is not none %}&middot; latest delivery matched {{ ack.last_matched_count }}{% if ack.near_ceiling %} <span class="badge">near ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% endif %}{% endif %}
+    {% if ack.ceiling is none %}&middot; no ceiling (acknowledged before the growth guard){% endif %}
+    {% if ack.last_matched_count is not none %}&middot; latest run matched {{ ack.last_matched_count }}{% if ack.ceiling is not none and ack.last_matched_count > ack.ceiling %} <span class="badge">past ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% elif ack.near_ceiling %} <span class="badge">near ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% endif %}{% endif %}
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
     {% if ack.note %}&middot; {{ ack.note }}{% endif %}
     {% if ack.active %}

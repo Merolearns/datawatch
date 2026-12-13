@@ -185,6 +185,11 @@ def init_db(db_path) -> None:
         # page can offer that scope from the latest run.
         _add_column_if_missing(conn, "violations", "group_value", "TEXT")
         _add_column_if_missing(conn, "violations", "group_by", "TEXT")
+        # Rule-instance identity for cross-field violations, so an
+        # acknowledgement binds to the exact rule that fired.
+        _add_column_if_missing(
+            conn, "violations", "rule_fingerprint", "TEXT"
+        )
         # Warnings that matched an acknowledgement group but grew
         # past its ceiling: counted in runs.warnings, disclosed in
         # their own column so the growth is visible in the digest.
@@ -926,8 +931,8 @@ def save_run(
             conn.execute(
                 """
                 INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -940,6 +945,7 @@ def save_run(
                     1 if v.get("acknowledged") else 0,
                     engine.shorten(v.get("group")),
                     v.get("group_by"),
+                    v.get("rule_fingerprint"),
                 ),
             )
 
@@ -1001,7 +1007,7 @@ def get_run(db_path, run_id):
 
         vrows = conn.execute(
             """
-            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by
+            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
@@ -1019,6 +1025,8 @@ def get_run(db_path, run_id):
             if group_value is not None:
                 violation["group"] = group_value
                 violation["group_by"] = group_by
+            if violation.get("rule_fingerprint") is None:
+                violation.pop("rule_fingerprint", None)
             result["violations"].append(violation)
         metadata = result.pop("violation_metadata_json")
         if metadata:
@@ -1474,6 +1482,16 @@ def update_dataset_contract(
                 " WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()[0] or 0
+            _audit(
+                conn,
+                "contract_save_unchanged",
+                "Contract save made no effective change",
+                user_id,
+                row["workspace_id"],
+                dataset_id,
+                version_no=current_no,
+                name_changed=name != row["name"],
+            )
             return (current_no, False) if return_changed else current_no
         prev_no = conn.execute(
             "SELECT MAX(version_no) FROM contract_versions WHERE dataset_id = ?",
@@ -1799,6 +1817,9 @@ def _init_warning_acknowledgements(conn) -> None:
         conn, "warning_acknowledgements", "last_matched_run_id",
         "INTEGER",
     )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "rule_fingerprint", "TEXT"
+    )
 
 
 def _ack_status(row, current_version_id, now_iso):
@@ -1876,7 +1897,7 @@ def _warning_group_is_acknowledgeable(contract, column_name, rule):
 def create_warning_acknowledgement(
     db_path, dataset_id, user_id, column_name, rule, value=None,
     note=None, scope="until_contract_change", run_id=None, now=None,
-    group=None,
+    group=None, rule_fingerprint=None,
 ):
     """Acknowledge one warning group. value None acknowledges every
     value for the column and rule; a string acknowledges only that
@@ -1940,6 +1961,41 @@ def create_warning_acknowledgement(
                 "rule do not produce warnings under the current "
                 "contract."
             )
+        if rule in engine.CROSS_RULE_KINDS:
+            # Bind to one rule instance. The dataset page passes
+            # the fingerprint of the rule that fired; without one,
+            # derive it when exactly one warning rule matches, and
+            # refuse to guess between distinct rules.
+            candidates = [
+                cross for cross in contract.get("cross_rules") or []
+                if isinstance(cross, dict)
+                and cross.get("kind") == rule
+                and cross.get("severity") == "warning"
+                and (
+                    cross.get("group_by") == column_name
+                    if group is not None
+                    else column_name
+                    in _cross_rule_attributed_columns(cross)
+                )
+            ]
+            fingerprints = {
+                engine.cross_rule_fingerprint(cross)
+                for cross in candidates
+            }
+            if rule_fingerprint is not None:
+                if rule_fingerprint not in fingerprints:
+                    return None, (
+                        "That warning rule is not in the current "
+                        "contract."
+                    )
+            elif len(fingerprints) == 1:
+                rule_fingerprint = fingerprints.pop()
+            elif len(fingerprints) > 1:
+                return None, (
+                    "More than one rule matches that warning; "
+                    "acknowledge it from the latest run list so "
+                    "the exact rule is recorded."
+                )
         if rule in engine.CROSS_RULE_KINDS and value is not None:
             # A cross-field failure is a combination of columns; the
             # attributed column value alone does not identify it, so
@@ -1968,8 +2024,12 @@ def create_warning_acknowledgement(
             observed_count = conn.execute(
                 "SELECT COUNT(*) FROM violations WHERE run_id = ?"
                 " AND rule = ? AND severity = 'warning'"
-                " AND group_by = ? AND group_value = ?",
-                (latest["id"], rule, column_name, group),
+                " AND group_by = ? AND group_value = ?"
+                " AND (? IS NULL OR rule_fingerprint = ?)",
+                (
+                    latest["id"], rule, column_name, group,
+                    rule_fingerprint, rule_fingerprint,
+                ),
             ).fetchone()[0]
         else:
             observed_count = conn.execute(
@@ -1978,10 +2038,11 @@ def create_warning_acknowledgement(
                 "      OR (? = '' AND column_name IS NULL))"
                 " AND rule = ?"
                 " AND severity = 'warning'"
-                " AND (? IS NULL OR value = ?)",
+                " AND (? IS NULL OR value = ?)"
+                " AND (? IS NULL OR rule_fingerprint = ?)",
                 (
                     latest["id"], column_name, column_name, rule,
-                    value, value,
+                    value, value, rule_fingerprint, rule_fingerprint,
                 ),
             ).fetchone()[0]
         if not observed_count:
@@ -2033,6 +2094,12 @@ def create_warning_acknowledgement(
         for ack in active:
             if ack["rule"] != rule:
                 continue
+            if (
+                ack["rule_fingerprint"] is not None
+                and rule_fingerprint is not None
+                and ack["rule_fingerprint"] != rule_fingerprint
+            ):
+                continue
             ack_group = ack["group_value"]
             if group is not None or ack_group is not None:
                 # A per-group acknowledgement covers that group's
@@ -2074,8 +2141,9 @@ def create_warning_acknowledgement(
             "INSERT INTO warning_acknowledgements"
             " (dataset_id, contract_version_id, column_name, rule,"
             "  value, note, scope, expires_at, created_by_user_id,"
-            "  created_at, observed_count, ceiling, group_value)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  created_at, observed_count, ceiling, group_value,"
+            "  rule_fingerprint)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 dataset_id,
                 row["current_contract_version_id"],
@@ -2090,6 +2158,7 @@ def create_warning_acknowledgement(
                 observed_count,
                 ceiling,
                 group,
+                rule_fingerprint,
             ),
         ).lastrowid
         _audit(
@@ -2219,6 +2288,7 @@ def warning_acknowledgement_matcher(acknowledgements):
                 ack["column_name"]
                 if ack.get("group_value") is not None else None
             ),
+            "rule_fingerprint": ack.get("rule_fingerprint"),
             "ceiling": ack.get("ceiling"),
             "matched": 0,
         }
@@ -2230,11 +2300,19 @@ def warning_acknowledgement_matcher(acknowledgements):
             groups.setdefault((column, ack["rule"]), []).append(entry)
         ack_info[ack["id"]] = entry
 
-    def matches(column, rule, value, group=None, group_by=None):
+    def matches(
+        column, rule, value, group=None, group_by=None,
+        rule_fingerprint=None,
+    ):
         candidates = list(groups.get((column, rule), ()))
         if group is not None:
             candidates += group_entries.get((group_by, rule, group), ())
         for entry in candidates:
+            if (
+                entry["rule_fingerprint"] is not None
+                and entry["rule_fingerprint"] != rule_fingerprint
+            ):
+                continue
             if entry["value"] is not None and entry["value"] != value:
                 continue
             entry["matched"] += 1
@@ -2582,11 +2660,12 @@ def latest_warning_groups(db_path, dataset_id, limit=50):
         rows = conn.execute(
             """
             SELECT column_name AS column, rule, value, acknowledged,
-                   group_value, group_by, COUNT(*) AS count
+                   group_value, group_by, rule_fingerprint,
+                   COUNT(*) AS count
             FROM violations
             WHERE run_id = ? AND severity = 'warning'
             GROUP BY column_name, rule, value, acknowledged,
-                     group_value, group_by
+                     group_value, group_by, rule_fingerprint
             ORDER BY acknowledged, count DESC, column_name, rule, value
             LIMIT ?
             """,

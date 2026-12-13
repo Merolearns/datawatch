@@ -321,6 +321,8 @@ def _semantic_number(value):
         return value
     if not number.is_finite():
         return value
+    if number == 0:
+        number = Decimal(0)
     return ("number", format(number.normalize(), "f"))
 
 
@@ -343,11 +345,15 @@ def _semantic_column(column):
             continue
         if key == "severity" and value == "error":
             continue
-        if key in ("allowed", "aliases") and isinstance(value, list):
+        if key == "allowed" and isinstance(value, list):
             value = sorted(set(value))
             if not value:
                 continue
-        if key in ("min", "max"):
+        if key == "aliases" and isinstance(value, list) and not value:
+            continue
+        if key in ("min", "max") and column.get("type") in (
+            "integer", "number",
+        ):
             value = _semantic_number(value)
         result[key] = value
     overrides = result.get("severity_rules")
@@ -429,6 +435,34 @@ def contracts_semantically_equal(first, second):
         return result
 
     return normalized(first) == normalized(second)
+
+
+def cross_rule_fingerprint(rule):
+    """Stable identity for one cross-field rule instance: every
+    parameter that changes what it checks, severity excluded
+    (severity is bound by the contract version). Acknowledgements
+    key to this so accepting one rule's warnings never suppresses
+    a different rule that shares its kind and columns."""
+    normalized = _semantic_cross_rule(
+        {k: v for k, v in (rule or {}).items() if k != "severity"}
+    )
+    canonical = json.dumps(
+        normalized, sort_keys=True, separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+class _RuleViolations:
+    """Violation sink stamping one rule's fingerprint."""
+
+    def __init__(self, sink, fingerprint):
+        self._sink = sink
+        self._fingerprint = fingerprint
+
+    def append(self, violation):
+        violation["rule_fingerprint"] = self._fingerprint
+        self._sink.append(violation)
 
 
 def cross_rule_columns(rule):
@@ -2044,6 +2078,7 @@ class ViolationCounts:
                     column, rule, violation.get("value"),
                     violation.get("group"),
                     violation.get("group_by"),
+                    violation.get("rule_fingerprint"),
                 )
             )
         )
@@ -3058,7 +3093,11 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     checks = 0
     skipped = 0
     filtered = 0
+    base_violations = violations
     for rule in rules:
+        violations = _RuleViolations(
+            base_violations, cross_rule_fingerprint(rule)
+        )
         names = cross_rule_columns(rule)
         arrived = [resolved.get(name) for name in names]
         if any(header is None for header in arrived):
