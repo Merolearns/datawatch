@@ -71,6 +71,19 @@ ENTRIES = [
             "labels now meet the same size floor as buttons, and "
             "the log out button keeps its border in forced-colors "
             "mode.",
+            "Review dates keep their history: every cadence "
+            "window stamped or cleared is kept in a collapsed "
+            "history on the dataset page and in your account "
+            "export, even after the date itself clears, so "
+            "why a review date was set stays answerable.",
+            "Refill credit now rotates by rule: "
+            "acknowledgements sharing a column and rule kind "
+            "share one queue slot, so splitting one "
+            "acknowledgement cannot multiply its turns.",
+            "Digest guard totals for older deliveries now "
+            "include a derived minimum from the stored "
+            "detail, labeled derived, instead of silently "
+            "counting those deliveries as zero.",
         ],
     },
     {

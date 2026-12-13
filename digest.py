@@ -26,6 +26,10 @@ Definitions, stated on the page so the numbers are checkable:
   Guard totals count every guard that fired, including ones
   hidden behind another, so they do not add up to the excess
   total; they are shown beside the precedence subsets.
+  Deliveries from before guard reasons were stored contribute
+  a derived floor (at least the precedence guard fired),
+  derived from the stored excess detail and labeled derived,
+  so those guard counts are a minimum, not exact.
 - Acknowledgement expiries: active warning acknowledgements
   expiring within the next seven days, per dataset.
 - Near-ceiling acknowledgements: active acknowledgements whose
@@ -149,6 +153,13 @@ def weekly_digest(db_path, user_id, now=None):
         ),
         "acknowledgement_guard_reasons": _sum_reasons(
             datasets, "acknowledgement_guard_reasons"
+        ),
+        # Deliveries whose guard counts include a derived
+        # floor from stored detail that predates guard
+        # reasons; labeled on the page as a minimum.
+        "acknowledgement_guard_derived_runs": sum(
+            r.get("acknowledgement_guard_derived_runs") or 0
+            for r in datasets
         ),
         "upcoming_ack_expiries": sum(
             r["upcoming_ack_expiries"] for r in datasets

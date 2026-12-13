@@ -1448,6 +1448,7 @@ def digest_rows(db_path, user_id, since_iso):
             )
             entry["acknowledgement_excess_reasons"] = {}
             entry["acknowledgement_guard_reasons"] = {}
+            entry["acknowledgement_guard_derived_runs"] = 0
             result.append(entry)
         # Guard totals across the window's deliveries, from
         # the stored excess detail (counts only). Only runs
@@ -1480,6 +1481,29 @@ def digest_rows(db_path, user_id, since_iso):
             precedence, guards = engine.guard_reason_totals(
                 detail
             )
+            # Older runs stored excess detail before guard
+            # reasons existed. Each such excess warning
+            # demonstrably fired at least its precedence
+            # guard, so the precedence counts are a floor for
+            # the guard counts: derive that floor from the
+            # stored detail (never recomputed from raw
+            # files) and label the run derived, so the
+            # digest can say these guard counts are a
+            # minimum, not exact.
+            derived = False
+            for item in detail or []:
+                reasons = item.get("reasons") or {}
+                if reasons and "guard_reasons" not in item:
+                    derived = True
+                    for reason, count in reasons.items():
+                        if count:
+                            guards[reason] = (
+                                guards.get(reason, 0) + count
+                            )
+            if derived:
+                entry[
+                    "acknowledgement_guard_derived_runs"
+                ] += 1
             for target, totals in (
                 (
                     entry["acknowledgement_excess_reasons"],
@@ -2802,6 +2826,8 @@ MAX_ACK_MATERIALITY_PERCENT = Decimal("1000")
 # page shows the last five deliveries as plain numbers.
 ACK_MATCHED_HISTORY_KEEP = 50
 ACK_MATCHED_TREND_SHOW = 5
+ACK_SNAPSHOT_HISTORY_SHOW = 20
+ACK_SNAPSHOT_HISTORY_KEEP = 200
 # Provisional backfill: guards recorded from a delivery stay
 # provisional for this many days. The owner can confirm them,
 # adjust them to explicit values, or roll back to unlimited;
@@ -3310,8 +3336,49 @@ def _init_warning_acknowledgements(conn) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_ack_matched_history_ack
             ON ack_matched_history (acknowledgement_id, id);
-        """
-    )
+        -- Append-only cadence snapshot history: every basis
+        -- snapshot stamped or cleared, kept after the operative
+        -- date and its snapshot clear, so why a date was what
+        -- it was stays answerable. Basis, window, dates, and
+        -- event only; never acknowledged values or group
+        -- names.
+        CREATE TABLE IF NOT EXISTS ack_snapshot_history (
+            id INTEGER PRIMARY KEY,
+            acknowledgement_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            event TEXT NOT NULL,
+            basis_json TEXT,
+            window_days INTEGER,
+            operative_date TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ack_snapshot_history_ack
+            ON ack_snapshot_history (acknowledgement_id, id);
+        """)
+    # Genesis: acknowledgements whose snapshot predates the
+    # history table get one opening row stamped with the
+    # snapshot's own set_at, so history does not look
+    # complete while beginning mid-life. Idempotent.
+    for kind, column, event in (
+        ("provisional", "provisional_basis",
+         "provisional_recorded"),
+        ("review", "review_basis", "review_deadline_set"),
+    ):
+        for row in conn.execute(
+            f"SELECT id, {column} AS basis"
+            " FROM warning_acknowledgements"
+            f" WHERE {column} IS NOT NULL"
+            " AND id NOT IN (SELECT acknowledgement_id"
+            "  FROM ack_snapshot_history WHERE kind = ?)",
+            (kind,),
+        ).fetchall():
+            basis = _parse_cadence_basis(row["basis"])
+            if not basis:
+                continue
+            _record_snapshot_history(
+                conn, row["id"], kind, event, basis, None,
+                basis.get("set_at") or _utc_now(),
+            )
 
 
 def _ack_status(row, current_version_id, now_iso):
@@ -3820,6 +3887,57 @@ def create_warning_acknowledgement(
         return ack_id, None
 
 
+def _record_snapshot_history(
+    conn, ack_id, kind, event, basis, operative_date, now_iso
+):
+    """Append one cadence snapshot history row. Basis may be a
+    dict, JSON text, or None (a clear with no snapshot left).
+    Counts and dates only: the basis snapshot itself carries
+    no acknowledged values or group names, and nothing else
+    is stored here."""
+    parsed = _parse_cadence_basis(basis)
+    # Strict allowlist: future basis fields must not leak
+    # into retained history or exports without review.
+    basis_dict = (
+        {
+            key: parsed[key]
+            for key in (
+                "basis", "interval_days", "window_days",
+                "capped", "floored", "set_at",
+            )
+            if key in parsed
+        }
+        if parsed else None
+    )
+    conn.execute(
+        "INSERT INTO ack_snapshot_history"
+        " (acknowledgement_id, kind, event, basis_json,"
+        "  window_days, operative_date, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            ack_id,
+            kind,
+            event,
+            json.dumps(basis_dict) if basis_dict else None,
+            basis_dict.get("window_days") if basis_dict else None,
+            operative_date,
+            now_iso,
+        ),
+    )
+    # Bounded retention: newest rows per acknowledgement, so
+    # acknowledgement churn cannot grow history without
+    # limit. The dataset page states when older rows were
+    # pruned via the total it cannot show.
+    conn.execute(
+        "DELETE FROM ack_snapshot_history"
+        " WHERE acknowledgement_id = ? AND id NOT IN"
+        " (SELECT id FROM ack_snapshot_history"
+        "  WHERE acknowledgement_id = ?"
+        "  ORDER BY id DESC LIMIT ?)",
+        (ack_id, ack_id, ACK_SNAPSHOT_HISTORY_KEEP),
+    )
+
+
 def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
     """Newest first, each with a plain status word, or None when the
     user does not own the dataset."""
@@ -3848,6 +3966,39 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
             bucket = trend.setdefault(item["acknowledgement_id"], [])
             if len(bucket) < ACK_MATCHED_TREND_SHOW:
                 bucket.append(item["matched_count"])
+    snapshot_history = {}
+    snapshot_history_total = {}
+    if rows:
+        with _connect(db_path) as conn:
+            history_rows = conn.execute(
+                "SELECT acknowledgement_id, kind, event,"
+                " basis_json, window_days, operative_date,"
+                " created_at FROM ack_snapshot_history"
+                " WHERE acknowledgement_id IN (%s)"
+                " ORDER BY id DESC"
+                % ",".join("?" for _ in rows),
+                [ack["id"] for ack in rows],
+            ).fetchall()
+        for item in history_rows:
+            snapshot_history_total[item["acknowledgement_id"]] = (
+                snapshot_history_total.get(
+                    item["acknowledgement_id"], 0
+                ) + 1
+            )
+            bucket = snapshot_history.setdefault(
+                item["acknowledgement_id"], []
+            )
+            if len(bucket) < ACK_SNAPSHOT_HISTORY_SHOW:
+                bucket.append({
+                    "kind": item["kind"],
+                    "event": item["event"],
+                    "basis": _parse_cadence_basis(
+                        item["basis_json"]
+                    ),
+                    "window_days": item["window_days"],
+                    "operative_date": item["operative_date"],
+                    "created_at": item["created_at"],
+                })
     result = []
     for ack in rows:
         entry = dict(ack)
@@ -3881,6 +4032,12 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
         if not matched_trend and entry.get("last_matched_count") is not None:
             matched_trend = [entry["last_matched_count"]]
         entry["matched_trend"] = matched_trend
+        entry["snapshot_history"] = snapshot_history.get(
+            entry["id"], []
+        )
+        entry["snapshot_history_total"] = (
+            snapshot_history_total.get(entry["id"], 0)
+        )
         result.append(entry)
     return result
 
@@ -4430,13 +4587,18 @@ def warning_acknowledgement_matcher(
             # headroom, so the next aggregate-excess warnings
             # take the freed credit instead of the cap going
             # unused. Priority rotates to the least recently
-            # refill-credited acknowledgement; never-credited
-            # acknowledgements queue by creation time, so new
-            # or recreated acknowledgements cannot starve or
-            # jump ahead of credited ones. Acknowledgement id
-            # breaks ties, then validation order within one
-            # acknowledgement. A candidate
-            # whose deviation would break the deviation cap is
+            # refill-credited rule identity: acknowledgements
+            # sharing a column and rule kind share one queue
+            # slot, so splitting one acknowledgement into
+            # several cannot multiply its turns. A slot's
+            # queue time is the latest credit-or-creation time
+            # among its members, so a fresh split joins the
+            # back of the queue instead of jumping ahead, and
+            # crediting any member credits the slot (the
+            # stamp lands on every member). Acknowledgement
+            # id breaks ties, then validation order within
+            # one acknowledgement. A candidate whose
+            # deviation would break the deviation cap is
             # skipped and that guard is disclosed for it.
             if aggregate_cap is not None:
                 credited_final = (
@@ -4445,11 +4607,22 @@ def warning_acknowledgement_matcher(
                 )
                 headroom = aggregate_cap - credited_final
                 if headroom > 0:
+                    slot_times = {}
+                    for info in ack_info.values():
+                        slot = (info["column"], info["rule"])
+                        stamp = (
+                            info.get("refill_priority_at") or ""
+                        )
+                        if stamp > slot_times.get(slot, ""):
+                            slot_times[slot] = stamp
+
                     def refill_priority(ack_id):
+                        info = ack_info[ack_id]
                         return (
-                            ack_info[ack_id].get(
-                                "refill_priority_at"
-                            ) or "",
+                            slot_times.get(
+                                (info["column"], info["rule"]),
+                                "",
+                            ),
                             ack_id,
                         )
 
@@ -4969,15 +5142,29 @@ def record_ack_matched_counts(
                 (ack_id, ack_id, ACK_MATCHED_HISTORY_KEEP),
             )
         if delivery:
-            for ack_id in getattr(
-                matcher, "refill_credited", []
-            ):
-                conn.execute(
-                    "UPDATE warning_acknowledgements"
-                    " SET last_refill_at = ?"
-                    " WHERE id = ?",
-                    (_utc_now(), ack_id),
+            credited_slots = {
+                (
+                    ack_info[ack_id].get("column"),
+                    ack_info[ack_id].get("rule"),
                 )
+                for ack_id in getattr(
+                    matcher, "refill_credited", []
+                )
+                if ack_id in ack_info
+            }
+            # Credit lands on the whole rule-identity slot,
+            # not only the member that took the refill, so
+            # the slot rotates as one queue position.
+            for ack_id, info in ack_info.items():
+                if (
+                    info.get("column"), info.get("rule")
+                ) in credited_slots:
+                    conn.execute(
+                        "UPDATE warning_acknowledgements"
+                        " SET last_refill_at = ?"
+                        " WHERE id = ?",
+                        (_utc_now(), ack_id),
+                    )
 
 
 def set_acknowledgement_materiality(
@@ -5228,6 +5415,19 @@ def backfill_legacy_acknowledgements(
             )
             if cur.rowcount == 0:
                 continue
+            _record_snapshot_history(
+                conn, ack_id, "provisional",
+                "provisional_recorded", provisional_basis,
+                provisional_until, now_dt.isoformat(),
+            )
+            if ack["review_deadline_at"]:
+                _record_snapshot_history(
+                    conn, ack_id, "review",
+                    "review_deadline_cleared",
+                    ack["review_basis"],
+                    ack["review_deadline_at"],
+                    now_dt.isoformat(),
+                )
             _audit(
                 conn,
                 "warning_acknowledgement_backfilled",
@@ -5298,6 +5498,11 @@ def confirm_backfill_acknowledgement(
             " backfill_provisional_until = NULL,"
             " backfill_confirmed_at = ? WHERE id = ?",
             (now_iso, ack_id),
+        )
+        _record_snapshot_history(
+            conn, ack_id, "provisional",
+            "provisional_confirmed", ack["provisional_basis"],
+            ack["backfill_provisional_until"], now_iso,
         )
         _audit(
             conn,
@@ -5403,6 +5608,11 @@ def adjust_backfill_acknowledgement(
                 ack_id,
             ),
         )
+        _record_snapshot_history(
+            conn, ack_id, "provisional",
+            "provisional_adjusted", ack["provisional_basis"],
+            ack["backfill_provisional_until"], now_iso,
+        )
         _audit(
             conn,
             "warning_acknowledgement_backfill_adjusted",
@@ -5447,6 +5657,12 @@ def rollback_backfill_acknowledgement(
             " provisional_basis = NULL,"
             " backfill_declined_at = ? WHERE id = ?",
             (now_iso, ack_id),
+        )
+        _record_snapshot_history(
+            conn, ack_id, "provisional",
+            "provisional_rolled_back",
+            ack["provisional_basis"],
+            ack["backfill_provisional_until"], now_iso,
         )
         _audit(
             conn,
@@ -5522,6 +5738,12 @@ def confirm_expired_provisional_backfills(db_path, now=None):
             )
             if cur.rowcount == 0:
                 continue
+            _record_snapshot_history(
+                conn, ack["id"], "provisional",
+                "provisional_auto_confirmed",
+                ack["provisional_basis"],
+                ack["backfill_provisional_until"], now_iso,
+            )
             _audit(
                 conn,
                 "warning_acknowledgement_backfill_auto_confirmed",
@@ -5567,6 +5789,12 @@ def set_ack_review_deadline(
                 ack_id,
             ),
         )
+        if cur.rowcount > 0:
+            _record_snapshot_history(
+                conn, ack_id, "review",
+                "review_deadline_set", basis, deadline_iso,
+                _utc_now(),
+            )
         return cur.rowcount > 0
 
 
@@ -5685,6 +5913,10 @@ def snooze_ack_review_deadline(
                 "This review deadline was already snoozed "
                 "once."
             )
+        _record_snapshot_history(
+            conn, ack_id, "review", "review_snoozed",
+            review_basis, new_deadline, now_iso,
+        )
         _audit(
             conn,
             "warning_acknowledgement_review_snoozed",
@@ -5710,6 +5942,11 @@ def clear_ack_review_deadline(db_path, ack, now=None):
     explicit limits, a real delivery, or a snooze."""
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        before = conn.execute(
+            "SELECT review_deadline_at, review_basis"
+            " FROM warning_acknowledgements WHERE id = ?",
+            (ack["id"],),
+        ).fetchone()
         cur = conn.execute(
             "UPDATE warning_acknowledgements SET"
             " review_deadline_at = NULL,"
@@ -5722,6 +5959,13 @@ def clear_ack_review_deadline(db_path, ack, now=None):
         )
         if cur.rowcount == 0:
             return False
+        _record_snapshot_history(
+            conn, ack["id"], "review",
+            "review_deadline_cleared",
+            before["review_basis"] if before else None,
+            before["review_deadline_at"] if before else None,
+            _utc_now(),
+        )
         _audit(
             conn,
             "warning_acknowledgement_review_deadline_cleared",
@@ -6077,6 +6321,13 @@ def _delete_dataset_rows(conn, dataset_id):
             (dataset_id,),
         )
     run_ids = "SELECT id FROM runs WHERE dataset_id = ?"
+    conn.execute(
+        "DELETE FROM ack_snapshot_history"
+        " WHERE acknowledgement_id IN"
+        " (SELECT id FROM warning_acknowledgements"
+        "  WHERE dataset_id = ?)",
+        (dataset_id,),
+    )
     conn.execute(
         "DELETE FROM ack_matched_history WHERE acknowledgement_id IN"
         " (SELECT id FROM warning_acknowledgements"
@@ -6641,6 +6892,24 @@ def export_account(db_path, user_id):
                             " FROM warning_acknowledgements"
                             " WHERE dataset_id = ? ORDER BY id DESC"
                             " LIMIT 100",
+                            (dataset_id,),
+                        )
+                    ],
+                    # Append-only cadence snapshot history:
+                    # basis, window, dates, event. No
+                    # acknowledged values or group names.
+                    "acknowledgement_snapshot_history": [
+                        dict(row)
+                        for row in conn.execute(
+                            "SELECT h.acknowledgement_id,"
+                            " h.kind, h.event, h.basis_json,"
+                            " h.window_days, h.operative_date,"
+                            " h.created_at"
+                            " FROM ack_snapshot_history h"
+                            " JOIN warning_acknowledgements a"
+                            "  ON a.id = h.acknowledgement_id"
+                            " WHERE a.dataset_id = ?"
+                            " ORDER BY h.id DESC LIMIT 500",
                             (dataset_id,),
                         )
                     ],

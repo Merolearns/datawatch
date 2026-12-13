@@ -212,15 +212,17 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   the snooze marker.
   When aggregate-deviation demotion frees aggregate-cap
   headroom, the next aggregate-excess warnings take the
-  freed credit, with priority rotating to the
-  acknowledgement least recently given refill credit
-  (never-credited acknowledgements queue by creation
-  time, so new or recreated ones cannot starve or jump
-  ahead of credited ones; acknowledgement id breaks
-  ties, then validation order within one
+  freed credit, with priority rotating by rule
+  identity: acknowledgements sharing a column and rule
+  kind share one queue slot, whose queue time is the
+  latest credit-or-creation time among its members, so
+  splitting one acknowledgement cannot multiply its
+  turns and a fresh split cannot jump ahead; crediting
+  any member stamps the whole slot (acknowledgement id
+  breaks ties, then validation order within one
   acknowledgement; scheduled re-checks do not move the
-  rotation), so the oldest
-  acknowledgement does not win every delivery. Every
+  rotation), so the oldest rule does not win every
+  delivery. Every
   guard that fired on excess warnings is disclosed, not
   only the precedence winner that counted them: run
   pages, alert messages, webhook payloads, email alerts,
@@ -234,7 +236,16 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   thin history, with the window days and whether the cap
   or floor set it), shown beside the operative date on
   the dataset page; the date does not move if cadence
-  later changes.
+  later changes. Every snapshot stamped or cleared is
+  kept in an append-only history per acknowledgement
+  (basis, window, operative date, event; never
+  acknowledged values or group names), retained after
+  the date clears, shown collapsed on the dataset page,
+  and included in the account export. Digest guard
+  totals for deliveries stored before guard reasons
+  existed include a derived floor from the stored excess
+  detail, labeled derived, so those counts are a
+  minimum, never recomputed from raw files.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -735,7 +746,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1372 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1378 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
