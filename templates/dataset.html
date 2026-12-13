@@ -375,6 +375,10 @@
   <button type="submit" class="btn btn-small">Set deviation cap</button>
   <span class="muted small">applies from the next delivery; leave blank for the derived default, which is not the same as no cap</span>
 </form>{% endif %}
+{% if refill_queue %}
+<p class="muted small">Refill queue order (automatic, nothing to set): when the dataset cap frees credit, held-back warnings take it in this order, one turn per column and rule kind, least recently credited first. Acknowledgements sharing a column and rule kind share one position and take turns together, oldest first inside the group, so splitting one acknowledgement cannot multiply its turns. The order moves only when a real delivery takes refill credit.
+{% for slot in refill_queue %}<br>{{ slot.position }}. {{ slot.column_name or "Whole file" }} {{ slot.rule }} ({{ slot.member_ids|length }} acknowledgement{{ 's' if slot.member_ids|length != 1 }} sharing this position{% if slot.credited %}; last received refill priority {{ slot.queue_time[:10] }}{% else %}; has not received refill priority yet{% endif %}){% endfor %}</p>
+{% endif %}
 <p class="muted small">Review windows for this dataset: provisional recorded limits auto-confirm after {{ ack_cadence.provisional_days }} days of silence, and a scheduled-only review deadline is set {{ ack_cadence.review_days }} days out{% if ack_cadence.basis == 'history' %} (twice the median delivery interval of {{ '%.1f'|format(ack_cadence.interval_days) }} days plus three, within the minimum and maximum){% elif ack_cadence.basis == 'setting' %} (from your stated expected interval of {{ ack_cadence.interval_days|int }} days; set it under Recurring delivery){% else %} (the minimum windows, because delivery history is too thin to measure an interval; state an expected interval under Recurring delivery to scale them){% endif %}.</p>
 <ul>
   {% for ack in warning_acknowledgements %}
@@ -383,6 +387,7 @@
     {% if ack.group_value is not none %}(group {{ ack.column_name }} &ldquo;{{ ack.group_value }}&rdquo; only){% elif ack.value is not none %}&ldquo;{{ ack.value }}&rdquo;{% else %}(all values){% endif %}
     &middot; {{ ack.scope|replace('_', ' ') }}
     &middot; <span class="badge">{{ ack.status }}</span>
+    {% for slot in refill_queue %}{% if ack.id in slot.member_ids %}&middot; <span class="badge">refill queue position {{ slot.position }}{% if slot.member_ids|length > 1 %} (shared by {{ slot.member_ids|length }}){% endif %}</span>{% endif %}{% endfor %}
     {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} when acknowledged){% endif %}
     {% if ack.ceiling is none %}&middot; no ceiling yet (acknowledged before the growth guard; recorded from the next delivery, with an alert, unless you set one below){% endif %}
     {% if ack.deviation_bound is not none %}&middot; deviation bound {{ ack.deviation_bound }} ({{ ack.observed_deviation }} when acknowledged){% endif %}

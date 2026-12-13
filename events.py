@@ -552,22 +552,34 @@ def anonymize_account(conn, user_id):
     )
 
 
-def export(conn, user_id, limit=10_000):
+def export(conn, user_id, limit=10_000, offset=0, since=None,
+           until=None):
     """Newest `limit` events for the account, oldest first, plus the
-    exact total so a capped export can say it is truncated."""
+    exact total so a capped export can say it is truncated. Offset
+    pages through older events in the same stable id order; since
+    and until bound occurred_at (inclusive) and the total counts
+    only the range."""
     where = (
-        "user_id=? OR (user_id IS NULL AND anon_id_hash IN"
+        "(user_id=? OR (user_id IS NULL AND anon_id_hash IN"
         " (SELECT anon_id_hash FROM measurement_events"
-        " WHERE user_id=? AND anon_id_hash IS NOT NULL))"
+        " WHERE user_id=? AND anon_id_hash IS NOT NULL)))"
     )
+    params = [user_id, user_id]
+    if since:
+        where += " AND occurred_at >= ?"
+        params.append(since)
+    if until:
+        where += " AND occurred_at <= ?"
+        params.append(until)
     total = conn.execute(
         f"SELECT COUNT(*) FROM measurement_events WHERE {where}",
-        (user_id, user_id),
+        params,
     ).fetchone()[0]
     rows = conn.execute(
         "SELECT event_type,occurred_at,source,dataset_id,properties_json"
-        f" FROM measurement_events WHERE {where} ORDER BY id DESC LIMIT ?",
-        (user_id, user_id, limit),
+        f" FROM measurement_events WHERE {where}"
+        " ORDER BY id DESC LIMIT ? OFFSET ?",
+        (*params, limit, offset),
     ).fetchall()
     result = []
     for r in reversed(rows):

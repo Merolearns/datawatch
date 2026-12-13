@@ -138,8 +138,24 @@
 </form>
 
 <h2>Export your data</h2>
-<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, and whether it was truncated.</p>
-<p><a href="/account/export" class="btn">Download export (JSON)</a></p>
+<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, whether it was truncated, and a summary at the top naming every list the file does not fully contain.</p>
+<p><a href="/account/export" class="btn">Download full export (JSON)</a></p>
+<form method="get" action="/account/export">
+  <p class="muted small">Or download one date range or one older page of a long list. Dates are UTC, both ends inclusive, and apply to when each run, version, delivery, acknowledgement, or audit event was recorded; every dataset itself is always named in the file so ranged lists keep their context. Page 1 is the newest page; if a list says it has more, download page 2, then 3, until it says no more. Each list pages on its own: runs, audit log, datasets, contract versions, webhook deliveries, acknowledgements, snapshot history, refill slots, and measurement events.</p>
+  <p>
+    <label for="export_since">From</label>
+    <input type="date" id="export_since" name="since">
+    <label for="export_until">To</label>
+    <input type="date" id="export_until" name="until">
+  </p>
+  <p>
+    <label for="export_runs_page">Runs page</label>
+    <input type="number" id="export_runs_page" name="runs_page" min="1" step="1" placeholder="1">
+    <label for="export_audit_page">Audit log page</label>
+    <input type="number" id="export_audit_page" name="audit_log_page" min="1" step="1" placeholder="1">
+  </p>
+  <p><button type="submit" class="btn">Download ranged export (JSON)</button></p>
+</form>
 
 <h2>Delete account</h2>
 <p>This permanently deletes your account, its email address, and every dataset, contract version, run, violation, alert, alert rule, schedule, API key, share link, and stored file it owns. Backups may keep copies until they are overwritten or expire. See the <a href="/privacy">Privacy notice</a>.</p>

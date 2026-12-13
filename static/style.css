@@ -439,6 +439,7 @@ input[type="email"],
 input[type="search"],
 input[type="file"],
 input[type="number"],
+input[type="date"],
 select,
 textarea {
   background: var(--bg-deep);

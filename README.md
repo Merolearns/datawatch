@@ -682,7 +682,21 @@ back under it. The account page shows current usage against each
 limit. Account export is capped at the newest 500 datasets, 1,000 run
 summaries and 200 contract versions per dataset, and 10,000
 measurement events, with totals and truncation markers in the JSON so
-a capped export never looks complete.
+a capped export never looks complete. Every capped list can be paged
+with its own parameter (for example runs_page=2 or audit_log_page=3;
+page 1 is the newest page, ordering is stable newest-first; add
+dataset_id to export one dataset alone, which is how every run stays
+reachable when the whole-account run budget is spent on earlier
+datasets) and the
+dated lists can be bounded with since and until dates (UTC,
+inclusive), so a truncated list is retrievable in full across pages
+or ranges. The export carries a top-level truncation summary naming
+every list the file does not fully contain, nested lists such as
+per-run violations included, plus the effective range, pages, and
+page sizes (export_schema_version 3). The dataset page shows the
+acknowledgement refill queue order and which acknowledgements share
+one position; orphan refill slots with no acknowledgement rows left
+expire after 180 days without an update, audited.
 
 Scheduler guarantee, stated plainly: one scheduler thread ticks every
 60 seconds. Validation runs through a shared nonblocking gate with two
@@ -746,7 +760,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1408 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1419 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

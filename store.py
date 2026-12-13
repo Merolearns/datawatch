@@ -45,6 +45,30 @@ EXPORT_MAX_ACKS_PER_DATASET = 100
 EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET = 500
 EXPORT_MAX_AUDIT_EVENTS = 1_000
 EXPORT_MAX_REFILL_SLOTS_PER_DATASET = 500
+# Per-list page sizes for the account export. Every capped list can
+# be paged with its own page parameter (page 1 is the newest page,
+# the historical default) and bounded by an optional date range, so
+# a truncated list is retrievable in full across pages instead of
+# being a dead end. Ordering is stable (newest first, id tiebreak)
+# so pages never overlap or skip rows between downloads.
+EXPORT_PAGE_SIZES = {
+    "datasets": EXPORT_MAX_DATASETS,
+    "contract_versions": EXPORT_MAX_VERSIONS_PER_DATASET,
+    "runs": EXPORT_MAX_RUNS_PER_DATASET,
+    "webhook_deliveries": 50,
+    "warning_acknowledgements": EXPORT_MAX_ACKS_PER_DATASET,
+    "acknowledgement_snapshot_history": (
+        EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET
+    ),
+    "acknowledgement_refill_slots": (
+        EXPORT_MAX_REFILL_SLOTS_PER_DATASET
+    ),
+    "measurement_events": EXPORT_MAX_MEASUREMENT_EVENTS,
+    "audit_log": EXPORT_MAX_AUDIT_EVENTS,
+}
+# Orphan refill slots (no acknowledgement rows left for the rule
+# identity) expire after this many days without an update.
+REFILL_SLOT_ORPHAN_DAYS = 180
 
 
 class QuotaExceeded(ValueError):
@@ -5201,6 +5225,116 @@ def ack_refill_slot_times(db_path, dataset_id):
     }
 
 
+def ack_refill_queue(ack_list, slot_queue_times=None):
+    """Refill queue order for the dataset page, computed exactly
+    as the matcher computes it: acknowledgements sharing a column
+    and rule kind share one slot, a slot queues by the latest
+    credit-or-creation time among its active members (never ahead
+    of the current credit cycle for sleepers, never behind the
+    persisted slot clock), never-credited slots go before credited
+    ones at equal time, and the oldest member id breaks ties.
+    Returns ordered slots with 1-based positions and member ids,
+    so the page can show both the order and the grouping."""
+    active = [a for a in ack_list if a.get("active")]
+    credited_stamps = [
+        a["last_refill_at"] for a in active
+        if a.get("last_refill_at")
+    ]
+    sleeper_floor = min(credited_stamps) if credited_stamps else ""
+    slots = {}
+    for ack in active:
+        slot = (ack["column_name"] or None, ack["rule"])
+        stamp = ack.get("last_refill_at") or max(
+            ack.get("created_at") or "", sleeper_floor)
+        entry = slots.setdefault(slot, {
+            "column_name": slot[0],
+            "rule": slot[1],
+            "queue_time": "",
+            "credited": False,
+            "member_ids": [],
+        })
+        if stamp > entry["queue_time"]:
+            entry["queue_time"] = stamp
+        if ack.get("last_refill_at"):
+            entry["credited"] = True
+        entry["member_ids"].append(ack["id"])
+    for slot, stamp in (slot_queue_times or {}).items():
+        entry = slots.get(slot)
+        if entry is None:
+            continue
+        if stamp > entry["queue_time"]:
+            entry["queue_time"] = stamp
+        entry["credited"] = True
+    ordered = sorted(
+        slots.values(),
+        key=lambda e: (
+            e["queue_time"],
+            1 if e["credited"] else 0,
+            min(e["member_ids"]),
+        ),
+    )
+    for position, entry in enumerate(ordered, start=1):
+        entry["position"] = position
+        entry["member_ids"].sort()
+    return ordered
+
+
+def expire_orphan_refill_slots(db_path, now=None):
+    """Delete persisted refill slots whose rule identity has no
+    acknowledgement rows left and that have not updated in
+    REFILL_SLOT_ORPHAN_DAYS days. A slot with any member rows,
+    even revoked ones, is kept: reactivation rejoins at the slot
+    stamp. Each expiry is audited to the dataset owner. Returns
+    the expired slots."""
+    now_dt = now or datetime.now(timezone.utc)
+    cutoff = (
+        now_dt - timedelta(days=REFILL_SLOT_ORPHAN_DAYS)
+    ).isoformat()
+    expired = []
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT s.dataset_id, s.column_name, s.rule,"
+            " s.queue_time, s.updated_at, d.user_id,"
+            " d.workspace_id"
+            " FROM ack_refill_slots s"
+            " JOIN datasets d ON d.id = s.dataset_id"
+            " WHERE s.updated_at < ?"
+            " AND NOT EXISTS ("
+            "  SELECT 1 FROM warning_acknowledgements a"
+            "  WHERE a.dataset_id = s.dataset_id"
+            "  AND a.column_name = s.column_name"
+            "  AND a.rule = s.rule)"
+            " ORDER BY s.dataset_id, s.column_name, s.rule",
+            (cutoff,),
+        ).fetchall()
+        for row in rows:
+            conn.execute(
+                "DELETE FROM ack_refill_slots"
+                " WHERE dataset_id = ? AND column_name = ?"
+                " AND rule = ?",
+                (row["dataset_id"], row["column_name"],
+                 row["rule"]),
+            )
+            _audit(
+                conn,
+                "acknowledgement_refill_slot_expired",
+                "Unused refill queue place expired; "
+                "no records were deleted",
+                row["user_id"],
+                row["workspace_id"],
+                row["dataset_id"],
+            )
+            expired.append({
+                "dataset_id": row["dataset_id"],
+                "column_name": row["column_name"] or None,
+                "rule": row["rule"],
+                "queue_time": row["queue_time"],
+                "updated_at": row["updated_at"],
+            })
+    return expired
+
+
 def guard_notice_pending(db_path, user_id):
     """True while the one-time guard/digest numbers notice is
     still owed to this existing owner."""
@@ -6913,10 +7047,60 @@ def change_password(db_path, user_id, new_hash) -> int:
         return row[0]
 
 
-def export_account(db_path, user_id):
+def _export_page_meta(name, page, included, total):
+    """Page fields for one capped export list. has_more means a
+    later page holds rows this file does not; truncated means this
+    file alone does not contain the whole list."""
+    size = EXPORT_PAGE_SIZES[name]
+    return {
+        f"{name}_page": page,
+        f"{name}_page_size": size,
+        f"{name}_has_more": total > (page - 1) * size + included,
+    }
+
+
+def export_account(db_path, user_id, since=None, until=None,
+                   pages=None, dataset_id=None):
     """Everything the account owns, minus credentials, session data, and the
-    stored CSV text. Scoped to user_id by construction."""
+    stored CSV text. Scoped to user_id by construction.
+
+    since/until (ISO timestamps, inclusive) bound every dated list
+    and its total; totals always count the range, never rows the
+    range excluded. pages maps a list name (see EXPORT_PAGE_SIZES)
+    to a 1-based page; page 1 is the newest page and the default,
+    so an unparameterized export is unchanged apart from the added
+    page and rollup fields. A top-level truncation_summary lists
+    every list this file does not fully contain, nested lists
+    included, with included vs total."""
+    pages = dict(pages or {})
+    for name, page in pages.items():
+        if name not in EXPORT_PAGE_SIZES:
+            raise ValueError(f"Unknown export list: {name}")
+        if not isinstance(page, int) or isinstance(page, bool) \
+                or page < 1:
+            raise ValueError(f"Export page for {name} must be "
+                             "a whole number from 1.")
+
+    def page_of(name):
+        return pages.get(name, 1)
+
+    def offset_of(name):
+        return (page_of(name) - 1) * EXPORT_PAGE_SIZES[name]
+
+    def ranged(column):
+        clause, params = "", []
+        if since:
+            clause += f" AND {column} >= ?"
+            params.append(since)
+        if until:
+            clause += f" AND {column} <= ?"
+            params.append(until)
+        return clause, params
+
     with _connect(db_path) as conn:
+        # One read snapshot for the whole file: counts, rows, and
+        # the rollup agree even while deliveries land.
+        conn.execute("BEGIN")
         user = conn.execute(
             "SELECT id, username, created_at, measurement_source, email, email_verified_at FROM users WHERE id = ?",
             (user_id,),
@@ -6928,8 +7112,18 @@ def export_account(db_path, user_id):
             " ORDER BY id LIMIT 1",
             (user_id,),
         ).fetchone()
+        # Dataset shells are never date-filtered: a ranged export
+        # still names every dataset its dated lists belong to.
+        # The range bounds the dated lists inside each dataset.
+        dataset_scope = ""
+        dataset_params = []
+        if dataset_id is not None:
+            dataset_scope = " AND id = ?"
+            dataset_params = [dataset_id]
         datasets_total = conn.execute(
-            "SELECT COUNT(*) FROM datasets WHERE user_id = ?", (user_id,)
+            "SELECT COUNT(*) FROM datasets WHERE user_id = ?"
+            + dataset_scope,
+            (user_id, *dataset_params),
         ).fetchone()[0]
         runs_budget = EXPORT_MAX_RUNS_TOTAL
         versions_budget = EXPORT_MAX_VERSIONS_TOTAL
@@ -6941,13 +7135,18 @@ def export_account(db_path, user_id):
             " d.last_filename, v.version_no AS current_contract_version_no"
             " FROM datasets d"
             " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
-            " WHERE d.user_id = ? ORDER BY d.id LIMIT ?",
-            (user_id, EXPORT_MAX_DATASETS),
+            " WHERE d.user_id = ?"
+            + dataset_scope.replace("id =", "d.id =")
+            + " ORDER BY d.id LIMIT ? OFFSET ?",
+            (user_id, *dataset_params, EXPORT_MAX_DATASETS,
+             offset_of("datasets")),
         ).fetchall():
             dataset_id = d["id"]
+            v_clause, v_params = ranged("created_at")
             versions_total = conn.execute(
-                "SELECT COUNT(*) FROM contract_versions WHERE dataset_id = ?",
-                (dataset_id,),
+                "SELECT COUNT(*) FROM contract_versions"
+                " WHERE dataset_id = ?" + v_clause,
+                (dataset_id, *v_params),
             ).fetchone()[0]
             versions = [
                 {
@@ -6959,10 +7158,14 @@ def export_account(db_path, user_id):
                 for v in conn.execute(
                     "SELECT version_no, created_at, change_summary, contract_json"
                     " FROM contract_versions WHERE dataset_id = ?"
-                    " ORDER BY version_no DESC LIMIT ?",
+                    + v_clause
+                    + " ORDER BY version_no DESC, id DESC"
+                    " LIMIT ? OFFSET ?",
                     (
-                        dataset_id,
-                        min(EXPORT_MAX_VERSIONS_PER_DATASET, versions_budget),
+                        dataset_id, *v_params,
+                        min(EXPORT_MAX_VERSIONS_PER_DATASET,
+                            versions_budget),
+                        offset_of("contract_versions"),
                     ),
                 )
             ][::-1]
@@ -6984,8 +7187,11 @@ def export_account(db_path, user_id):
                 " FROM dataset_settings WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()
+            r_clause, r_params = ranged("created_at")
             runs_total = conn.execute(
-                "SELECT COUNT(*) FROM runs WHERE dataset_id = ?", (dataset_id,)
+                "SELECT COUNT(*) FROM runs WHERE dataset_id = ?"
+                + r_clause,
+                (dataset_id, *r_params),
             ).fetchone()[0]
             runs = [
                 dict(r)
@@ -7001,9 +7207,13 @@ def export_account(db_path, user_id):
                     " v.version_no AS contract_version_no"
                     " FROM runs r"
                     " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"
-                    " WHERE r.dataset_id = ? ORDER BY r.created_at DESC, r.id DESC"
-                    " LIMIT ?",
-                    (dataset_id, min(EXPORT_MAX_RUNS_PER_DATASET, runs_budget)),
+                    " WHERE r.dataset_id = ?"
+                    + r_clause.replace("created_at", "r.created_at")
+                    + " ORDER BY r.created_at DESC, r.id DESC"
+                    " LIMIT ? OFFSET ?",
+                    (dataset_id, *r_params,
+                     min(EXPORT_MAX_RUNS_PER_DATASET, runs_budget),
+                     offset_of("runs")),
                 )
             ][::-1]
             runs_budget -= len(runs)
@@ -7023,28 +7233,102 @@ def export_account(db_path, user_id):
                 )
             # Every capped list carries included vs total, so
             # a capped export never looks complete.
+            w_clause, w_params = ranged("created_at")
             webhook_total = conn.execute(
                 "SELECT COUNT(*) FROM webhook_deliveries"
-                " WHERE dataset_id = ?",
-                (dataset_id,),
+                " WHERE dataset_id = ?" + w_clause,
+                (dataset_id, *w_params),
             ).fetchone()[0]
+            webhook_deliveries = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT alert_id, is_test, outcome, http_status,"
+                    " error_type, attempts, created_at"
+                    " FROM webhook_deliveries WHERE dataset_id = ?"
+                    + w_clause
+                    + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                    (dataset_id, *w_params,
+                     WEBHOOK_LOG_KEEP_PER_DATASET,
+                     offset_of("webhook_deliveries")),
+                )
+            ]
+            a_clause, a_params = ranged("created_at")
             acks_total = conn.execute(
                 "SELECT COUNT(*) FROM warning_acknowledgements"
-                " WHERE dataset_id = ?",
-                (dataset_id,),
+                " WHERE dataset_id = ?" + a_clause,
+                (dataset_id, *a_params),
             ).fetchone()[0]
-            slots_total = conn.execute(
-                "SELECT COUNT(*) FROM ack_refill_slots"
-                " WHERE dataset_id = ?",
-                (dataset_id,),
-            ).fetchone()[0]
+            acknowledgements = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT id, column_name, rule, value, note,"
+                    " scope, expires_at, consumed_at,"
+                    " consumed_run_id, revoked_at, created_at,"
+                    " observed_count, ceiling, group_value,"
+                    " observed_deviation, deviation_bound,"
+                    " deviation_bounds_by_group,"
+                    " materiality_percent, backfilled_at,"
+                    " backfill_provisional_until,"
+                    " backfill_confirmed_at,"
+                    " backfill_declined_at,"
+                    " review_deadline_at, review_snoozed_at,"
+                    " review_snooze_reason,"
+                    " provisional_basis, review_basis,"
+                    " last_refill_at"
+                    " FROM warning_acknowledgements"
+                    " WHERE dataset_id = ?" + a_clause
+                    + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                    (dataset_id, *a_params,
+                     EXPORT_MAX_ACKS_PER_DATASET,
+                     offset_of("warning_acknowledgements")),
+                )
+            ]
+            h_clause, h_params = ranged("h.created_at")
             history_total = conn.execute(
                 "SELECT COUNT(*) FROM ack_snapshot_history h"
                 " JOIN warning_acknowledgements a"
                 "  ON a.id = h.acknowledgement_id"
-                " WHERE a.dataset_id = ?",
-                (dataset_id,),
+                " WHERE a.dataset_id = ?" + h_clause,
+                (dataset_id, *h_params),
             ).fetchone()[0]
+            snapshot_history = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT h.acknowledgement_id,"
+                    " h.kind, h.event, h.basis_json,"
+                    " h.window_days, h.operative_date,"
+                    " h.created_at"
+                    " FROM ack_snapshot_history h"
+                    " JOIN warning_acknowledgements a"
+                    "  ON a.id = h.acknowledgement_id"
+                    " WHERE a.dataset_id = ?" + h_clause
+                    + " ORDER BY h.id DESC LIMIT ? OFFSET ?",
+                    (dataset_id, *h_params,
+                     EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
+                     offset_of(
+                         "acknowledgement_snapshot_history")),
+                )
+            ]
+            s_clause, s_params = ranged("updated_at")
+            slots_total = conn.execute(
+                "SELECT COUNT(*) FROM ack_refill_slots"
+                " WHERE dataset_id = ?" + s_clause,
+                (dataset_id, *s_params),
+            ).fetchone()[0]
+            refill_slots = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT column_name, rule,"
+                    " queue_time, updated_at"
+                    " FROM ack_refill_slots"
+                    " WHERE dataset_id = ?" + s_clause
+                    + " ORDER BY column_name, rule"
+                    " LIMIT ? OFFSET ?",
+                    (dataset_id, *s_params,
+                     EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
+                     offset_of("acknowledgement_refill_slots")),
+                )
+            ]
             datasets.append(
                 {
                     "id": dataset_id,
@@ -7059,6 +7343,10 @@ def export_account(db_path, user_id):
                     "contract_versions_total": versions_total,
                     "contract_versions_included": len(versions),
                     "contract_versions_truncated": versions_total > len(versions),
+                    **_export_page_meta(
+                        "contract_versions",
+                        page_of("contract_versions"),
+                        len(versions), versions_total),
                     "retention": {
                         "max_runs": d["retention_max_runs"],
                         "days": d["retention_days"],
@@ -7076,122 +7364,67 @@ def export_account(db_path, user_id):
                     "alert_rules": dict(rules) if rules else None,
                     "recurring_settings": dict(settings) if settings else None,
                     # Delivery outcomes only; the log stores no URL or payload.
-                    "webhook_deliveries": [
-                        dict(row)
-                        for row in conn.execute(
-                            "SELECT alert_id, is_test, outcome, http_status,"
-                            " error_type, attempts, created_at"
-                            " FROM webhook_deliveries WHERE dataset_id = ?"
-                            " ORDER BY id DESC LIMIT ?",
-                            (dataset_id, WEBHOOK_LOG_KEEP_PER_DATASET),
-                        )
-                    ],
-                    "warning_acknowledgements": [
-                        dict(row)
-                        for row in conn.execute(
-                            "SELECT id, column_name, rule, value, note,"
-                            " scope, expires_at, consumed_at,"
-                            " consumed_run_id, revoked_at, created_at,"
-                            " observed_count, ceiling, group_value,"
-                            " observed_deviation, deviation_bound,"
-                            " deviation_bounds_by_group,"
-                            " materiality_percent, backfilled_at,"
-                            " backfill_provisional_until,"
-                            " backfill_confirmed_at,"
-                            " backfill_declined_at,"
-                            " review_deadline_at, review_snoozed_at,"
-                            " review_snooze_reason,"
-                            " provisional_basis, review_basis,"
-                            " last_refill_at"
-                            " FROM warning_acknowledgements"
-                            " WHERE dataset_id = ? ORDER BY id DESC"
-                            " LIMIT ?",
-                            (
-                                dataset_id,
-                                EXPORT_MAX_ACKS_PER_DATASET,
-                            ),
-                        )
-                    ],
+                    "webhook_deliveries": webhook_deliveries,
+                    "warning_acknowledgements": acknowledgements,
                     # Append-only cadence snapshot history:
                     # basis, window, dates, event. No
                     # acknowledged values or group names.
-                    "acknowledgement_snapshot_history": [
-                        dict(row)
-                        for row in conn.execute(
-                            "SELECT h.acknowledgement_id,"
-                            " h.kind, h.event, h.basis_json,"
-                            " h.window_days, h.operative_date,"
-                            " h.created_at"
-                            " FROM ack_snapshot_history h"
-                            " JOIN warning_acknowledgements a"
-                            "  ON a.id = h.acknowledgement_id"
-                            " WHERE a.dataset_id = ?"
-                            " ORDER BY h.id DESC LIMIT ?",
-                            (
-                                dataset_id,
-                                EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
-                            ),
-                        )
-                    ],
+                    "acknowledgement_snapshot_history": (
+                        snapshot_history
+                    ),
                     "runs": runs,
                     "runs_total": runs_total,
                     "runs_included": len(runs),
                     "runs_truncated": runs_total > len(runs),
+                    **_export_page_meta(
+                        "runs", page_of("runs"),
+                        len(runs), runs_total),
                     "webhook_deliveries_total": webhook_total,
-                    "webhook_deliveries_included": min(
-                        webhook_total,
-                        WEBHOOK_LOG_KEEP_PER_DATASET,
-                    ),
+                    "webhook_deliveries_included": len(
+                        webhook_deliveries),
                     "webhook_deliveries_truncated": (
-                        webhook_total
-                        > WEBHOOK_LOG_KEEP_PER_DATASET
+                        webhook_total > len(webhook_deliveries)
                     ),
+                    **_export_page_meta(
+                        "webhook_deliveries",
+                        page_of("webhook_deliveries"),
+                        len(webhook_deliveries), webhook_total),
                     "warning_acknowledgements_total": acks_total,
-                    "warning_acknowledgements_included": min(
-                        acks_total,
-                        EXPORT_MAX_ACKS_PER_DATASET,
-                    ),
+                    "warning_acknowledgements_included": len(
+                        acknowledgements),
                     "warning_acknowledgements_truncated": (
-                        acks_total
-                        > EXPORT_MAX_ACKS_PER_DATASET
+                        acks_total > len(acknowledgements)
                     ),
+                    **_export_page_meta(
+                        "warning_acknowledgements",
+                        page_of("warning_acknowledgements"),
+                        len(acknowledgements), acks_total),
                     "acknowledgement_snapshot_history_total": (
                         history_total
                     ),
-                    "acknowledgement_snapshot_history_included": min(
-                        history_total,
-                        EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
-                    ),
+                    "acknowledgement_snapshot_history_included": len(
+                        snapshot_history),
                     "acknowledgement_snapshot_history_truncated": (
-                        history_total
-                        > EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET
+                        history_total > len(snapshot_history)
                     ),
-                    "acknowledgement_refill_slots": [
-                        dict(row)
-                        for row in conn.execute(
-                            "SELECT column_name, rule,"
-                            " queue_time, updated_at"
-                            " FROM ack_refill_slots"
-                            " WHERE dataset_id = ?"
-                            " ORDER BY updated_at DESC,"
-                            " column_name, rule LIMIT ?",
-                            (
-                                dataset_id,
-                                EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
-                            ),
-                        )
-                    ],
+                    **_export_page_meta(
+                        "acknowledgement_snapshot_history",
+                        page_of(
+                            "acknowledgement_snapshot_history"),
+                        len(snapshot_history), history_total),
+                    "acknowledgement_refill_slots": refill_slots,
                     "acknowledgement_refill_slots_total": (
                         slots_total
                     ),
-                    "acknowledgement_refill_slots_included": min(
-                        slots_total,
-                        EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
-                    ),
+                    "acknowledgement_refill_slots_included": len(
+                        refill_slots),
                     "acknowledgement_refill_slots_truncated": (
-                        slots_total
-                        > EXPORT_MAX_REFILL_SLOTS_PER_DATASET
+                        slots_total > len(refill_slots)
                     ),
+                    **_export_page_meta(
+                        "acknowledgement_refill_slots",
+                        page_of("acknowledgement_refill_slots"),
+                        len(refill_slots), slots_total),
                 }
             )
         # Key metadata only: hashes never leave the database.
@@ -7204,20 +7437,25 @@ def export_account(db_path, user_id):
             )
         ]
         measurement_events, pilot_record, events_total = events.export(
-            conn, user_id, limit=EXPORT_MAX_MEASUREMENT_EVENTS
+            conn, user_id, limit=EXPORT_MAX_MEASUREMENT_EVENTS,
+            offset=offset_of("measurement_events"),
+            since=since, until=until,
         )
+        au_clause, au_params = ranged("created_at")
         audit_total = conn.execute(
             "SELECT COUNT(*) FROM audit_log"
-            " WHERE actor_user_id = ?",
-            (user_id,),
+            " WHERE actor_user_id = ?" + au_clause,
+            (user_id, *au_params),
         ).fetchone()[0]
         audit_log = []
         for row in conn.execute(
             "SELECT id, workspace_id, dataset_id, event_type,"
             " summary, metadata_json, created_at"
             " FROM audit_log WHERE actor_user_id = ?"
-            " ORDER BY id DESC LIMIT ?",
-            (user_id, EXPORT_MAX_AUDIT_EVENTS),
+            + au_clause
+            + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            (user_id, *au_params, EXPORT_MAX_AUDIT_EVENTS,
+             offset_of("audit_log")),
         ):
             entry = dict(row)
             metadata = json.loads(entry.pop("metadata_json"))
@@ -7228,16 +7466,93 @@ def export_account(db_path, user_id):
                 or value is None
             }
             audit_log.append(entry)
+    # Rollup: every list this file does not fully contain, nested
+    # lists included, so completeness can be judged at the top
+    # level without walking every dataset. A paged list counts as
+    # truncated in any single file; has_more and the page fields
+    # say how to retrieve the rest.
+    truncation_summary = []
+
+    def _rollup(name, included, total, dataset=None, run_id=None):
+        if total > included:
+            entry = {
+                "list": name,
+                "included": included,
+                "total": total,
+                "page": page_of(name) if name in EXPORT_PAGE_SIZES
+                else None,
+                "has_more": (
+                    total > offset_of(name) + included
+                    if name in EXPORT_PAGE_SIZES else False
+                ),
+                "next_page": (
+                    page_of(name) + 1
+                    if name in EXPORT_PAGE_SIZES
+                    and total > offset_of(name) + included
+                    else None
+                ),
+            }
+            if dataset is not None:
+                entry["dataset_id"] = dataset["id"]
+                entry["dataset_name"] = dataset["name"]
+            if run_id is not None:
+                entry["run_id"] = run_id
+            truncation_summary.append(entry)
+
+    _rollup("datasets", len(datasets), datasets_total)
+    _rollup("measurement_events", len(measurement_events),
+            events_total)
+    _rollup("audit_log", len(audit_log), audit_total)
+    for dataset in datasets:
+        for name in (
+            "contract_versions", "runs", "webhook_deliveries",
+            "warning_acknowledgements",
+            "acknowledgement_snapshot_history",
+            "acknowledgement_refill_slots",
+        ):
+            _rollup(name, dataset[f"{name}_included"],
+                    dataset[f"{name}_total"], dataset=dataset)
+        for run in dataset["runs"]:
+            _rollup("run_violations",
+                    run["violations_included"],
+                    run["violations_total"],
+                    dataset=dataset, run_id=run["id"])
+    summary_cap = 1000
+    summary_omitted = max(
+        0, len(truncation_summary) - summary_cap)
     return {
-        "export_schema_version": 2,
+        "export_schema_version": 3,
+        "export_dataset_id": dataset_id,
+        "truncation_summary_scope": (
+            "Lists inside the datasets and runs included in "
+            "this file, plus the top-level lists. A dataset or "
+            "run left out by paging is named by its parent "
+            "list entry, not by each nested list. Totals count "
+            "the requested date range only."
+        ),
+        "truncation_summary_truncated": bool(summary_omitted),
+        "truncation_summary_omitted": summary_omitted,
+        "export_range": {"since": since, "until": until},
+        "export_pages": {
+            name: page_of(name) for name in EXPORT_PAGE_SIZES
+        },
+        "export_page_sizes": dict(EXPORT_PAGE_SIZES),
+        "truncation_summary": truncation_summary[:summary_cap],
+        "any_truncated": bool(truncation_summary),
         "measurement_events": measurement_events,
         "measurement_events_total": events_total,
         "measurement_events_included": len(measurement_events),
         "measurement_events_truncated": events_total > len(measurement_events),
+        **_export_page_meta(
+            "measurement_events", page_of("measurement_events"),
+            len(measurement_events), events_total),
         "audit_log": audit_log,
         "audit_log_total": audit_total,
         "audit_log_included": len(audit_log),
         "audit_log_truncated": audit_total > len(audit_log),
+        **_export_page_meta(
+            "audit_log", page_of("audit_log"),
+            len(audit_log), audit_total),
         "audit_log_included_range": (
             {
                 "oldest_included_at": audit_log[-1]["created_at"],
@@ -7254,8 +7569,10 @@ def export_account(db_path, user_id):
         "datasets_total": datasets_total,
         "datasets_included": len(datasets),
         "datasets_truncated": datasets_total > len(datasets),
+        **_export_page_meta(
+            "datasets", page_of("datasets"),
+            len(datasets), datasets_total),
     }
-
 
 def delete_account(db_path, user_id) -> bool:
     """Remove the user and everything they own in one transaction. Prior

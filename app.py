@@ -2292,6 +2292,11 @@ def create_app(db_path=None):
             ack_cadence=store.ack_cadence_windows(
                 db_path, dataset["id"]
             ),
+            refill_queue=store.ack_refill_queue(
+                ack_list,
+                store.ack_refill_slot_times(
+                    db_path, dataset["id"]),
+            ),
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,

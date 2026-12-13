@@ -22,6 +22,13 @@ ENTRIES = [
             "The checks run in an emulated browser, not a "
             "real phone or screen reader, and do not yet "
             "cover rows added while building a contract.",
+            "Account exports can now be downloaded by date "
+            "range or one older page of a long list at a time, "
+            "so nothing capped is out of reach, and each file "
+            "starts with a summary naming every list it does "
+            "not fully contain. The dataset page now shows "
+            "the refill queue order and which acknowledgements "
+            "share one position.",
             "Printed share reports are now proof-checked end "
             "to end: the QR code is decoded from a screenshot "
             "of the printed page and must match the printed "

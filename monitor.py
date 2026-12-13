@@ -1056,6 +1056,13 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     now_iso = now.isoformat()
     created = []
     try:
+        store.expire_orphan_refill_slots(db_path, now=now)
+    except Exception as exc:
+        logger.warning(
+            "event=refill_slot_expiry_error error_type=%s",
+            type(exc).__name__,
+        )
+    try:
         auto_confirmed = (
             store.confirm_expired_provisional_backfills(
                 db_path, now=now
