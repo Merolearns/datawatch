@@ -9,13 +9,19 @@ plus WeasyPrint for print-to-PDF text proof.
 ## What was checked
 
 - Pages: landing, checker, share (logged out), dashboard,
-  builder, dataset, run, digest (logged in), at 1280px and
-  375px widths.
+  builder, dataset, run, digest (logged in) at desktop
+  1280px, phone 375px, small 320px, landscape 812x375,
+  and 200% zoom (640 CSS px); 404, expired share, and
+  empty dashboard states at desktop and 320px.
 - Horizontal overflow: document scroll width and every
   element extending past the viewport outside a scrollable
   ancestor.
 - Tap targets: controls at least 44px tall (label box for
   checkbox and radio), inline prose links at least 24px.
+- Hit-testing: primary controls receive the tap at their
+  center (elementFromPoint), not covered by sticky bars.
+- Focus indicator contrast at least 3:1 against the
+  background behind the focused element.
 - Keyboard: real Tab-key traversal, skip link first, every
   stop shows an outline or shadow indicator and sits in the
   viewport.
@@ -31,22 +37,52 @@ plus WeasyPrint for print-to-PDF text proof.
 
 ## Results
 
-- landing @1280px: PASS; 37 tab stops, 37 interactive elements, scrollWidth 1265/1280
-- landing @375px: PASS; 37 tab stops, 37 interactive elements, scrollWidth 375/375
-- checker @1280px: PASS; 35 tab stops, 35 interactive elements, scrollWidth 1265/1280
-- checker @375px: PASS; 35 tab stops, 35 interactive elements, scrollWidth 375/375
-- share @1280px: PASS; 5 tab stops, 5 interactive elements, scrollWidth 1265/1280
-- share @375px: PASS; 5 tab stops, 5 interactive elements, scrollWidth 375/375
-- dashboard @1280px: PASS; 26 tab stops, 26 interactive elements, scrollWidth 1265/1280
-- dashboard @375px: PASS; 26 tab stops, 26 interactive elements, scrollWidth 375/375
-- builder @1280px: PASS; 106 tab stops, 141 interactive elements, scrollWidth 1265/1280
-- builder @375px: PASS; 106 tab stops, 141 interactive elements, scrollWidth 375/375
-- dataset @1280px: PASS; 50 tab stops, 52 interactive elements, scrollWidth 1265/1280
-- dataset @375px: PASS; 50 tab stops, 52 interactive elements, scrollWidth 375/375
-- run @1280px: PASS; 17 tab stops, 17 interactive elements, scrollWidth 1265/1280
-- run @375px: PASS; 18 tab stops, 17 interactive elements, scrollWidth 375/375
-- digest @1280px: PASS; 14 tab stops, 14 interactive elements, scrollWidth 1280/1280
-- digest @375px: PASS; 14 tab stops, 14 interactive elements, scrollWidth 375/375
+- landing @desktop: PASS; 37 tab stops, 37 interactive elements, scrollWidth 1265/1280
+- landing @phone: PASS; 37 tab stops, 37 interactive elements, scrollWidth 375/375
+- landing @small: PASS; 25 tab stops, 37 interactive elements, scrollWidth 320/320
+- landing @landscape: PASS; 25 tab stops, 37 interactive elements, scrollWidth 812/812
+- landing @zoom200: PASS; 25 tab stops, 37 interactive elements, scrollWidth 625/640
+- checker @desktop: PASS; 35 tab stops, 35 interactive elements, scrollWidth 1265/1280
+- checker @phone: PASS; 35 tab stops, 35 interactive elements, scrollWidth 375/375
+- checker @small: PASS; 25 tab stops, 35 interactive elements, scrollWidth 320/320
+- checker @landscape: PASS; 25 tab stops, 35 interactive elements, scrollWidth 812/812
+- checker @zoom200: PASS; 25 tab stops, 35 interactive elements, scrollWidth 625/640
+- share @desktop: PASS; 5 tab stops, 5 interactive elements, scrollWidth 1265/1280
+- share @phone: PASS; 5 tab stops, 5 interactive elements, scrollWidth 375/375
+- share @small: PASS; 5 tab stops, 5 interactive elements, scrollWidth 320/320
+- share @landscape: PASS; 5 tab stops, 5 interactive elements, scrollWidth 812/812
+- share @zoom200: PASS; 5 tab stops, 5 interactive elements, scrollWidth 625/640
+- not-found @desktop: PASS; 12 tab stops, 12 interactive elements, scrollWidth 1280/1280
+- not-found @small: PASS; 12 tab stops, 12 interactive elements, scrollWidth 320/320
+- expired-share @desktop: PASS; 1 tab stops, 1 interactive elements, scrollWidth 1280/1280
+- expired-share @small: PASS; 1 tab stops, 1 interactive elements, scrollWidth 320/320
+- dashboard @desktop: PASS; 26 tab stops, 26 interactive elements, scrollWidth 1265/1280
+- dashboard @phone: PASS; 26 tab stops, 26 interactive elements, scrollWidth 375/375
+- dashboard @small: PASS; 25 tab stops, 26 interactive elements, scrollWidth 320/320
+- dashboard @landscape: PASS; 25 tab stops, 26 interactive elements, scrollWidth 812/812
+- dashboard @zoom200: PASS; 25 tab stops, 26 interactive elements, scrollWidth 625/640
+- builder @desktop: PASS; 106 tab stops, 141 interactive elements, scrollWidth 1265/1280
+- builder @phone: PASS; 106 tab stops, 141 interactive elements, scrollWidth 375/375
+- builder @small: PASS; 25 tab stops, 141 interactive elements, scrollWidth 320/320
+- builder @landscape: PASS; 25 tab stops, 141 interactive elements, scrollWidth 812/812
+- builder @zoom200: PASS; 25 tab stops, 141 interactive elements, scrollWidth 625/640
+- dataset @desktop: PASS; 50 tab stops, 52 interactive elements, scrollWidth 1265/1280
+- dataset @phone: PASS; 50 tab stops, 52 interactive elements, scrollWidth 375/375
+- dataset @small: PASS; 25 tab stops, 52 interactive elements, scrollWidth 320/320
+- dataset @landscape: PASS; 25 tab stops, 52 interactive elements, scrollWidth 812/812
+- dataset @zoom200: PASS; 25 tab stops, 52 interactive elements, scrollWidth 625/640
+- run @desktop: PASS; 17 tab stops, 17 interactive elements, scrollWidth 1265/1280
+- run @phone: PASS; 18 tab stops, 17 interactive elements, scrollWidth 375/375
+- run @small: PASS; 18 tab stops, 17 interactive elements, scrollWidth 320/320
+- run @landscape: PASS; 17 tab stops, 17 interactive elements, scrollWidth 812/812
+- run @zoom200: PASS; 17 tab stops, 17 interactive elements, scrollWidth 625/640
+- digest @desktop: PASS; 14 tab stops, 14 interactive elements, scrollWidth 1280/1280
+- digest @phone: PASS; 14 tab stops, 14 interactive elements, scrollWidth 375/375
+- digest @small: PASS; 14 tab stops, 14 interactive elements, scrollWidth 320/320
+- digest @landscape: PASS; 14 tab stops, 14 interactive elements, scrollWidth 812/812
+- digest @zoom200: PASS; 14 tab stops, 14 interactive elements, scrollWidth 625/640
+- empty-dashboard @desktop: PASS; 22 tab stops, 22 interactive elements, scrollWidth 1265/1280
+- empty-dashboard @small: PASS; 22 tab stops, 22 interactive elements, scrollWidth 320/320
 
 ## Defects
 
@@ -65,11 +101,20 @@ None found in this run.
 - Forced-colors: the borderless logout and tag-remove
   buttons outranked the forced-colors button border rule
   and lost their boundary. Selectors added there.
+- Track AQ extensions (320px, landscape, 200% zoom, 404,
+  expired share, empty dashboard, hit-testing, focus
+  contrast) found: share-page focus ring at 2.63:1 on
+  the light share background (now button teal, CanvasText
+  in forced colors); expired-share page had no skip link
+  or main landmark (added); scrollable tables are
+  keyboard-focusable in Chromium but had a 1.14:1 default
+  ring (now the brand ring). The proof runs in CI
+  through the test suite; see docs/rendered-proof-ci.md.
 
 ## WeasyPrint print-to-PDF
 
-- run: 3 page(s), 2403 extracted characters, all expected strings present
-- share: 3 page(s), 1777 extracted characters, all expected strings present
+- run: 3 page(s), 2846 extracted characters, all expected strings present
+- share: 3 page(s), 1842 extracted characters, all expected strings present
 
 ## Honest engine limits
 

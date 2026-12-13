@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Keyboard focus is easier to see on share pages and "
+            "scrollable tables, and an expired share link now "
+            "opens with the same skip link and landmark as a "
+            "live report.",
             "Acknowledgement review windows now scale with "
             "how often a dataset delivers: provisional "
             "recorded limits and scheduled-only review "

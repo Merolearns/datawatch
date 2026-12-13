@@ -51,7 +51,7 @@ async function navigate(sessionId, url) {
     if (state === "complete") break;
     await sleep(100);
   }
-  await sleep(150);
+  await sleep(80);
 }
 
 /* In-page audit: overflow offenders and interactive-element inventory. */
@@ -140,7 +140,36 @@ const AUDIT_JS = `(() => {
       viaLabel,
     });
   }
+  // Hit-testing: primary controls must actually receive the tap
+  // at their center, not sit under a sticky bar or overlay.
+  const covered = [];
+  const primaries = [...document.querySelectorAll(
+    ".btn, button, input[type=submit], input[type=button]")]
+    .filter((el) => !el.disabled && visible(el)).slice(0, 40);
+  for (const el of primaries) {
+    el.scrollIntoView({ block: "center" });
+    const r = el.getBoundingClientRect();
+    // Sample five points: a sticky bar can cover most of a
+    // control while leaving its center exposed.
+    const points = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25],
+                    [0.25, 0.75], [0.75, 0.75]];
+    for (const [fx, fy] of points) {
+      const hit = document.elementFromPoint(
+        r.left + r.width * fx, r.top + r.height * fy);
+      const ok = hit && (hit === el || el.contains(hit) ||
+        (hit.closest && hit.closest("label") &&
+         hit.closest("label").contains(el)));
+      if (!ok) {
+        covered.push({ element: describe(el),
+          hit: hit ? describe(hit) : "nothing" });
+        break;
+      }
+    }
+  }
+  window.scrollTo(0, 0);
   return {
+    covered,
+    bodyText: (document.body.innerText || "").slice(0, 6000),
     url: location.pathname,
     title: document.title,
     innerWidth: vw,
@@ -161,11 +190,20 @@ const FOCUS_STATE_JS = `(() => {
   if (cls.trim()) s += "." + cls.trim().split(/\\s+/).slice(0, 3).join(".");
   const label = (el.getAttribute("aria-label") || el.textContent || "")
     .trim().replace(/\\s+/g, " ").slice(0, 40);
+  let bg = "rgb(255, 255, 255)";
+  let node = el.parentElement;
+  while (node && node !== document.documentElement) {
+    const c = getComputedStyle(node).backgroundColor;
+    if (c && c !== "transparent" && !c.endsWith(", 0)")) { bg = c; break; }
+    node = node.parentElement;
+  }
   return {
     element: s + (label ? " [" + label + "]" : ""),
     outlineStyle: st.outlineStyle,
     outlineWidth: st.outlineWidth,
+    outlineColor: st.outlineColor,
     boxShadow: st.boxShadow,
+    background: bg,
     inViewport: r.bottom > 0 && r.top < window.innerHeight &&
       r.right > 0 && r.left < window.innerWidth,
     width: Math.round(r.width), height: Math.round(r.height),
@@ -187,7 +225,7 @@ async function tabTraversal(sessionId, maxTabs) {
       type: "keyUp", key: "Tab", code: "Tab",
       windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9,
     }, sessionId);
-    await sleep(30);
+    await sleep(15);
     const state = await evaluate(sessionId, FOCUS_STATE_JS);
     if (!state) break;
     const key = state.element + "|" + stops.length;
@@ -200,17 +238,19 @@ async function tabTraversal(sessionId, maxTabs) {
   return stops;
 }
 
-async function auditPage(sessionId, page, width) {
-  const mobile = width <= 480;
+async function auditPage(sessionId, page, viewport) {
+  const width = viewport.width;
+  const mobile = !!viewport.mobile;
   await send("Emulation.setDeviceMetricsOverride", {
-    width, height: mobile ? 812 : 900,
-    deviceScaleFactor: mobile ? 2 : 1, mobile,
+    width, height: viewport.height,
+    deviceScaleFactor: viewport.dsf || 1, mobile,
   }, sessionId);
   await send("Emulation.setTouchEmulationEnabled",
     { enabled: mobile }, sessionId);
   await navigate(sessionId, config.base + page.path);
   const audit = await evaluate(sessionId, AUDIT_JS);
-  const tabs = await tabTraversal(sessionId, 220);
+  const tabs = await tabTraversal(sessionId,
+    viewport.fullTabs ? 220 : 25);
   // Activate the skip link for real: it must move focus to main.
   const skip = await evaluate(sessionId, `(() => {
     const link = document.querySelector(".skip-link");
@@ -264,7 +304,7 @@ async function auditPage(sessionId, page, width) {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   }, sessionId);
   await sleep(80);
-  const motion = await evaluate(sessionId, `(() => {
+  const motionJs = `(() => {
     const btn = document.querySelector(".btn, button");
     // Scan every element, not one button: keyframe animations and
     // transitions anywhere must collapse under reduced motion.
@@ -276,7 +316,9 @@ async function auditPage(sessionId, page, width) {
         maxMs = Math.max(maxMs, part.endsWith("ms") ? n : n * 1000);
       }
     });
-    for (const el of document.querySelectorAll("body *")) {
+    const scanAll = %SCAN%;
+    for (const el of document.querySelectorAll(
+        scanAll ? "body *" : ".btn, button")) {
       const st = getComputedStyle(el);
       parse(st.transitionDuration);
       parse(st.animationDuration);
@@ -289,7 +331,8 @@ async function auditPage(sessionId, page, width) {
       scrollBehavior: getComputedStyle(document.documentElement)
         .scrollBehavior,
     };
-  })()`);
+  })()`.replace("%SCAN%", viewport.motion ? "true" : "false");
+  const motion = await evaluate(sessionId, motionJs);
   await send("Emulation.setEmulatedMedia",
     { media: "", features: [] }, sessionId);
 
@@ -323,13 +366,13 @@ async function auditPage(sessionId, page, width) {
   if (config.screenshotDir) {
     const shot = await send("Page.captureScreenshot",
       { format: "png" }, sessionId);
-    screenshot = page.name + "-" + width + ".png";
+    screenshot = page.name + "-" + viewport.label + ".png";
     fs.writeFileSync(path.join(config.screenshotDir, screenshot),
       Buffer.from(shot.data, "base64"));
   }
 
   let pdf = null;
-  if (page.pdf && width === config.widths[0]) {
+  if (page.pdf && viewport.label === "desktop") {
     const res = await send("Page.printToPDF", {
       printBackground: true, preferCSSPageSize: true,
     }, sessionId);
@@ -339,7 +382,8 @@ async function auditPage(sessionId, page, width) {
     pdf = { file, bytes: bytes.length };
   }
 
-  return { page: page.name, width, audit, tabs, skip, forced,
+  return { page: page.name, width, viewport: viewport.label,
+           audit, tabs, skip, forced,
            forcedTabs, motion, print, screenshot, pdf };
 }
 
@@ -367,11 +411,13 @@ async function main() {
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
 
+  const viewportsFor = (page) => config.viewports.filter(
+    (v) => !page.viewports || page.viewports.includes(v.label));
   const results = [];
-  for (const page of config.pages.filter((p) => !p.auth)) {
-    for (const width of config.widths) {
-      console.error("audit " + page.name + " @" + width);
-      results.push(await auditPage(sessionId, page, width));
+  for (const page of config.pages.filter((p) => !p.auth && !p.auth2)) {
+    for (const viewport of viewportsFor(page)) {
+      console.error("audit " + page.name + " @" + viewport.label);
+      results.push(await auditPage(sessionId, page, viewport));
     }
   }
 
@@ -388,16 +434,61 @@ async function main() {
     document.querySelector("form").requestSubmit();
     return true;
   })()`);
-  await sleep(600);
-  const afterLogin = await evaluate(sessionId, "location.pathname");
+  let afterLogin = "/login";
+  for (let i = 0; i < 50 && afterLogin.startsWith("/login"); i++) {
+    await sleep(100);
+    afterLogin = await evaluate(sessionId, "location.pathname");
+  }
   if (afterLogin.startsWith("/login")) {
     throw new Error("login failed, still on " + afterLogin);
   }
 
   for (const page of config.pages.filter((p) => p.auth)) {
-    for (const width of config.widths) {
-      console.error("audit " + page.name + " @" + width);
-      results.push(await auditPage(sessionId, page, width));
+    for (const viewport of viewportsFor(page)) {
+      console.error("audit " + page.name + " @" + viewport.label);
+      results.push(await auditPage(sessionId, page, viewport));
+    }
+  }
+
+  // Second account with no datasets: empty-state pages.
+  if (config.pages.some((p) => p.auth2)) {
+    await navigate(sessionId, config.base + "/");
+    await evaluate(sessionId, `(() => {
+      const form = document.querySelector(
+        'form[action$="/logout"], form[action="/logout"]');
+      if (form) form.requestSubmit();
+      return !!form;
+    })()`);
+    // Wait until the logout actually lands (form gone), or the
+    // in-flight logout can clear the second login's session.
+    for (let i = 0; i < 50; i++) {
+      const loggedOut = await evaluate(sessionId,
+        "!document.querySelector('form[action$=logout]')");
+      if (loggedOut) break;
+      await sleep(100);
+    }
+    await navigate(sessionId, config.base + "/login");
+    await evaluate(sessionId, `(() => {
+      document.querySelector('[name="username"]').value =
+        ${JSON.stringify(config.username2)};
+      document.querySelector('[name="password"]').value =
+        ${JSON.stringify(config.password)};
+      document.querySelector("form").requestSubmit();
+      return true;
+    })()`);
+    let after2 = "/login";
+    for (let i = 0; i < 50 && after2.startsWith("/login"); i++) {
+      await sleep(100);
+      after2 = await evaluate(sessionId, "location.pathname");
+    }
+    if (after2.startsWith("/login")) {
+      throw new Error("second login failed, still on " + after2);
+    }
+    for (const page of config.pages.filter((p) => p.auth2)) {
+      for (const viewport of viewportsFor(page)) {
+        console.error("audit " + page.name + " @" + viewport.label);
+        results.push(await auditPage(sessionId, page, viewport));
+      }
     }
   }
   const version = await send("Browser.getVersion", {});

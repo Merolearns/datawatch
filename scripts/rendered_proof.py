@@ -41,7 +41,24 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WIDTHS = [1280, 375]
+# Viewport matrix (track AQ): desktop, phone, small phone,
+# landscape phone, and a 200% zoom equivalent (1280 CSS px at
+# 200% zoom lays out as 640 CSS px). Full Tab traversal and the
+# whole-page motion scan run where they pay for themselves;
+# other viewports cap Tab stops so CI runtime stays bounded.
+VIEWPORTS = [
+    {"label": "desktop", "width": 1280, "height": 900, "dsf": 1,
+     "mobile": False, "fullTabs": True, "motion": True},
+    {"label": "phone", "width": 375, "height": 812, "dsf": 2,
+     "mobile": True, "fullTabs": True, "motion": True},
+    {"label": "small", "width": 320, "height": 700, "dsf": 2,
+     "mobile": True},
+    {"label": "landscape", "width": 812, "height": 375, "dsf": 2,
+     "mobile": True},
+    {"label": "zoom200", "width": 640, "height": 450, "dsf": 2,
+     "mobile": False},
+]
+STATE_VIEWPORTS = ["desktop", "small"]
 CONTROL_MIN = 44.0
 INLINE_LINK_MIN = 24.0
 
@@ -103,7 +120,10 @@ def seed(db_path, password):
         "Weekly client orders with a deliberately long dataset name",
         CONTRACT)
     dataset = store.get_dataset(db_path, dataset_id)
-    run_id, _ = monitor.execute_run(db_path, dataset, DIRTY, "orders.csv")
+    run_id, _ = monitor.execute_run(
+        db_path, dataset, DIRTY,
+        "weekly-orders-export-from-client-bookkeeping-"
+        "system-2026-12-01-final-v3.csv")
     monitor.execute_run(db_path, dataset, DIRTY.replace("-5", "5"),
                         "orders-fixed.csv")
     store.add_dataset_tags(db_path, dataset_id, user_id, "acme-corp")
@@ -111,10 +131,16 @@ def seed(db_path, password):
     expires = (datetime.datetime.now(datetime.timezone.utc)
                + datetime.timedelta(days=7)).isoformat()
     store.create_share_link(db_path, run_id, token, expires)
-    return dataset_id, run_id, token
+    expired_token = secrets.token_urlsafe(32)
+    past = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(days=1)).isoformat()
+    store.create_share_link(db_path, run_id, expired_token, past)
+    store.create_user(db_path, "proof-empty",
+                      auth.hash_password(password))
+    return dataset_id, run_id, token, expired_token
 
 
-def page_inventory(dataset_id, run_id, token):
+def page_inventory(dataset_id, run_id, token, expired_token="x"):
     return [
         {"name": "landing", "path": "/"},
         {"name": "checker", "path": "/check"},
@@ -126,14 +152,83 @@ def page_inventory(dataset_id, run_id, token):
         {"name": "run", "path": f"/runs/{run_id}", "pdf": True,
          "auth": True},
         {"name": "digest", "path": "/digest", "auth": True},
+        # Error and empty states (track AQ), desktop + small.
+        {"name": "not-found", "path": "/no-such-page-proof",
+         "viewports": STATE_VIEWPORTS},
+        {"name": "expired-share",
+         "path": f"/share/{expired_token}",
+         "viewports": STATE_VIEWPORTS},
+        {"name": "empty-dashboard", "path": "/", "auth2": True,
+         "viewports": STATE_VIEWPORTS},
     ]
+
+
+def _parse_color(value):
+    """Parse rgb()/rgba() into (r, g, b, a) 0-255 / 0-1, or None."""
+    if not value:
+        return None
+    match = re.search(
+        r"rgba?\(\s*(\d+)[, ]\s*(\d+)[, ]\s*(\d+)"
+        r"(?:[,/]\s*([0-9.]+%?))?\s*\)", value)
+    if not match:
+        return None
+    alpha = match.group(4)
+    if alpha is None:
+        alpha = 1.0
+    elif alpha.endswith("%"):
+        alpha = float(alpha[:-1]) / 100
+    else:
+        alpha = float(alpha)
+    return (int(match.group(1)), int(match.group(2)),
+            int(match.group(3)), alpha)
+
+
+def _luminance(rgb):
+    def channel(c):
+        c = c / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(c) for c in rgb[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(foreground, background):
+    """WCAG contrast of a CSS color over a CSS background color.
+
+    Semi-transparent foregrounds composite over the background.
+    Returns None when either color does not parse.
+    """
+    fg = _parse_color(foreground)
+    bg = _parse_color(background)
+    if fg is None or bg is None:
+        return None
+    alpha = fg[3]
+    blended = tuple(
+        fg[i] * alpha + bg[i] * (1 - alpha) for i in range(3))
+    lo, hi = sorted((_luminance(blended), _luminance(bg)))
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _focus_contrast(stop):
+    """Contrast of the focus indicator against the page behind it."""
+    background = stop.get("background")
+    if not background:
+        return None
+    has_outline = (stop.get("outlineStyle") not in ("none", "", None)
+                   and stop.get("outlineWidth") not in ("0px", "", None))
+    if has_outline and stop.get("outlineColor"):
+        return contrast_ratio(stop["outlineColor"], background)
+    shadow = stop.get("boxShadow") or ""
+    if shadow not in ("none", ""):
+        return contrast_ratio(shadow, background)
+    return None
 
 
 def classify(result):
     """Turn one page/width audit into defect strings."""
     defects = []
     audit = result["audit"]
-    where = f"{result['page']} @{result['width']}px"
+    where = (f"{result['page']} "
+             f"@{result.get('viewport', result['width'])}")
     if audit["scrollWidth"] > audit["innerWidth"] + 1:
         defects.append(
             f"{where}: horizontal overflow, scrollWidth "
@@ -153,6 +248,24 @@ def classify(result):
             defects.append(
                 f"{where}: tap target {item['element']} is only "
                 f"{item['width']}px wide (minimum 24px)")
+    identity = {
+        "not-found": "Error 404",
+        "expired-share": "This report is not available",
+        "empty-dashboard": "Try the sample bookkeeping file",
+    }.get(result["page"])
+    if identity and identity not in audit.get("bodyText", ""):
+        defects.append(
+            f"{where}: expected state marker {identity!r} not "
+            "rendered; the audit may have hit the wrong page")
+    if result["page"] == "empty-dashboard" and \
+            "Weekly client orders" in audit.get("bodyText", ""):
+        defects.append(
+            f"{where}: empty dashboard shows the seeded dataset; "
+            "second-account session did not switch")
+    for item in audit.get("covered", []):
+        defects.append(
+            f"{where}: primary control {item['element']} is "
+            f"covered at its center by {item['hit']}")
     tabs = result["tabs"]
     if not tabs:
         defects.append(f"{where}: Tab traversal reached no element")
@@ -170,6 +283,12 @@ def classify(result):
                 defects.append(
                     f"{where}: no visible focus indicator on "
                     f"{stop['element']}")
+            ratio = _focus_contrast(stop)
+            if ratio is not None and ratio < 3.0:
+                defects.append(
+                    f"{where}: focus indicator on "
+                    f"{stop['element']} contrasts {ratio:.2f}:1 "
+                    "with the background (minimum 3:1)")
             if not stop["inViewport"]:
                 defects.append(
                     f"{where}: focused {stop['element']} is outside "
@@ -268,9 +387,10 @@ def run_browser(browser, base, pages, out_dir, password):
             "browserWs": ws_url,
             "base": base,
             "username": "proof-owner",
+            "username2": "proof-empty",
             "password": password,
             "pages": pages,
-            "widths": WIDTHS,
+            "viewports": VIEWPORTS,
             "outDir": out_dir,
             "screenshotDir": out_dir,
         }
@@ -368,13 +488,19 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
         "## What was checked",
         "",
         "- Pages: landing, checker, share (logged out), dashboard,",
-        "  builder, dataset, run, digest (logged in), at 1280px and",
-        "  375px widths.",
+        "  builder, dataset, run, digest (logged in) at desktop",
+        "  1280px, phone 375px, small 320px, landscape 812x375,",
+        "  and 200% zoom (640 CSS px); 404, expired share, and",
+        "  empty dashboard states at desktop and 320px.",
         "- Horizontal overflow: document scroll width and every",
         "  element extending past the viewport outside a scrollable",
         "  ancestor.",
         "- Tap targets: controls at least 44px tall (label box for",
         "  checkbox and radio), inline prose links at least 24px.",
+        "- Hit-testing: primary controls receive the tap at their",
+        "  center (elementFromPoint), not covered by sticky bars.",
+        "- Focus indicator contrast at least 3:1 against the",
+        "  background behind the focused element.",
         "- Keyboard: real Tab-key traversal, skip link first, every",
         "  stop shows an outline or shadow indicator and sits in the",
         "  viewport.",
@@ -394,11 +520,13 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
     for result in results:
         page_defects = [d for d in defects
                         if d.startswith(
-                            f"{result['page']} @{result['width']}px")]
+                            f"{result['page']} "
+                            f"@{result.get('viewport', result['width'])}")]
         status = "PASS" if not page_defects else \
             f"{len(page_defects)} defect(s)"
         lines.append(
-            f"- {result['page']} @{result['width']}px: {status}; "
+            f"- {result['page']} "
+            f"@{result.get('viewport', result['width'])}: {status}; "
             f"{len(result['tabs'])} tab stops, "
             f"{len(result['audit']['interactive'])} interactive "
             f"elements, scrollWidth "
@@ -424,6 +552,15 @@ def write_report(path, browser_name, results, defects, weasy, weasy_note):
         "- Forced-colors: the borderless logout and tag-remove",
         "  buttons outranked the forced-colors button border rule",
         "  and lost their boundary. Selectors added there.",
+        "- Track AQ extensions (320px, landscape, 200% zoom, 404,",
+        "  expired share, empty dashboard, hit-testing, focus",
+        "  contrast) found: share-page focus ring at 2.63:1 on",
+        "  the light share background (now button teal, CanvasText",
+        "  in forced colors); expired-share page had no skip link",
+        "  or main landmark (added); scrollable tables are",
+        "  keyboard-focusable in Chromium but had a 1.14:1 default",
+        "  ring (now the brand ring). The proof runs in CI",
+        "  through the test suite; see docs/rendered-proof-ci.md.",
         "",
         "## WeasyPrint print-to-PDF",
         "",
@@ -490,14 +627,14 @@ def main():
         os.remove(db_path)
     app = create_app(db_path=db_path)
     password = secrets.token_urlsafe(24)
-    dataset_id, run_id, token = seed(db_path, password)
+    dataset_id, run_id, token, expired = seed(db_path, password)
     server = make_server("127.0.0.1", 0, app, threaded=True)
     base = f"http://127.0.0.1:{server.server_port}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         payload = run_browser(browser, base,
-                              page_inventory(dataset_id, run_id, token),
+                              page_inventory(dataset_id, run_id, token, expired),
                               out_dir, password)
     finally:
         server.shutdown()

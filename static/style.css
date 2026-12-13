@@ -586,7 +586,9 @@ summary:focus-visible,
 .btn:focus-visible,
 a.card:focus-visible,
 .tag-chip:focus-visible,
-[tabindex]:focus-visible {
+[tabindex]:focus-visible,
+.table:focus-visible,
+pre:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -905,6 +907,17 @@ a.card:hover {
 
 .share-body .muted {
   color: var(--share-muted);
+}
+
+/* Light share theme: the aqua ring only reaches 2.63:1 on the
+   share background; button teal clears 3:1 with margin. */
+.share-body a:focus-visible,
+.share-body button:focus-visible,
+.share-body .btn:focus-visible,
+.share-body [tabindex]:focus-visible,
+.share-body .table:focus-visible,
+.share-body pre:focus-visible {
+  outline-color: var(--button);
 }
 
 .share-body a {
@@ -1304,7 +1317,15 @@ a.tag-chip:hover {
   .btn:focus-visible,
   a.card:focus-visible,
   .tag-chip:focus-visible,
-  [tabindex]:focus-visible {
+  [tabindex]:focus-visible,
+  .share-body a:focus-visible,
+  .share-body button:focus-visible,
+  .share-body .btn:focus-visible,
+  .share-body [tabindex]:focus-visible,
+  .share-body .table:focus-visible,
+  .share-body pre:focus-visible,
+  .table:focus-visible,
+  pre:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
