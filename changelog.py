@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Smoother controls: primary buttons and cards lift "
+            "with a soft aqua glow on hover, press in when "
+            "clicked or tapped, text fields ring in aqua on "
+            "focus, checkboxes and radios take the brand color, "
+            "and submit and download buttons show busy and "
+            "downloaded feedback. All motion respects "
+            "reduced-motion settings.",
             "Printed reports now carry their identity on every "
             "sheet: the report title and DataWatch at the top, "
             "the print date and page numbers at the bottom. "

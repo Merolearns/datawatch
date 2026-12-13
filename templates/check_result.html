@@ -206,6 +206,13 @@
           a.click();
           a.remove();
           URL.revokeObjectURL(url);
+          var label = btn.textContent;
+          btn.textContent = "Downloaded";
+          btn.setAttribute("aria-busy", "true");
+          setTimeout(function () {
+            btn.textContent = label;
+            btn.removeAttribute("aria-busy");
+          }, 1600);
         });
       });
     })();

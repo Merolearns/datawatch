@@ -482,6 +482,67 @@ def test_skip_link_first_and_targets_main():
         assert 'id="main"' in text, name
 
 
+def test_micro_interactions_polish_layer():
+    """Owner order Dec 13: hover lift and glow, pressed scale,
+    input focus ring, brand checkbox/radio, busy feedback.
+    Mouse, touch, and keyboard states each covered; animation
+    gated by reduced-motion with bounded durations."""
+    def rules_with(media_part, selector_part):
+        return [r for r in RULES
+                if any(media_part in m for m in r["media"])
+                and any(selector_part in s for s in r["selectors"])]
+
+    # Hover lift is pointer-only so touch never sticks.
+    hover = rules_with("hover: hover", ".btn-primary:hover")
+    assert hover and "translateY(-1px)" in hover[0]["decls"]["transform"]
+    assert "color-mix" in hover[0]["decls"]["box-shadow"]
+    assert "var(--primary)" in hover[0]["decls"]["box-shadow"]
+    assert rules_with("hover: hover", "a.card:hover")
+    assert rules_with("hover: hover", "summary:hover")
+    # Pressed state for mouse and touch.
+    active = [r for r in BASE_RULES
+              if ".btn:active" in r["selectors"]]
+    assert active and "scale(0.98)" in active[0]["decls"]["transform"]
+    # Input focus ring for mouse and keyboard alike.
+    focus = [r for r in BASE_RULES
+             if "input:focus" in r["selectors"]]
+    assert focus
+    assert focus[0]["decls"]["border-color"] == "var(--primary)"
+    assert "color-mix" in focus[0]["decls"]["box-shadow"]
+    # Brand checkbox and radio.
+    accent = [r for r in BASE_RULES
+              if 'input[type="checkbox"]' in r["selectors"]
+              and "accent-color" in r["decls"]]
+    assert accent
+    assert accent[0]["decls"]["accent-color"] == "var(--button)"
+    # Busy feedback style plus the scripts that set it.
+    busy = [r for r in BASE_RULES
+            if any("aria-busy" in s for s in r["selectors"])]
+    assert busy and busy[0]["decls"]["cursor"] == "progress"
+    assert 'setAttribute("aria-busy", "true")' in TEMPLATES["base.html"]
+    assert '"Downloaded"' in TEMPLATES["check_result.html"]
+    # Every transition lives in the no-preference gate (or the
+    # reduce override) and durations stay at or under 300ms.
+    for rule in RULES:
+        for prop in ("transition", "transition-duration"):
+            if prop not in rule["decls"]:
+                continue
+            media = " ".join(rule["media"])
+            assert "prefers-reduced-motion" in media, (
+                rule["selectors"], rule["decls"][prop])
+            if "no-preference" in media:
+                for ms in re.findall(r"(\d+)ms",
+                                     rule["decls"][prop]):
+                    assert int(ms) <= 300, rule["decls"][prop]
+    # Forced-colors and print strip the glow and lift.
+    forced = _mode_props(FORCED_RULES)
+    assert "box-shadow" in forced[".btn-primary"]
+    assert "transform" in forced[".btn-primary"]
+    assert "accent-color" in forced['input[type="checkbox"]']
+    printed = _mode_props(PRINT_RULES)
+    assert "box-shadow" in printed["input"]
+
+
 def test_print_margin_boxes_carry_report_identity():
     boxes = PAGE["boxes"]
     for box in ("top-left", "top-right", "bottom-left",

@@ -80,9 +80,18 @@ summary:focus:not(:focus-visible),
 @media (prefers-reduced-motion: no-preference) {
   .btn,
   a.card,
-  .tag-chip {
-    transition: background-color 120ms ease, border-color 120ms ease,
-      color 120ms ease;
+  .tag-chip,
+  summary {
+    transition: background-color 150ms ease-out,
+      border-color 150ms ease-out, color 150ms ease-out,
+      box-shadow 150ms ease-out, transform 150ms ease-out;
+  }
+
+  input,
+  select,
+  textarea {
+    transition: border-color 150ms ease-out,
+      box-shadow 150ms ease-out;
   }
 }
 
@@ -543,6 +552,67 @@ a.card:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+/* Micro-interaction polish (owner order Dec 13, 2026, from the
+   30-pattern post): hover lift with a brand aqua glow, pressed
+   scale and shade, input focus ring, native checkbox and radio
+   in brand color, summary hover, and busy feedback. Hover lift
+   is pointer-only so touch never sticks; every transition above
+   is gated by prefers-reduced-motion; colors are tokens only,
+   so forced-colors and print remaps keep holding. Ripple,
+   toast, tooltip, toggle-switch, and custom dropdown patterns
+   were rejected: native controls and server-rendered notices
+   stay clearer and safer. */
+@media (hover: hover) {
+  .btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px
+      color-mix(in srgb, var(--primary) 35%, transparent);
+  }
+
+  a.card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px
+      color-mix(in srgb, var(--primary) 25%, transparent);
+  }
+
+  summary:hover {
+    color: var(--primary);
+  }
+}
+
+.btn:active,
+a.card:active,
+.tag-chip:active {
+  transform: scale(0.98);
+}
+
+.btn:not(.btn-primary):active {
+  background: var(--bg-deep);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--button);
+}
+
+summary {
+  cursor: pointer;
+}
+
+.btn[aria-busy="true"],
+button[aria-busy="true"] {
+  opacity: 0.65;
+  cursor: progress;
 }
 
 .small {
@@ -1043,6 +1113,18 @@ a.tag-chip:hover {
   textarea {
     background: Field;
     color: FieldText;
+    box-shadow: none;
+  }
+
+  .btn,
+  .btn-primary {
+    box-shadow: none;
+    transform: none;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: Highlight;
   }
 
   .btn:disabled,
@@ -1265,6 +1347,7 @@ a.tag-chip:hover {
     background: white;
     color: black;
     border: 1px solid gray;
+    box-shadow: none;
     min-height: 0;
   }
 
