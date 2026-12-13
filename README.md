@@ -156,7 +156,14 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   acknowledgement's matched volume for the last five deliveries,
   total ceiling exposure against the aggregate cap, and raise
   controls for ceilings, deviation bounds, and the cap, all
-  audit-logged.
+  audit-logged. A whole-rule group-sum acknowledgement bounds
+  each observed group by its own deviation; a group never
+  observed gets a floor bound of one unit only. An owner-set
+  materiality percentage of the expected total widens the
+  deviation bound when it is larger. Acknowledgements made
+  before these guards record them from the next delivery,
+  judged under the old unlimited terms, with an owner alert
+  and audit entry; explicit owner-set limits are kept.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -657,7 +664,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1288 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1298 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

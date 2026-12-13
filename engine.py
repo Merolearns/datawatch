@@ -2407,6 +2407,7 @@ class ViolationCounts:
                     violation.get("rule_fingerprint"),
                     violation.get("deviation"),
                     row,
+                    violation.get("expected"),
                 )
             )
         )
@@ -2728,7 +2729,7 @@ def value_satisfies_column(column, value):
 
 def _violation(
     row, column, rule, message, value, severity="error",
-    group=None, group_by=None, deviation=None,
+    group=None, group_by=None, deviation=None, expected=None,
 ):
     violation = {
         "row": row,
@@ -2754,6 +2755,11 @@ def _violation(
         # numeric distance (a blank or disagreeing total column,
         # a missing group) carry none.
         violation["deviation"] = _show_decimal(deviation)
+    if expected is not None:
+        # The expected total the deviation is measured from, so a
+        # materiality acknowledgement bound (a percentage of
+        # expected) can judge the same failure at any scale.
+        violation["expected"] = _show_decimal(expected)
     return violation
 
 
@@ -2925,7 +2931,8 @@ def _report_group_failures(
     """Append one violation per failing group.
 
     Each failure is (message, value, attributed column, group),
-    with an optional fifth element: the numeric deviation.
+    with optional fifth and sixth elements: the numeric deviation
+    and the expected total it is measured from.
     Counts
     stay exact against the per-group check count; the retained
     violation cap bounds the listed rows, with truncation
@@ -2934,12 +2941,14 @@ def _report_group_failures(
     for failure in failures:
         message, value, attributed, group = failure[:4]
         deviation = failure[4] if len(failure) > 4 else None
+        expected = failure[5] if len(failure) > 5 else None
         violations.append(
             _violation(
                 None, attributed, kind, message, value, severity,
                 group=group,
                 group_by=group_by if group is not None else None,
                 deviation=deviation,
+                expected=expected,
             )
         )
 
@@ -3240,7 +3249,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             message += _excluded_note(excluded, column)
             failures.append((
                 message, _show_decimal(total), column, group,
-                difference,
+                difference, expected,
             ))
     presence, presence_checks = _expected_group_failures(
         rule, set(groups), filtered, len(rows), ungroupable
@@ -3396,6 +3405,7 @@ def _evaluate_aggregate_rule(
                     _show_decimal(left_total),
                     severity,
                     deviation=difference,
+                    expected=right_total,
                 )
             )
         return 1, left_excluded + right_excluded + filter_skipped, filtered
@@ -3415,7 +3425,9 @@ def _evaluate_aggregate_rule(
         )
         message = None
         deviation = None
+        expected = None
         if low is not None and total < low:
+            expected = low
             with _exact_decimal(total, low):
                 deviation = total - low
             message = (
@@ -3423,6 +3435,7 @@ def _evaluate_aggregate_rule(
                 f"the expected minimum {_show_decimal(low)}"
             )
         elif high is not None and total > high:
+            expected = high
             with _exact_decimal(total, high):
                 deviation = total - high
             message = (
@@ -3438,6 +3451,7 @@ def _evaluate_aggregate_rule(
                     _show_decimal(total),
                     severity,
                     deviation=deviation,
+                    expected=expected,
                 )
             )
         return 1, excluded + filter_skipped, filtered
@@ -3514,6 +3528,7 @@ def _evaluate_aggregate_rule(
                 None, column, "sum_equals", message,
                 _show_decimal(total), severity,
                 deviation=difference,
+                expected=expected,
             )
         )
     return 1, excluded + filter_skipped, filtered

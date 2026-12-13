@@ -2648,6 +2648,9 @@ def create_app(db_path=None):
             note=request.form.get("note", ""),
             scope=request.form.get("scope", ""),
             run_id=run_id,
+            materiality_percent=request.form.get(
+                "materiality_percent", ""
+            ),
         )
         if error:
             return _render_dataset(dataset, error), 400
@@ -2737,6 +2740,27 @@ def create_app(db_path=None):
         _ok, error = store.raise_acknowledgement_deviation_bound(
             db_path, ack_id, dataset_id, session["user_id"],
             request.form.get("deviation_bound", ""),
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/materiality",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_set_acknowledgement_materiality(dataset_id, ack_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.set_acknowledgement_materiality(
+            db_path, ack_id, dataset_id, session["user_id"],
+            request.form.get("materiality_percent", ""),
         )
         if error:
             return _render_dataset(dataset, error), 400

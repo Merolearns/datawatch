@@ -19,6 +19,15 @@ ENTRIES = [
             "clean summaries on white with no navigation or "
             "buttons, whole tables, and share link addresses "
             "shown.",
+            "Acknowledgement guards completed: acknowledgements "
+            "made before the growth and deviation guards now "
+            "record them from the next delivery, judged under "
+            "the old unlimited terms, with an alert naming the "
+            "recorded limits. A whole-rule group-sum "
+            "acknowledgement bounds each observed group by its "
+            "own deviation, and a materiality percentage of "
+            "the expected total can widen a deviation bound "
+            "when it is larger.",
             "New aqua look: the interface now uses a Tropical "
             "Aqua primary accent with Glacier info highlights. "
             "Warning amber and failure red mean exactly what "

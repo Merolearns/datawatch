@@ -283,7 +283,7 @@
 {% set ack_run_id, ack_groups, ack_truncated = warning_groups %}
 {% if ack_groups or warning_acknowledgements %}
 <h2 id="warning-acknowledgements">Warning acknowledgements</h2>
-<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again.</p>
+<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again. A whole-rule group-sum acknowledgement bounds each observed group by its own deviation; a group never observed gets a floor bound of one unit only. You can also set a materiality percentage of the expected total; whichever bound is larger applies. Acknowledgements made before these guards have no limit yet: the next newly delivered file passes without a growth or deviation check and is used to record the limits, and you are alerted with the recorded numbers. Scheduled re-checks do not record limits. Set explicit limits below before that delivery to choose your own instead of learning them from it.</p>
 {% if ack_groups %}
 <h3>Warnings on the latest run</h3>
 {% if ack_truncated %}<p class="muted small">The latest run stored a capped violation list, so these groups may be partial.</p>{% endif %}
@@ -332,7 +332,9 @@
         </select>
       </label>
       <label>Note <input type="text" name="note" maxlength="500" placeholder="optional"></label>
-      <span class="muted small">covers up to {{ [group.count * 2, group.count + 10]|max }} per delivery at this count; more than that counts again{% if group.rule in ['sum_equals', 'balance', 'total_band', 'group_sum_equals'] %}; the deviation from the expected total is also bounded (greater of twice the deviation shown or that plus one unit of the summed column, same direction), and if no amount was reviewed a later difference over one unit counts again{% endif %}</span>
+      {% if group.rule in ['sum_equals', 'balance', 'total_band', 'group_sum_equals'] %}<label>Materiality % of expected <input type="number" name="materiality_percent" min="0" max="1000" step="any" placeholder="optional" aria-label="Materiality percentage of expected total"></label>
+      <span class="muted small">optional: the more forgiving limit applies, the recorded deviation bound or this percentage of the expected total (for a group sum, of that group's expected subtotal), whichever is larger; this can only widen the bound, never tighten it</span>{% endif %}
+      <span class="muted small">covers up to {{ [group.count * 2, group.count + 10]|max }} per delivery at this count; more than that counts again{% if group.rule in ['sum_equals', 'balance', 'total_band', 'group_sum_equals'] %}; the deviation from the expected total is also bounded (greater of twice the deviation shown or that plus one unit of the summed column, same direction), and if no amount was reviewed a later difference over one unit counts again{% if group.rule == 'group_sum_equals' and group.group_value is none %}; each group observed on this run gets its own bound, and a group that appears later counts again if it is off by more than one unit{% endif %}{% endif %}</span>
       <button type="submit" class="btn btn-small">Acknowledge</button>
     </form>
     {% endif %}
@@ -358,8 +360,11 @@
     &middot; {{ ack.scope|replace('_', ' ') }}
     &middot; <span class="badge">{{ ack.status }}</span>
     {% if ack.ceiling is not none %}&middot; covers up to {{ ack.ceiling }} per delivery ({{ ack.observed_count }} when acknowledged){% endif %}
-    {% if ack.ceiling is none %}&middot; no ceiling (acknowledged before the growth guard){% endif %}
+    {% if ack.ceiling is none %}&middot; no ceiling yet (acknowledged before the growth guard; recorded from the next delivery, with an alert, unless you set one below){% endif %}
     {% if ack.deviation_bound is not none %}&middot; deviation bound {{ ack.deviation_bound }} ({{ ack.observed_deviation }} when acknowledged){% endif %}
+    {% if ack.deviation_bounds_by_group %}&middot; per-group deviation bounds recorded{% endif %}
+    {% if ack.materiality_percent is not none %}&middot; materiality {{ ack.materiality_percent }}% of expected (the more forgiving bound applies){% endif %}
+    {% if ack.backfilled_at %}&middot; guards recorded from a later delivery{% endif %}
     {% if ack.last_matched_count is not none %}&middot; latest run matched {{ ack.last_matched_count }}{% if ack.ceiling is not none and ack.last_matched_count > ack.ceiling %} <span class="badge">past ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% elif ack.near_ceiling %} <span class="badge">near ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% endif %}{% endif %}
     {% if ack.matched_trend %}&middot; matched last deliveries: {{ ack.matched_trend|join(', ') }}{% if ack.ceiling is not none %} of {{ ack.ceiling }} ceiling{% endif %}{% endif %}
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
@@ -371,20 +376,24 @@
       <button type="submit" class="btn btn-small">Renew 30 days</button>
     </form>
     {% endif %}
-    {% if ack.ceiling is not none %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/ceiling" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>Raise ceiling to <input type="number" name="ceiling" min="{{ ack.ceiling + 1 }}" max="1000000" step="1" required aria-label="New acknowledgement ceiling"></label>
-      <button type="submit" class="btn btn-small">Raise ceiling</button>
+      <label>{% if ack.ceiling is not none %}Raise ceiling to{% else %}Set ceiling to{% endif %} <input type="number" name="ceiling" min="{{ ack.ceiling + 1 if ack.ceiling is not none else 1 }}" max="1000000" step="1" required aria-label="New acknowledgement ceiling"></label>
+      <button type="submit" class="btn btn-small">{% if ack.ceiling is not none %}Raise ceiling{% else %}Set ceiling{% endif %}</button>
       <span class="muted small">applies from the next delivery; past runs do not change</span>
     </form>
-    {% endif %}
-    {% if ack.deviation_bound is not none %}
+    {% if ack.rule in ['sum_equals', 'balance', 'total_band', 'group_sum_equals'] %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/deviation-bound" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>Raise deviation bound to <input type="number" name="deviation_bound" min="0" step="any" required aria-label="New acknowledgement deviation bound"></label>
-      <button type="submit" class="btn btn-small">Raise deviation bound</button>
+      <label>{% if ack.deviation_bound is not none %}Raise deviation bound to{% else %}Set deviation bound to{% endif %} <input type="number" name="deviation_bound" min="0" step="any" required aria-label="New acknowledgement deviation bound"></label>
+      <button type="submit" class="btn btn-small">{% if ack.deviation_bound is not none %}Raise deviation bound{% else %}Set deviation bound{% endif %}</button>
       <span class="muted small">applies from the next delivery; past runs do not change</span>
+    </form>
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/materiality" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Materiality % of expected <input type="number" name="materiality_percent" min="0" max="1000" step="any" value="{{ ack.materiality_percent if ack.materiality_percent is not none else '' }}" placeholder="off" aria-label="Materiality percentage of expected total"></label>
+      <button type="submit" class="btn btn-small">Set materiality</button>
+      <span class="muted small">the more forgiving bound applies; blank clears it and tightens back to the recorded deviation bound</span>
     </form>
     {% endif %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/revoke" class="inline-form">

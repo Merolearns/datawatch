@@ -315,6 +315,28 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     store.set_last_csv(db_path, dataset["id"], text, filename)
     if ack_matcher is not None:
         store.record_ack_matched_counts(db_path, ack_matcher, run_id)
+        if source in ("manual", "api", "url"):
+            # Legacy acknowledgements record their standard
+            # guards from this delivery; it was judged under
+            # the old unlimited terms, the guards apply from
+            # the next delivery, and the owner is alerted so
+            # the tightening is never silent. Scheduled
+            # re-checks of the same file do not backfill.
+            try:
+                backfilled = (
+                    store.backfill_legacy_acknowledgements(
+                        db_path, ack_matcher, run_id
+                    )
+                )
+            except Exception as exc:
+                logger.warning(
+                    "event=ack_backfill_error error_type=%s",
+                    type(exc).__name__,
+                )
+                backfilled = []
+            dispatch_ack_backfill_alerts(
+                db_path, dataset, backfilled, run_id
+            )
     if claimed_ack_ids:
         store.consume_next_delivery_acknowledgements(
             db_path, claimed_ack_ids, run_id
@@ -816,6 +838,61 @@ def evaluate_freshness(db_path, now=None):
                 dataset_id,
                 type(exc).__name__,
             )
+    return created
+
+
+def dispatch_ack_backfill_alerts(
+    db_path, dataset, backfilled, run_id
+):
+    """Alert once per legacy acknowledgement whose guards were
+    just recorded from a delivery. Messages carry column, rule,
+    and the recorded limits, never the acknowledged value."""
+    created = []
+    for ack in backfilled or []:
+        group = (
+            f"{ack['column_name'] or 'whole file'} {ack['rule']}"
+        )
+        message = (
+            f"A legacy warning acknowledgement ({group}) now "
+            "has the standard guards recorded from the latest "
+            f"delivery: it covers up to {ack['ceiling']} "
+            "warnings per delivery"
+        )
+        if ack.get("deviation_bound") is not None:
+            message += (
+                ", with a deviation bound of "
+                f"{ack['deviation_bound']}"
+            )
+        message += (
+            ", from the next delivery. This delivery was judged "
+            "under the old unlimited terms. Raise the limits or "
+            "revoke it on the dataset page."
+        )
+        alert_id = store.create_alert(
+            db_path,
+            ack["dataset_id"],
+            run_id,
+            "ack_backfilled",
+            message,
+            dedupe_key=f"ack-backfilled:{ack['id']}",
+        )
+        if alert_id is None:
+            continue
+        alert = {
+            "id": alert_id,
+            "dataset_id": ack["dataset_id"],
+            "run_id": run_id,
+            "rule": "ack_backfilled",
+            "message": message,
+            "acknowledged": 0,
+        }
+        created.append(alert)
+        target = {
+            "id": ack["dataset_id"],
+            "name": ack.get("dataset_name") or dataset["name"],
+        }
+        dispatch_webhook(db_path, target, alert)
+        dispatch_email_alert(db_path, target, alert)
     return created
 
 

@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from urllib.parse import urlsplit
 
 import engine
@@ -216,6 +216,10 @@ def init_db(db_path) -> None:
         # from expected, so acknowledging one records the
         # deviation the owner accepted.
         _add_column_if_missing(conn, "violations", "deviation", "TEXT")
+        # The expected total a numeric aggregate deviation is
+        # measured from, so a materiality bound (a percentage of
+        # expected) can be recorded and judged at any scale.
+        _add_column_if_missing(conn, "violations", "expected", "TEXT")
         # Owner-set dataset cap on total acknowledged warnings
         # per delivery; NULL derives a default from the active
         # acknowledgements (see ack_aggregate_cap_for).
@@ -965,8 +969,8 @@ def save_run(
             conn.execute(
                 """
                 INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation, expected)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -981,6 +985,7 @@ def save_run(
                     v.get("group_by"),
                     v.get("rule_fingerprint"),
                     v.get("deviation"),
+                    v.get("expected"),
                 ),
             )
 
@@ -1044,7 +1049,7 @@ def get_run(db_path, run_id):
 
         vrows = conn.execute(
             """
-            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation
+            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation, expected
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
@@ -1066,6 +1071,8 @@ def get_run(db_path, run_id):
                 violation.pop("rule_fingerprint", None)
             if violation.get("deviation") is None:
                 violation.pop("deviation", None)
+            if violation.get("expected") is None:
+                violation.pop("expected", None)
             result["violations"].append(violation)
         metadata = result.pop("violation_metadata_json")
         if metadata:
@@ -2664,6 +2671,20 @@ MAX_ACK_DEVIATION_BOUND = Decimal("1000000000000000")
 NUMERIC_AGGREGATE_RULES = frozenset((
     "sum_equals", "balance", "total_band", "group_sum_equals",
 ))
+# Materiality: an owner-set percentage of the expected total as
+# an alternative deviation bound; whichever bound is larger
+# applies, so a bound set when totals were small does not
+# strangle a book that legitimately grew, and the percentage
+# never loosens below the recorded bound.
+MAX_ACK_MATERIALITY_PERCENT = Decimal("1000")
+# Legacy backfill: acknowledgements made before the growth and
+# deviation guards keep no ceiling or bound until the next
+# delivery after this ships, which records the observed volume
+# and deviation and applies the standard guards from then on,
+# with an owner alert and audit entry. The owner can set
+# explicit values before that delivery instead. The delivery
+# that backfills is judged under the old unlimited terms; the
+# guard never tightens silently or retroactively.
 # Matched-volume history kept per acknowledgement; the dataset
 # page shows the last five deliveries as plain numbers.
 ACK_MATCHED_HISTORY_KEEP = 50
@@ -2708,6 +2729,39 @@ def ack_deviation_bound_for(observed_deviation):
         ACK_DEVIATION_MULTIPLIER * observed_deviation,
         observed_deviation + ACK_DEVIATION_FLOOR,
     )
+
+
+def _parse_deviation_bounds_by_group(raw):
+    """{group: (observed Decimal, bound Decimal)} from stored
+    JSON, or {} when absent or unreadable. Unreadable storage
+    falls back to the whole-rule bound, never to no bound."""
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    result = {}
+    for group, entry in data.items():
+        if not isinstance(entry, dict):
+            continue
+        observed = _decimal_or_none(entry.get("observed"))
+        bound = _decimal_or_none(entry.get("bound"))
+        if observed is not None and bound is not None:
+            result[str(group)] = (observed, bound)
+    return result
+
+
+def _deviation_bounds_by_group_text(bounds):
+    return json.dumps({
+        group: {
+            "observed": _decimal_text(observed),
+            "bound": _decimal_text(bound),
+        }
+        for group, (observed, bound) in sorted(bounds.items())
+    })
 
 
 def ack_aggregate_cap_for(owner_cap, acknowledgements):
@@ -2825,6 +2879,25 @@ def _init_warning_acknowledgements(conn) -> None:
     _add_column_if_missing(
         conn, "warning_acknowledgements", "deviation_bound", "TEXT"
     )
+    # Per-group deviation bounds for a whole-rule group-sum
+    # acknowledgement, JSON {group: {observed, bound}} as exact
+    # decimal text, so one group's accepted deviation never
+    # funds another group's. Groups absent from the map get the
+    # floor bound only. Materiality is an owner-set percentage
+    # of the expected total. backfilled_at marks a legacy
+    # acknowledgement whose guards were recorded from a later
+    # delivery instead of at creation.
+    _add_column_if_missing(
+        conn, "warning_acknowledgements",
+        "deviation_bounds_by_group", "TEXT",
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements",
+        "materiality_percent", "TEXT",
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "backfilled_at", "TEXT"
+    )
     # Matched volume per delivery, for the near-ceiling trend.
     conn.executescript(
         """
@@ -2916,7 +2989,7 @@ def _warning_group_is_acknowledgeable(contract, column_name, rule):
 def create_warning_acknowledgement(
     db_path, dataset_id, user_id, column_name, rule, value=None,
     note=None, scope="until_contract_change", run_id=None, now=None,
-    group=None, rule_fingerprint=None,
+    group=None, rule_fingerprint=None, materiality_percent=None,
 ):
     """Acknowledge one warning group. value None acknowledges every
     value for the column and rule; a string acknowledges only that
@@ -2946,6 +3019,27 @@ def create_warning_acknowledgement(
     note = (note or "").strip() or None
     if note is not None and len(note) > MAX_ACK_NOTE:
         return None, f"Notes can have up to {MAX_ACK_NOTE} characters."
+    materiality = None
+    if materiality_percent is not None and str(
+        materiality_percent
+    ).strip() != "":
+        materiality = _decimal_or_none(materiality_percent)
+        if (
+            materiality is None
+            or materiality <= 0
+            or materiality > MAX_ACK_MATERIALITY_PERCENT
+        ):
+            return None, (
+                "The materiality percentage must be a number "
+                "above 0 and at most "
+                f"{_decimal_text(MAX_ACK_MATERIALITY_PERCENT)}."
+            )
+        if rule not in NUMERIC_AGGREGATE_RULES:
+            return None, (
+                "A materiality percentage only applies to "
+                "numeric aggregate warnings (a sum, balance, "
+                "total band, or group sum)."
+            )
     now_dt = now or datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     # next_delivery also gets a 30-day backstop: if no delivery
@@ -3103,10 +3197,11 @@ def create_warning_acknowledgement(
         # the bound headroom plus raise control cover it.
         observed_deviation = None
         deviation_bound = None
+        deviation_bounds_by_group = None
         if rule in NUMERIC_AGGREGATE_RULES:
             if group is not None:
                 deviation_rows = conn.execute(
-                    "SELECT deviation FROM violations"
+                    "SELECT deviation, group_value FROM violations"
                     " WHERE run_id = ? AND rule = ?"
                     " AND severity = 'warning'"
                     " AND group_by = ? AND group_value = ?"
@@ -3119,13 +3214,12 @@ def create_warning_acknowledgement(
                 ).fetchall()
             else:
                 deviation_rows = conn.execute(
-                    "SELECT deviation FROM violations"
+                    "SELECT deviation, group_value FROM violations"
                     " WHERE run_id = ?"
                     " AND (column_name = ?"
                     "      OR (? = '' AND column_name IS NULL))"
                     " AND rule = ? AND severity = 'warning'"
-                    " AND (? IS NULL OR rule_fingerprint = ?)"
-                    " AND deviation IS NOT NULL",
+                    " AND (? IS NULL OR rule_fingerprint = ?)",
                     (
                         latest["id"], column_name, column_name, rule,
                         rule_fingerprint, rule_fingerprint,
@@ -3143,6 +3237,63 @@ def create_warning_acknowledgement(
             deviation_bound = ack_deviation_bound_for(
                 abs(observed_deviation)
             )
+            if group is None and rule == "group_sum_equals":
+                # Group failures attribute to different columns
+                # (summed, subtotal, group-by), so read every
+                # warning this rule fired on the reviewed run.
+                deviation_rows = conn.execute(
+                    "SELECT deviation, group_value FROM violations"
+                    " WHERE run_id = ? AND rule = ?"
+                    " AND severity = 'warning'"
+                    " AND (? IS NULL OR rule_fingerprint = ?)",
+                    (
+                        latest["id"], rule,
+                        rule_fingerprint, rule_fingerprint,
+                    ),
+                ).fetchall()
+                deviations = [
+                    number for number in (
+                        _decimal_or_none(row["deviation"])
+                        for row in deviation_rows
+                    ) if number is not None
+                ]
+                observed_deviation = max(
+                    deviations, key=abs, default=Decimal(0)
+                )
+                deviation_bound = ack_deviation_bound_for(
+                    abs(observed_deviation)
+                )
+                # Per-group bounds: each observed group keeps its
+                # own accepted deviation. A group that only
+                # failed without a numeric deviation records
+                # zero, like the whole-rule case. Groups never
+                # observed get the floor bound only at match
+                # time, so one group's fortune never funds
+                # another group's.
+                per_group = {}
+                for dev_row in deviation_rows:
+                    name = dev_row["group_value"]
+                    if name is None:
+                        continue
+                    number = _decimal_or_none(
+                        dev_row["deviation"]
+                    )
+                    current = per_group.get(name)
+                    if current is None or (
+                        number is not None
+                        and abs(number) > abs(current)
+                    ):
+                        per_group[name] = (
+                            number if number is not None
+                            else Decimal(0)
+                        )
+                deviation_bounds_by_group = {
+                    name: (
+                        observed,
+                        ack_deviation_bound_for(abs(observed)),
+                    )
+                    for name, observed in per_group.items()
+                }
         existing = conn.execute(
             "SELECT * FROM warning_acknowledgements WHERE dataset_id = ?",
             (dataset_id,),
@@ -3210,8 +3361,10 @@ def create_warning_acknowledgement(
             " (dataset_id, contract_version_id, column_name, rule,"
             "  value, note, scope, expires_at, created_by_user_id,"
             "  created_at, observed_count, ceiling, group_value,"
-            "  rule_fingerprint, observed_deviation, deviation_bound)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  rule_fingerprint, observed_deviation, deviation_bound,"
+            "  deviation_bounds_by_group, materiality_percent)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " ?, ?)",
             (
                 dataset_id,
                 row["current_contract_version_id"],
@@ -3235,6 +3388,16 @@ def create_warning_acknowledgement(
                     _decimal_text(deviation_bound)
                     if deviation_bound is not None else None
                 ),
+                (
+                    _deviation_bounds_by_group_text(
+                        deviation_bounds_by_group
+                    )
+                    if deviation_bounds_by_group else None
+                ),
+                (
+                    _decimal_text(materiality)
+                    if materiality is not None else None
+                ),
             ),
         ).lastrowid
         _audit(
@@ -3252,6 +3415,7 @@ def create_warning_acknowledgement(
             observed_count=observed_count,
             ceiling=ceiling,
             deviation_bounded=deviation_bound is not None,
+            materiality_set=materiality is not None,
         )
         return ack_id, None
 
@@ -3389,6 +3553,16 @@ def warning_acknowledgement_matcher(
     ceiling, then deviation, then aggregate cap, in that
     precedence. Per-acknowledgement reasons land on
     ack_info[id]["excess_reasons"].
+
+    A whole-rule group-sum acknowledgement with per-group
+    bounds judges each group against its own bound; a group
+    never observed when the acknowledgement was made gets the
+    floor bound only. An owner-set materiality percentage of
+    the expected total widens the bound when it is larger.
+    Legacy acknowledgements (no ceiling, or a numeric rule
+    with no deviation bound) match unlimited on this delivery
+    and record what they matched on ack_info, so the caller
+    can backfill the standard guards for the next delivery.
     """
     groups = {}
     group_entries = {}
@@ -3412,6 +3586,23 @@ def warning_acknowledgement_matcher(
             "observed_count": ack.get("observed_count"),
             "deviation_bound": ack.get("deviation_bound"),
             "observed_deviation": ack.get("observed_deviation"),
+            "deviation_bounds_by_group": (
+                _parse_deviation_bounds_by_group(
+                    ack.get("deviation_bounds_by_group")
+                )
+            ),
+            "materiality_percent": ack.get(
+                "materiality_percent"
+            ),
+            "legacy": (
+                ack.get("ceiling") is None
+                or ack.get("observed_count") is None
+                or (
+                    ack["rule"] in NUMERIC_AGGREGATE_RULES
+                    and ack.get("deviation_bound") is None
+                )
+            ),
+            "backfill_deviations": {},
             "matched": 0,
             "excess_reasons": {},
         }
@@ -3446,6 +3637,7 @@ def warning_acknowledgement_matcher(
     def matches(
         column, rule, value, group=None, group_by=None,
         rule_fingerprint=None, deviation=None, row=None,
+        expected=None,
     ):
         candidates = list(groups.get((column, rule), ()))
         if group is not None:
@@ -3459,15 +3651,56 @@ def warning_acknowledgement_matcher(
             if entry["value"] is not None and entry["value"] != value:
                 continue
             entry["matched"] += 1
+            if entry["legacy"]:
+                delivered_now = _decimal_or_none(deviation)
+                key_group = group
+                current = entry["backfill_deviations"].get(
+                    key_group
+                )
+                if current is None or (
+                    delivered_now is not None
+                    and (
+                        current is None
+                        or abs(delivered_now) > abs(current)
+                    )
+                ):
+                    entry["backfill_deviations"][key_group] = (
+                        delivered_now
+                        if delivered_now is not None
+                        else Decimal(0)
+                    )
             ceiling = entry["ceiling"]
             if ceiling is not None and entry["matched"] > ceiling:
                 return _excess(entry, "ceiling")
             bound = _decimal_or_none(entry["deviation_bound"])
+            observed = _decimal_or_none(
+                entry["observed_deviation"]
+            )
+            per_group = entry["deviation_bounds_by_group"]
+            if per_group and group is not None:
+                if group in per_group:
+                    observed, bound = per_group[group]
+                else:
+                    # Never observed when acknowledged: the
+                    # floor bound only, either direction.
+                    observed, bound = Decimal(0), ACK_DEVIATION_FLOOR
+            materiality = _decimal_or_none(
+                entry["materiality_percent"]
+            )
+            expected_total = _decimal_or_none(expected)
+            if (
+                bound is not None
+                and materiality is not None
+                and expected_total is not None
+            ):
+                with localcontext() as context:
+                    context.prec = 60
+                    material = (
+                        abs(expected_total) * materiality / 100
+                    )
+                bound = max(bound, material)
             if bound is not None:
                 delivered = _decimal_or_none(deviation)
-                observed = _decimal_or_none(
-                    entry["observed_deviation"]
-                )
                 sign_flip = (
                     delivered is not None
                     and observed not in (None, Decimal(0))
@@ -3610,9 +3843,10 @@ def warning_acknowledgement_matcher(
 def raise_acknowledgement_ceiling(
     db_path, ack_id, dataset_id, user_id, ceiling, now=None
 ):
-    """Raise one active acknowledgement's growth ceiling. Owner
-    only. Returns (True, None) or (False, plain_error). The raise
-    is audit-logged with counts only."""
+    """Raise one active acknowledgement's growth ceiling, or set
+    one explicitly on a legacy acknowledgement before its
+    backfill delivery. Owner only. Returns (True, None) or
+    (False, plain_error). Audit-logged with counts only."""
     if (
         not isinstance(ceiling, int)
         or isinstance(ceiling, bool)
@@ -3639,11 +3873,7 @@ def raise_acknowledgement_ceiling(
         ):
             return False, "That acknowledgement is no longer active."
         current = ack["ceiling"]
-        if current is None:
-            return False, (
-                "That acknowledgement has no ceiling to raise."
-            )
-        if ceiling <= current:
+        if current is not None and ceiling <= current:
             return False, (
                 f"The ceiling is already {current:,}. Enter a "
                 "larger number to raise it."
@@ -3699,21 +3929,40 @@ def raise_acknowledgement_deviation_bound(
         ):
             return False, "That acknowledgement is no longer active."
         current = _decimal_or_none(ack["deviation_bound"])
-        if current is None:
+        if current is None and ack["rule"] not in (
+            NUMERIC_AGGREGATE_RULES
+        ):
             return False, (
                 "That acknowledgement has no deviation bound to "
                 "raise."
             )
-        if parsed <= current:
+        if current is not None and parsed <= current:
             return False, (
                 f"The deviation bound is already "
                 f"{_decimal_text(current)}. Enter a larger number "
                 "to raise it."
             )
+        per_group = _parse_deviation_bounds_by_group(
+            ack["deviation_bounds_by_group"]
+        )
+        if per_group:
+            per_group = {
+                name: (observed, max(bound, parsed))
+                for name, (observed, bound) in per_group.items()
+            }
         conn.execute(
             "UPDATE warning_acknowledgements"
-            " SET deviation_bound = ? WHERE id = ?",
-            (_decimal_text(parsed), ack_id),
+            " SET deviation_bound = ?,"
+            "     deviation_bounds_by_group = ? WHERE id = ?",
+            (
+                _decimal_text(parsed),
+                (
+                    _deviation_bounds_by_group_text(per_group)
+                    if per_group
+                    else ack["deviation_bounds_by_group"]
+                ),
+                ack_id,
+            ),
         )
         _audit(
             conn,
@@ -3723,7 +3972,10 @@ def raise_acknowledgement_deviation_bound(
             row["workspace_id"],
             dataset_id,
             acknowledgement_id=ack_id,
-            previous_deviation_bound=_decimal_text(current),
+            previous_deviation_bound=(
+                _decimal_text(current)
+                if current is not None else None
+            ),
             deviation_bound=_decimal_text(parsed),
         )
         return True, None
@@ -3980,6 +4232,239 @@ def record_ack_matched_counts(db_path, matcher, run_id):
                 "  ORDER BY id DESC LIMIT ?)",
                 (ack_id, ack_id, ACK_MATCHED_HISTORY_KEEP),
             )
+
+
+def set_acknowledgement_materiality(
+    db_path, ack_id, dataset_id, user_id, percent, now=None
+):
+    """Set or clear (percent None or blank) one active numeric
+    aggregate acknowledgement's materiality percentage. Owner
+    only, audit-logged with the percentage the owner set.
+    Returns (True, None) or (False, plain_error)."""
+    parsed = None
+    if percent is not None and str(percent).strip() != "":
+        parsed = _decimal_or_none(percent)
+        if (
+            parsed is None
+            or parsed <= 0
+            or parsed > MAX_ACK_MATERIALITY_PERCENT
+        ):
+            return False, (
+                "The materiality percentage must be a number "
+                "above 0 and at most "
+                f"{_decimal_text(MAX_ACK_MATERIALITY_PERCENT)}, "
+                "or blank to clear it."
+            )
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        ack = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE id = ? AND dataset_id = ?",
+            (ack_id, dataset_id),
+        ).fetchone()
+        if ack is None or not _ack_is_active(
+            ack, row["current_contract_version_id"], now_iso
+        ):
+            return False, "That acknowledgement is no longer active."
+        if ack["rule"] not in NUMERIC_AGGREGATE_RULES:
+            return False, (
+                "A materiality percentage only applies to "
+                "numeric aggregate warnings (a sum, balance, "
+                "total band, or group sum)."
+            )
+        previous = ack["materiality_percent"]
+        conn.execute(
+            "UPDATE warning_acknowledgements"
+            " SET materiality_percent = ? WHERE id = ?",
+            (
+                _decimal_text(parsed)
+                if parsed is not None else None,
+                ack_id,
+            ),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_materiality_set",
+            "Warning acknowledgement materiality set",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            previous_materiality_percent=previous,
+            materiality_percent=(
+                _decimal_text(parsed)
+                if parsed is not None else None
+            ),
+        )
+        return True, None
+
+
+def backfill_legacy_acknowledgements(db_path, matcher, run_id):
+    """Record standard guards on legacy acknowledgements from
+    the delivery just saved.
+
+    The delivery itself was judged under the old unlimited
+    terms; from the next delivery the recorded ceiling and
+    deviation bound apply. Only fields still missing are
+    filled, so values the owner set explicitly beforehand are
+    kept. The update is conditional on the fields still being
+    missing, so concurrent deliveries backfill once. Returns
+    one dict per acknowledgement backfilled, for the owner
+    alert; the audit entry is written here, metadata only.
+    """
+    ack_info = getattr(matcher, "ack_info", None)
+    if not ack_info:
+        return []
+    backfilled = []
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for ack_id, info in ack_info.items():
+            if not info.get("legacy"):
+                continue
+            ack = conn.execute(
+                "SELECT a.*, d.user_id, d.workspace_id,"
+                " d.name AS dataset_name"
+                " FROM warning_acknowledgements a"
+                " JOIN datasets d ON d.id = a.dataset_id"
+                " WHERE a.id = ?",
+                (ack_id,),
+            ).fetchone()
+            if ack is None or ack["revoked_at"]:
+                continue
+            if ack["scope"] == "next_delivery":
+                # It ends with this delivery; recording guards
+                # for a next delivery that will never use it
+                # would only confuse the alert.
+                continue
+            numeric = ack["rule"] in NUMERIC_AGGREGATE_RULES
+            needs_volume = (
+                ack["ceiling"] is None
+                or ack["observed_count"] is None
+            )
+            needs_deviation = (
+                numeric and ack["deviation_bound"] is None
+            )
+            if not needs_volume and not needs_deviation:
+                continue
+            matched = info.get("matched", 0)
+            observed_count = (
+                matched
+                if ack["observed_count"] is None
+                else ack["observed_count"]
+            )
+            ceiling = (
+                ack_ceiling_for(matched)
+                if ack["ceiling"] is None
+                else ack["ceiling"]
+            )
+            observed_deviation = _decimal_or_none(
+                ack["observed_deviation"]
+            )
+            deviation_bound = _decimal_or_none(
+                ack["deviation_bound"]
+            )
+            bounds_by_group = ack["deviation_bounds_by_group"]
+            if needs_deviation:
+                deviations = info.get(
+                    "backfill_deviations", {}
+                )
+                numeric_deviations = [
+                    number for number in deviations.values()
+                    if number is not None
+                ]
+                observed_deviation = max(
+                    numeric_deviations, key=abs,
+                    default=Decimal(0),
+                )
+                deviation_bound = ack_deviation_bound_for(
+                    abs(observed_deviation)
+                )
+                if (
+                    ack["rule"] == "group_sum_equals"
+                    and ack["group_value"] is None
+                ):
+                    per_group = {
+                        name: (
+                            number
+                            if number is not None
+                            else Decimal(0),
+                            ack_deviation_bound_for(
+                                abs(
+                                    number
+                                    if number is not None
+                                    else Decimal(0)
+                                )
+                            ),
+                        )
+                        for name, number in deviations.items()
+                        if name is not None
+                    }
+                    bounds_by_group = (
+                        _deviation_bounds_by_group_text(per_group)
+                        if per_group else None
+                    )
+            cur = conn.execute(
+                "UPDATE warning_acknowledgements SET"
+                " observed_count = ?, ceiling = ?,"
+                " observed_deviation = ?, deviation_bound = ?,"
+                " deviation_bounds_by_group = ?,"
+                " backfilled_at = ?"
+                " WHERE id = ? AND revoked_at IS NULL"
+                " AND (ceiling IS NULL"
+                "      OR observed_count IS NULL"
+                "      OR (? AND deviation_bound IS NULL))",
+                (
+                    observed_count,
+                    ceiling,
+                    (
+                        _decimal_text(observed_deviation)
+                        if observed_deviation is not None
+                        else None
+                    ),
+                    (
+                        _decimal_text(deviation_bound)
+                        if deviation_bound is not None
+                        else None
+                    ),
+                    bounds_by_group,
+                    _utc_now(),
+                    ack_id,
+                    1 if numeric else 0,
+                ),
+            )
+            if cur.rowcount == 0:
+                continue
+            _audit(
+                conn,
+                "warning_acknowledgement_backfilled",
+                "Legacy warning acknowledgement guards recorded",
+                ack["user_id"],
+                ack["workspace_id"],
+                ack["dataset_id"],
+                acknowledgement_id=ack_id,
+                run_id=run_id,
+                observed_count=observed_count,
+                ceiling=ceiling,
+                deviation_bounded=deviation_bound is not None,
+            )
+            backfilled.append({
+                "id": ack_id,
+                "dataset_id": ack["dataset_id"],
+                "dataset_name": ack["dataset_name"],
+                "column_name": ack["column_name"],
+                "rule": ack["rule"],
+                "observed_count": observed_count,
+                "ceiling": ceiling,
+                "deviation_bound": (
+                    _decimal_text(deviation_bound)
+                    if deviation_bound is not None else None
+                ),
+            })
+    return backfilled
 
 
 def near_ceiling_acknowledgements(db_path, user_id, now=None):
@@ -4678,7 +5163,11 @@ def export_account(db_path, user_id):
                         for row in conn.execute(
                             "SELECT id, column_name, rule, value, note,"
                             " scope, expires_at, consumed_at,"
-                            " consumed_run_id, revoked_at, created_at"
+                            " consumed_run_id, revoked_at, created_at,"
+                            " observed_count, ceiling, group_value,"
+                            " observed_deviation, deviation_bound,"
+                            " deviation_bounds_by_group,"
+                            " materiality_percent, backfilled_at"
                             " FROM warning_acknowledgements"
                             " WHERE dataset_id = ? ORDER BY id DESC"
                             " LIMIT 100",
