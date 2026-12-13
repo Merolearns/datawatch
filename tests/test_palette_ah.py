@@ -73,6 +73,7 @@ def test_text_pairs_meet_aa():
         ("--button-ink", "--button-hover"),
         ("--button-ink", "--button-active"),
         ("--warn-ink", "--warn"),
+        ("--muted", "--surface"),
         ("--share-ink", "--share-bg"), ("--share-ink", "--share-surface"),
         ("--share-muted", "--share-bg"), ("--share-muted", "--share-surface"),
         ("--button", "--share-bg"), ("--button", "--share-surface"),
@@ -86,6 +87,7 @@ def test_text_pairs_meet_aa():
     ui = [
         ("--primary", "--bg"), ("--primary", "--surface"),
         ("--border", "--bg"), ("--info", "--surface"),
+        ("--border-control", "--bg"), ("--border-control", "--surface"),
     ]
     for fg, bg in ui:
         ratio = _contrast(tokens[fg], tokens[bg])
@@ -120,3 +122,31 @@ def test_primary_button_and_states_use_tokens():
         assert token in rule, selector
     assert "::selection" in CSS
     assert "scrollbar-color" in CSS
+
+
+def test_no_blue_tap_flash_and_keyboard_only_focus_ring():
+    # Mouse and touch: no tap highlight, no default outline.
+    assert CSS.count("-webkit-tap-highlight-color: transparent") >= 2
+    for selector in ["a", "button", "input", "select", "summary"]:
+        assert f"{selector}:focus:not(:focus-visible)" in CSS
+    # Keyboard: designed ring in brand primary on every tappable.
+    ring = re.search(
+        r"a:focus-visible,(.*?)outline: 2px solid var\(--primary\);",
+        CSS, re.S,
+    ).group(1)
+    for selector in ["button", "input", "select", "textarea", "summary",
+                     ".btn", "a.card", ".tag-chip"]:
+        assert f"{selector}:focus-visible" in ring
+    assert "outline-offset: 2px" in CSS
+
+
+def test_reduced_motion_support():
+    reduce_block = re.search(
+        r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}",
+        CSS, re.S,
+    ).group(1)
+    assert "transition-duration: 0.01ms !important" in reduce_block
+    assert "animation-duration: 0.01ms !important" in reduce_block
+    assert "scroll-behavior: auto !important" in reduce_block
+    # Smooth active states only when motion is welcome.
+    assert "@media (prefers-reduced-motion: no-preference)" in CSS
