@@ -145,7 +145,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   excess is attributed to the acknowledgements that grew, not
   to whichever validated last. Each excess warning carries
   exactly one reason (ceiling, then deviation, then aggregate
-  cap) and counts once as an ordinary warning. Acknowledging
+  cap, then aggregate deviation cap) and counts once as an
+  ordinary warning. Total acknowledged absolute deviation per
+  delivery is likewise capped per dataset: owner-set, or
+  derived as four fifths of the deviation bounds in force
+  across several acknowledgements, with a whole-rule
+  group-sum acknowledgement contributing the sum of its
+  per-group bounds and a single acknowledgement keeping its
+  own bound, and no cap derives while a materiality
+  percentage widens a bound by the expected total. Past the
+  cap the largest credited deviations
+  count again first, disclosed on the run, share, and digest
+  pages and in API responses. Acknowledging
   a numeric aggregate warning (sum, balance, total band, group
   sum) also records the deviation accepted; a later deviation
   past the greater of twice that or that plus one unit counts
@@ -164,6 +175,24 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   before these guards record them from the next delivery,
   judged under the old unlimited terms, with an owner alert
   and audit entry; explicit owner-set limits are kept.
+  Recorded limits stay provisional for 14 days: the dataset
+  page shows them with confirm, adjust (adjusting may raise
+  or lower a limit learned from an anomalous delivery, and
+  never raises a per-group bound), and
+  roll-back-to-unlimited actions, all audit-logged, excess
+  warnings in the meantime say the limits are provisional,
+  a reminder alerts 3 days before the date, and silence
+  auto-confirms with an alert. A rollback is an explicit
+  choice of unlimited, so later deliveries do not re-record
+  what the owner rejected; on a scheduled-only dataset the
+  forced-review deadline below still applies. A legacy
+  acknowledgement on a scheduled-only dataset (enabled
+  schedule, no source URL, so only scheduled re-checks of
+  the stored file run) gets a review deadline 30 days out,
+  an alert when it is set, a warning 7 days before, and
+  then pauses on scheduled re-checks, warnings resurfacing,
+  until the owner sets explicit limits or a real delivery
+  backfills it.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -664,7 +693,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1310 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1326 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

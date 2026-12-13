@@ -2580,6 +2580,19 @@ def violation_metadata(result):
     metadata["acknowledgement_aggregate_cap"] = result.get(
         "acknowledgement_aggregate_cap"
     )
+    metadata[
+        "acknowledgement_aggregate_deviation_excess_warnings"
+    ] = result.get(
+        "acknowledgement_aggregate_deviation_excess_warnings", 0
+    )
+    metadata["acknowledgement_aggregate_deviation_cap"] = (
+        result.get("acknowledgement_aggregate_deviation_cap")
+    )
+    metadata["acknowledgement_provisional_excess_warnings"] = (
+        result.get(
+            "acknowledgement_provisional_excess_warnings", 0
+        )
+    )
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
         metadata["violations_truncated"] = result.get(
@@ -3807,6 +3820,7 @@ def _excess_detail(matcher):
                 "excess": excess,
                 "reasons": info.get("excess_reasons", {}),
                 "deviation_bound": info.get("deviation_bound"),
+                "provisional": bool(info.get("provisional")),
             }
         )
     detail.sort(key=lambda item: -item["excess"])
@@ -4177,6 +4191,24 @@ def validate(
         "acknowledgement_aggregate_cap": getattr(
             acknowledged, "aggregate_cap", None
         ) if counts is None else None,
+        # Subset held back by the dataset cap on total
+        # acknowledged absolute deviation, the cap that
+        # applied, and the subset whose limits are still
+        # provisional recorded guards.
+        "acknowledgement_aggregate_deviation_excess_warnings": (
+            getattr(
+                acknowledged,
+                "aggregate_deviation_excess",
+                0,
+            )
+            if counts is None else 0
+        ),
+        "acknowledgement_aggregate_deviation_cap": getattr(
+            acknowledged, "aggregate_deviation_cap", None
+        ) if counts is None else None,
+        "acknowledgement_provisional_excess_warnings": getattr(
+            acknowledged, "provisional_excess", 0
+        ) if counts is None else 0,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

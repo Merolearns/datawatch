@@ -283,7 +283,7 @@
 {% set ack_run_id, ack_groups, ack_truncated = warning_groups %}
 {% if ack_groups or warning_acknowledgements %}
 <h2 id="warning-acknowledgements">Warning acknowledgements</h2>
-<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again. A whole-rule group-sum acknowledgement bounds each observed group by its own deviation; a group never observed gets a floor bound of one unit only. You can also set a materiality percentage of the expected total; whichever bound is larger applies. Acknowledgements made before these guards have no limit yet: the next newly delivered file passes without a growth or deviation check and is used to record the limits, and you are alerted with the recorded numbers. Scheduled re-checks do not record limits. Set explicit limits below before that delivery to choose your own instead of learning them from it.</p>
+<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again. A whole-rule group-sum acknowledgement bounds each observed group by its own deviation; a group never observed gets a floor bound of one unit only. You can also set a materiality percentage of the expected total; whichever bound is larger applies. Acknowledgements made before these guards have no limit yet: the next newly delivered file passes without a growth or deviation check and is used to record the limits, and you are alerted with the recorded numbers. Scheduled re-checks do not record limits. Set explicit limits below before that delivery to choose your own instead of learning them from it. Recorded limits stay provisional for 14 days: confirm them, adjust them, or roll back to unlimited below; silence auto-confirms with an alert, and excess warnings in the meantime say the limits are provisional. A legacy acknowledgement on a scheduled-only dataset (enabled schedule, no source URL) instead gets a review deadline 30 days out, a warning 7 days before, and then pauses on scheduled re-checks until you set explicit limits or deliver a real file. Total acknowledged absolute deviation per delivery is also capped for the whole dataset, so many deviation bounds cannot multiply into unbounded accepted deviation; the largest deviations count again first.</p>
 {% if ack_groups %}
 <h3>Warnings on the latest run</h3>
 {% if ack_truncated %}<p class="muted small">The latest run stored a capped violation list, so these groups may be partial.</p>{% endif %}
@@ -350,7 +350,14 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Dataset aggregate cap <input type="number" name="aggregate_cap" min="1" max="100000000" step="1" value="{{ ack_cap.owner_cap if ack_cap.owner_cap is not none else '' }}" placeholder="derived default" aria-label="Dataset acknowledgement aggregate cap"></label>
   <button type="submit" class="btn btn-small">Set cap</button>
-  <span class="muted small">applies from the next delivery; leave blank for the derived default</span>
+  <span class="muted small">applies from the next delivery; leave blank for the derived default, which is not the same as no cap</span>
+</form>
+<p class="muted small">Dataset aggregate deviation cap: {% if ack_cap.effective_deviation_cap is not none %}<strong>{{ ack_cap.effective_deviation_cap }}</strong> total acknowledged absolute deviation per delivery{% if ack_cap.owner_deviation_cap is not none %} (set by you){% else %} (derived default: the deviation bounds in force plus headroom of one unit or a quarter of their total, whichever is larger; a single acknowledgement keeps its own bound, and no cap derives while a legacy numeric acknowledgement has no bound){% endif %}{% else %}none derived, because no numeric aggregate acknowledgement with a deviation bound is in force; set one below to bound the total, legacy included{% endif %}. Warnings past it count as unacknowledged for that run, largest deviations first.</p>
+<form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/aggregate-deviation-cap" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Dataset aggregate deviation cap <input type="number" name="aggregate_deviation_cap" min="0" step="any" value="{{ ack_cap.owner_deviation_cap if ack_cap.owner_deviation_cap is not none else '' }}" placeholder="derived default" aria-label="Dataset acknowledgement aggregate deviation cap"></label>
+  <button type="submit" class="btn btn-small">Set deviation cap</button>
+  <span class="muted small">applies from the next delivery; leave blank for the derived default, which is not the same as no cap</span>
 </form>{% endif %}
 <ul>
   {% for ack in warning_acknowledgements %}
@@ -365,11 +372,32 @@
     {% if ack.deviation_bounds_by_group %}&middot; per-group deviation bounds recorded{% endif %}
     {% if ack.materiality_percent is not none %}&middot; materiality {{ ack.materiality_percent }}% of expected (the more forgiving bound applies){% endif %}
     {% if ack.backfilled_at %}&middot; guards recorded from a later delivery{% endif %}
+    {% if ack.provisional %}&middot; <span class="badge">provisional limits, confirm by {{ ack.backfill_provisional_until[:10] }}</span> learned from one delivery that was not checked against any limit; if that file was not normal, adjust or roll back below, or they auto-confirm on that date{% endif %}
+    {% if ack.review_deadline_at and ack.legacy and not ack.backfill_declined_at %}&middot; <span class="badge">{% if ack.review_paused %}paused since {{ ack.review_deadline_at[:10] }}: known warnings warn again on scheduled re-checks{% else %}review deadline {{ ack.review_deadline_at[:10] }}, then known warnings warn again on scheduled re-checks{% endif %}</span> set explicit limits below or deliver a real file to resume{% endif %}
+    {% if ack.backfill_declined_at %}&middot; recorded limits rolled back by you; unlimited by your choice{% endif %}
     {% if ack.last_matched_count is not none %}&middot; latest run matched {{ ack.last_matched_count }}{% if ack.ceiling is not none and ack.last_matched_count > ack.ceiling %} <span class="badge">past ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% elif ack.near_ceiling %} <span class="badge">near ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% endif %}{% endif %}
     {% if ack.matched_trend %}&middot; matched last deliveries: {{ ack.matched_trend|join(', ') }}{% if ack.ceiling is not none %} of {{ ack.ceiling }} ceiling{% endif %}{% endif %}
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
     {% if ack.note %}&middot; {{ ack.note }}{% endif %}
     {% if ack.active %}
+    {% if ack.provisional %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/backfill-confirm" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">Confirm recorded limits</button>
+    </form>
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/backfill-adjust" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Adjust ceiling to <input type="number" name="ceiling" min="1" max="1000000" step="1" value="{{ ack.ceiling if ack.ceiling is not none else '' }}" aria-label="Adjusted acknowledgement ceiling"></label>
+      {% if ack.rule in ['sum_equals', 'balance', 'total_band', 'group_sum_equals'] %}<label>Adjust deviation bound to <input type="number" name="deviation_bound" min="0" step="any" value="{{ ack.deviation_bound if ack.deviation_bound is not none else '' }}" aria-label="Adjusted acknowledgement deviation bound"></label>{% endif %}
+      <button type="submit" class="btn btn-small">Adjust and confirm</button>
+      <span class="muted small">adjusting may raise or lower a limit recorded from an anomalous delivery; observed {{ ack.observed_count }} when recorded</span>
+    </form>
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/backfill-rollback" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">Roll back to unlimited</button>
+      <span class="muted small">this removes the recorded limits permanently until you set your own; later deliveries will not re-record limits you rejected</span>
+    </form>
+    {% endif %}
     {% if ack.scope == 'days_30' %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/renew" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

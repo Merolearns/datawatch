@@ -539,6 +539,18 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         "acknowledgement_aggregate_cap": result.get(
             "acknowledgement_aggregate_cap"
         ),
+        "acknowledgement_aggregate_deviation_excess_warnings": (
+            result.get(
+                "acknowledgement_aggregate_deviation_excess_warnings",
+                0,
+            )
+        ),
+        "acknowledgement_aggregate_deviation_cap": result.get(
+            "acknowledgement_aggregate_deviation_cap"
+        ),
+        "acknowledgement_provisional_excess_warnings": result.get(
+            "acknowledgement_provisional_excess_warnings", 0
+        ),
         "total_rows": result["total_rows"],
         "checks_run": result["checks_run"],
         "violations_summary": result["violations_summary"],

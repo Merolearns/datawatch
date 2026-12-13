@@ -2229,6 +2229,23 @@ def create_app(db_path=None):
             "observed_total": sum(
                 a["observed_count"] or 0 for a in active_acks
             ),
+            "owner_deviation_cap": dataset.get(
+                "ack_aggregate_deviation_cap"
+            ),
+            "effective_deviation_cap": (
+                store._decimal_text(
+                    store.ack_aggregate_deviation_cap_for(
+                        dataset.get(
+                            "ack_aggregate_deviation_cap"
+                        ),
+                        active_acks,
+                    )
+                )
+                if store.ack_aggregate_deviation_cap_for(
+                    dataset.get("ack_aggregate_deviation_cap"),
+                    active_acks,
+                ) is not None else None
+            ),
         }
         return render_template(
             "dataset.html",
@@ -2797,6 +2814,109 @@ def create_app(db_path=None):
             + "#warning-acknowledgements"
         )
 
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/aggregate-deviation-cap",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_set_ack_aggregate_deviation_cap(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        raw = request.form.get(
+            "aggregate_deviation_cap", ""
+        ).strip()
+        _ok, error = store.set_ack_aggregate_deviation_cap(
+            db_path, dataset_id, session["user_id"],
+            raw if raw else None,
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    def _ack_provisional_action(dataset_id, ack_id, action):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        if action == "confirm":
+            _ok, error = (
+                store.confirm_backfill_acknowledgement(
+                    db_path, ack_id, dataset_id,
+                    session["user_id"],
+                )
+            )
+        elif action == "rollback":
+            _ok, error = (
+                store.rollback_backfill_acknowledgement(
+                    db_path, ack_id, dataset_id,
+                    session["user_id"],
+                )
+            )
+        else:
+            ceiling_raw = request.form.get(
+                "ceiling", ""
+            ).strip()
+            bound_raw = request.form.get(
+                "deviation_bound", ""
+            ).strip()
+            try:
+                ceiling = (
+                    int(ceiling_raw) if ceiling_raw else None
+                )
+            except ValueError:
+                ceiling = -1
+            _ok, error = (
+                store.adjust_backfill_acknowledgement(
+                    db_path, ack_id, dataset_id,
+                    session["user_id"],
+                    ceiling=ceiling,
+                    deviation_bound=bound_raw or None,
+                )
+            )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/backfill-confirm",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_confirm_backfill(dataset_id, ack_id):
+        return _ack_provisional_action(
+            dataset_id, ack_id, "confirm"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/backfill-adjust",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_adjust_backfill(dataset_id, ack_id):
+        return _ack_provisional_action(
+            dataset_id, ack_id, "adjust"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/backfill-rollback",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_rollback_backfill(dataset_id, ack_id):
+        return _ack_provisional_action(
+            dataset_id, ack_id, "rollback"
+        )
+
     @app.route("/digest")
     @login_required
     def weekly_digest():
@@ -2912,6 +3032,12 @@ def create_app(db_path=None):
                 "acknowledgement_deviation_excess_warnings": (
                     summary.get(
                         "acknowledgement_deviation_excess_warnings", 0
+                    )
+                ),
+                "acknowledgement_aggregate_deviation_excess_warnings": (
+                    summary.get(
+                        "acknowledgement_aggregate_deviation_excess_warnings",
+                        0,
                     )
                 ),
                 "total_rows": summary["total_rows"],

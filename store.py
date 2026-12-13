@@ -226,6 +226,18 @@ def init_db(db_path) -> None:
         _add_column_if_missing(
             conn, "datasets", "ack_aggregate_cap", "INTEGER"
         )
+        # Owner-set dataset cap on total acknowledged absolute
+        # deviation per delivery, exact decimal text; NULL
+        # derives a default (see
+        # ack_aggregate_deviation_cap_for).
+        _add_column_if_missing(
+            conn, "datasets", "ack_aggregate_deviation_cap", "TEXT"
+        )
+        _add_column_if_missing(
+            conn, "runs",
+            "acknowledgement_aggregate_deviation_excess_warnings",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
         _init_warning_acknowledgements(conn)
         _init_group_rename_lifecycle(conn)
         _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
@@ -828,7 +840,8 @@ def get_dataset(db_path, dataset_id):
             "SELECT d.id, d.user_id, d.name, d.contract_json, d.created_at,"
             " d.pattern_blocked, d.workspace_id, d.current_contract_version_id,"
             " v.version_no AS current_contract_version_no,"
-            " d.retention_max_runs, d.retention_days, d.ack_aggregate_cap"
+            " d.retention_max_runs, d.retention_days, d.ack_aggregate_cap,"
+            " d.ack_aggregate_deviation_cap"
             " FROM datasets d"
             " LEFT JOIN contract_versions v ON v.id = d.current_contract_version_id"
             " WHERE d.id = ?",
@@ -915,6 +928,9 @@ def save_run(
     deviation_excess = result.get(
         "acknowledgement_deviation_excess_warnings", 0
     )
+    aggregate_deviation_excess = result.get(
+        "acknowledgement_aggregate_deviation_excess_warnings", 0
+    )
     metadata = engine.violation_metadata(result)
     if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
         metadata["violations_truncated"] = True
@@ -933,8 +949,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, acknowledgement_aggregate_excess_warnings, acknowledgement_deviation_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, acknowledgement_aggregate_excess_warnings, acknowledgement_deviation_excess_warnings, acknowledgement_aggregate_deviation_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -946,6 +962,7 @@ def save_run(
                 excess_warnings,
                 aggregate_excess,
                 deviation_excess,
+                aggregate_deviation_excess,
                 result["total_rows"],
                 result["checks_run"],
                 json.dumps(result["column_stats"]),
@@ -1027,6 +1044,7 @@ def get_run(db_path, run_id):
                    r.acknowledged_warnings, r.acknowledgement_excess_warnings,
                    r.acknowledgement_aggregate_excess_warnings,
                    r.acknowledgement_deviation_excess_warnings,
+                   r.acknowledgement_aggregate_deviation_excess_warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
                    r.content_hash, r.duplicate_of_run_id, r.column_sources_json, r.source_info,
@@ -1371,6 +1389,10 @@ def digest_rows(db_path, user_id, since_iso):
                     r.acknowledgement_deviation_excess_warnings), 0)
                  FROM runs r WHERE {delivery})
                     AS acknowledgement_deviation_excess_total,
+                (SELECT COALESCE(SUM(
+                    r.acknowledgement_aggregate_deviation_excess_warnings), 0)
+                 FROM runs r WHERE {delivery})
+                    AS acknowledgement_aggregate_deviation_excess_total,
                 (SELECT COUNT(*) FROM alerts a
                  WHERE a.dataset_id = d.id AND a.created_at > ?)
                     AS alerts_fired,
@@ -1383,7 +1405,7 @@ def digest_rows(db_path, user_id, since_iso):
             FROM datasets d
             WHERE d.user_id = ?
             """,
-            (since_iso,) * 12 + (user_id,),
+            (since_iso,) * 13 + (user_id,),
         ).fetchall()
         result = []
         for row in rows:
@@ -1484,7 +1506,8 @@ def acknowledge_alert(db_path, alert_id, user_id) -> bool:
 def _owned_dataset(conn, dataset_id, user_id):
     return conn.execute(
         "SELECT id, user_id, name, contract_json, workspace_id,"
-        " current_contract_version_id, pattern_blocked, ack_aggregate_cap"
+        " current_contract_version_id, pattern_blocked, ack_aggregate_cap,"
+        " ack_aggregate_deviation_cap"
         " FROM datasets"
         " WHERE id = ? AND user_id = ?",
         (dataset_id, user_id),
@@ -2689,6 +2712,22 @@ MAX_ACK_MATERIALITY_PERCENT = Decimal("1000")
 # page shows the last five deliveries as plain numbers.
 ACK_MATCHED_HISTORY_KEEP = 50
 ACK_MATCHED_TREND_SHOW = 5
+# Provisional backfill: guards recorded from a delivery stay
+# provisional for this many days. The owner can confirm them,
+# adjust them to explicit values, or roll back to unlimited;
+# silence auto-confirms with an alert, so a limit learned from
+# one anomalous file is never the final word without a chance
+# to object.
+ACK_BACKFILL_PROVISIONAL_DAYS = 14
+# Forced review: a legacy acknowledgement on a scheduled-only
+# dataset (enabled schedule, no source URL, so only scheduled
+# re-checks of the stored file run) never meets a real
+# delivery to backfill from. It gets a review deadline this
+# many days out, a warning this many days before, and pauses
+# at the deadline until the owner sets explicit limits or a
+# real delivery backfills it.
+ACK_REVIEW_DEADLINE_DAYS = 30
+ACK_REVIEW_WARNING_DAYS = 7
 
 
 def ack_near_ceiling(ack):
@@ -2798,6 +2837,98 @@ def ack_aggregate_cap_for(owner_cap, acknowledgements):
     if len(acknowledgements) == 1:
         derived = max(derived, acknowledgements[0]["ceiling"])
     return derived
+
+
+def ack_is_legacy(ack):
+    """True while an acknowledgement still lacks a guard it
+    should carry: no ceiling or observed volume, or a numeric
+    aggregate rule with no deviation bound. A rolled-back
+    acknowledgement is legacy by the owner's explicit choice
+    and is excluded by callers that would re-record guards."""
+    return (
+        ack.get("ceiling") is None
+        or ack.get("observed_count") is None
+        or (
+            ack.get("rule") in NUMERIC_AGGREGATE_RULES
+            and ack.get("deviation_bound") is None
+        )
+    )
+
+
+def ack_review_paused(ack, now_iso):
+    """True when a forced-review deadline has passed and the
+    acknowledgement is still legacy: it pauses on scheduled
+    re-checks until explicit limits or a real delivery."""
+    deadline = ack.get("review_deadline_at")
+    return bool(
+        deadline
+        and deadline <= now_iso
+        and ack_is_legacy(ack)
+    )
+
+
+def ack_aggregate_deviation_cap_for(owner_cap, acknowledgements):
+    """Effective dataset cap on total acknowledged absolute
+    deviation in one delivery, as a Decimal or None.
+
+    An owner-set cap wins and bounds every numeric aggregate
+    acknowledgement, legacy ones included. Unset, the cap
+    derives from the deviation bounds in force: four fifths
+    of their total across several acknowledgements, so the
+    total budget is below the sum of individual maxima and
+    the cap can actually bind when every acknowledgement is
+    near its bound at once. A
+    whole-rule group-sum acknowledgement contributes the sum
+    of its per-group bounds. One acknowledgement keeps its own
+    bound. None means no cap applies: no numeric aggregate
+    acknowledgement is in force, or one predates the deviation
+    guard, so a derived cap never silently bounds a legacy
+    acknowledgement promised unlimited.
+    """
+    parsed_owner = _decimal_or_none(owner_cap)
+    if parsed_owner is not None:
+        return parsed_owner
+    numeric = [
+        ack for ack in acknowledgements
+        if ack.get("rule") in NUMERIC_AGGREGATE_RULES
+    ]
+    if not numeric:
+        return None
+    if any(
+        _decimal_or_none(ack.get("deviation_bound")) is None
+        for ack in numeric
+    ):
+        return None
+    if any(
+        _decimal_or_none(ack.get("materiality_percent"))
+        is not None
+        for ack in numeric
+    ):
+        # A materiality percentage widens a bound by the
+        # expected total, which varies per delivery, so no
+        # fixed derived cap can honor it; bounding that set
+        # takes an owner-set cap.
+        return None
+    total = Decimal(0)
+    for ack in numeric:
+        per_group = _parse_deviation_bounds_by_group(
+            ack.get("deviation_bounds_by_group")
+        )
+        if per_group:
+            total += sum(
+                (bound for _observed, bound in per_group.values()),
+                Decimal(0),
+            )
+        else:
+            total += _decimal_or_none(ack["deviation_bound"])
+    if len(numeric) == 1:
+        # One acknowledgement keeps its own bound (or the sum
+        # of its per-group bounds); the aggregate budget only
+        # shares across several acknowledgements.
+        return total
+    with localcontext() as context:
+        context.prec = 60
+        return total * Decimal(4) / Decimal(5)
 _ACK_RULE_TO_SEVERITY_KIND = {
     "required": "required",
     "type": "type",
@@ -2898,6 +3029,26 @@ def _init_warning_acknowledgements(conn) -> None:
     _add_column_if_missing(
         conn, "warning_acknowledgements", "backfilled_at", "TEXT"
     )
+    # Provisional backfill lifecycle: recorded guards are
+    # provisional until backfill_provisional_until; confirming
+    # or adjusting stamps backfill_confirmed_at, rolling back
+    # stamps backfill_declined_at and restores unlimited terms
+    # by the owner's explicit choice, so later deliveries do
+    # not silently re-record what the owner rejected.
+    for column in (
+        "backfill_provisional_until",
+        "backfill_confirmed_at",
+        "backfill_declined_at",
+        # Forced-review deadline for legacy acknowledgements
+        # on scheduled-only datasets, with one-shot alert
+        # markers for the warning and the pause.
+        "review_deadline_at",
+        "review_warned_at",
+        "review_paused_alerted_at",
+    ):
+        _add_column_if_missing(
+            conn, "warning_acknowledgements", column, "TEXT"
+        )
     # Matched volume per delivery, for the near-ceiling trend.
     conn.executescript(
         """
@@ -3458,6 +3609,16 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
         entry["near_ceiling"] = bool(
             entry["active"] and ack_near_ceiling(entry)
         )
+        entry["provisional"] = bool(
+            entry["active"]
+            and entry.get("backfill_provisional_until")
+            and entry["backfill_provisional_until"] > now_iso
+        )
+        entry["review_paused"] = bool(
+            entry["active"]
+            and ack_review_paused(entry, now_iso)
+        )
+        entry["legacy"] = ack_is_legacy(entry)
         # Last deliveries matched volume, oldest first, as plain
         # numbers. Acknowledgements from before the history fall
         # back to their latest matched count alone.
@@ -3498,11 +3659,22 @@ def revoke_warning_acknowledgement(db_path, ack_id, dataset_id, user_id):
 
 
 def active_warning_acknowledgements(
-    db_path, dataset_id, contract_version_id, now=None
+    db_path, dataset_id, contract_version_id, now=None,
+    source=None,
 ):
     """Acknowledgements in force for a run pinned to this contract
     version: not revoked, not consumed, not expired, and made under
-    the same contract version (a contract change reactivates)."""
+    the same contract version (a contract change reactivates).
+
+    A legacy acknowledgement past its forced-review deadline
+    pauses: scheduled re-checks no longer apply it, so those
+    warnings resurface. A real delivery (manual, API, or URL
+    fetch) still applies it under the old unlimited terms and
+    backfills the standard guards, which is one of the two
+    ways out of the pause; setting explicit limits is the
+    other. Provisional backfilled guards are flagged on the
+    entry so excess wording can say the limits are
+    provisional."""
     now_iso = (now or datetime.now(timezone.utc)).isoformat()
     with _connect(db_path) as conn:
         rows = conn.execute(
@@ -3511,15 +3683,26 @@ def active_warning_acknowledgements(
             " AND consumed_at IS NULL ORDER BY id",
             (dataset_id,),
         ).fetchall()
-    return [
-        dict(row)
-        for row in rows
-        if _ack_is_active(row, contract_version_id, now_iso)
-    ]
+    result = []
+    for row in rows:
+        if not _ack_is_active(row, contract_version_id, now_iso):
+            continue
+        entry = dict(row)
+        entry["provisional"] = bool(
+            entry.get("backfill_provisional_until")
+            and entry["backfill_provisional_until"] > now_iso
+        )
+        if ack_review_paused(entry, now_iso) and source not in (
+            "manual", "api", "url",
+        ):
+            continue
+        result.append(entry)
+    return result
 
 
 def warning_acknowledgement_matcher(
-    acknowledgements, aggregate_cap=None
+    acknowledgements, aggregate_cap=None,
+    aggregate_deviation_cap=None,
 ):
     """Engine matcher (column, rule, value, group, group_by) ->
     bool. A value-specific acknowledgement matches only that exact
@@ -3550,9 +3733,17 @@ def warning_acknowledgement_matcher(
     to growth past reviewed volume, so excess is attributed to
     the acknowledgements that grew, independent of row or rule
     order. Each excess warning carries exactly one reason:
-    ceiling, then deviation, then aggregate cap, in that
-    precedence. Per-acknowledgement reasons land on
-    ack_info[id]["excess_reasons"].
+    ceiling, then deviation, then aggregate cap, then the
+    aggregate deviation cap, in that precedence.
+    Per-acknowledgement reasons land on
+    ack_info[id]["excess_reasons"]. The aggregate deviation
+    cap bounds total acknowledged absolute deviation across
+    numeric aggregate acknowledgements; finalize() demotes
+    the largest credited deviations first, so attribution does
+    not depend on validation order. Excess from an
+    acknowledgement whose backfilled guards are still
+    provisional is tallied apart, so alert and run wording can
+    say the limits are provisional.
 
     A whole-rule group-sum acknowledgement with per-group
     bounds judges each group against its own bound; a group
@@ -3603,6 +3794,7 @@ def warning_acknowledgement_matcher(
                 )
             ),
             "backfill_deviations": {},
+            "provisional": bool(ack.get("provisional")),
             "matched": 0,
             "excess_reasons": {},
         }
@@ -3616,6 +3808,9 @@ def warning_acknowledgement_matcher(
 
     credited_keys = {}
     aggregate_excess_keys = {}
+    # Absolute deviation per candidate key, for the aggregate
+    # deviation cap finalize pass.
+    deviation_by_key = {}
 
     def _excess(entry, reason, key=None):
         matches.excess += 1
@@ -3624,6 +3819,8 @@ def warning_acknowledgement_matcher(
         )
         reasons = entry["excess_reasons"]
         reasons[reason] = reasons.get(reason, 0) + 1
+        if entry.get("provisional"):
+            matches.provisional_excess += 1
         if reason == "aggregate_cap":
             matches.aggregate_excess += 1
             if key is not None:
@@ -3632,6 +3829,8 @@ def warning_acknowledgement_matcher(
                 ).append(key)
         elif reason == "deviation":
             matches.deviation_excess += 1
+        elif reason == "aggregate_deviation_cap":
+            matches.aggregate_deviation_excess += 1
         return False
 
     def matches(
@@ -3723,13 +3922,21 @@ def warning_acknowledgement_matcher(
                 ):
                     return _excess(entry, "deviation")
             key = (column, rule, group, group_by, row)
+            delivered_abs = _decimal_or_none(deviation)
+            if delivered_abs is not None:
+                deviation_by_key.setdefault(key, []).append(
+                    (entry["id"], abs(delivered_abs))
+                )
             if (
                 aggregate_cap is not None
                 and matches.acknowledged_total >= aggregate_cap
             ):
                 return _excess(entry, "aggregate_cap", key)
             matches.acknowledged_total += 1
-            if aggregate_cap is not None:
+            if (
+                aggregate_cap is not None
+                or aggregate_deviation_cap is not None
+            ):
                 credited_keys.setdefault(entry["id"], []).append(
                     key
                 )
@@ -3737,95 +3944,190 @@ def warning_acknowledgement_matcher(
         return False
 
     def finalize():
-        """Reassign aggregate-cap credit fairly; return
-        (demoted_keys, promoted_keys) for the engine counts.
-        Idempotent: a second call moves nothing."""
-        if aggregate_cap is None or matches._finalized:
+        """Reassign aggregate-cap credit fairly, then enforce
+        the aggregate deviation cap; return (demoted_keys,
+        promoted_keys) for the engine counts. Idempotent: a
+        second call moves nothing."""
+        if matches._finalized:
+            return [], []
+        if aggregate_cap is None and (
+            aggregate_deviation_cap is None
+        ):
             return [], []
         matches._finalized = True
-        candidates = {}
-        for ack_id, entry in ack_info.items():
-            credited = len(credited_keys.get(ack_id, ()))
-            excess = len(aggregate_excess_keys.get(ack_id, ()))
-            if credited or excess:
-                candidates[ack_id] = credited + excess
-        if sum(candidates.values()) <= aggregate_cap:
-            return [], []
-        reserves = {}
-        for ack_id, total in candidates.items():
-            observed = ack_info[ack_id]["observed_count"]
-            reserves[ack_id] = (
-                total if observed is None
-                else min(total, observed)
-            )
-
-        def split(amount, weights):
-            total_weight = sum(weights.values())
-            if amount <= 0 or total_weight <= 0:
-                return {ack_id: 0 for ack_id in weights}
-            shares = {}
-            remainders = []
-            for ack_id, weight in weights.items():
-                exact = amount * weight
-                shares[ack_id] = exact // total_weight
-                remainders.append(
-                    (exact % total_weight, ack_id)
-                )
-            leftover = amount - sum(shares.values())
-            for _remainder, ack_id in sorted(
-                remainders, reverse=True
-            )[:leftover]:
-                shares[ack_id] += 1
-            return shares
-
-        if sum(reserves.values()) <= aggregate_cap:
-            growth = {
-                ack_id: candidates[ack_id] - reserves[ack_id]
-                for ack_id in candidates
-            }
-            extra = split(
-                aggregate_cap - sum(reserves.values()), growth
-            )
-            quotas = {
-                ack_id: reserves[ack_id] + extra[ack_id]
-                for ack_id in candidates
-            }
-        else:
-            quotas = split(aggregate_cap, reserves)
         demoted = []
         promoted = []
-        for ack_id, quota in quotas.items():
-            credited = credited_keys.get(ack_id, [])
-            excess_keys = aggregate_excess_keys.get(ack_id, [])
+
+        def tally(ack_id, reason, delta):
             entry = ack_info[ack_id]
-            if len(credited) > quota:
-                move = credited[quota:]
-                demoted.extend(move)
-                entry["excess_reasons"]["aggregate_cap"] = (
-                    entry["excess_reasons"].get(
-                        "aggregate_cap", 0
+            reasons = entry["excess_reasons"]
+            reasons[reason] = reasons.get(reason, 0) + delta
+            if not reasons[reason]:
+                del reasons[reason]
+            matches.excess += delta
+            if reason == "aggregate_cap":
+                matches.aggregate_excess += delta
+            elif reason == "aggregate_deviation_cap":
+                matches.aggregate_deviation_excess += delta
+            if entry.get("provisional"):
+                matches.provisional_excess += delta
+            matches.excess_by_ack[ack_id] = (
+                matches.excess_by_ack.get(ack_id, 0) + delta
+            )
+            if not matches.excess_by_ack[ack_id]:
+                del matches.excess_by_ack[ack_id]
+
+        if aggregate_cap is not None:
+            candidates = {}
+            for ack_id in ack_info:
+                credited = len(credited_keys.get(ack_id, ()))
+                excess = len(
+                    aggregate_excess_keys.get(ack_id, ())
+                )
+                if credited or excess:
+                    candidates[ack_id] = credited + excess
+            if sum(candidates.values()) > aggregate_cap:
+                reserves = {}
+                for ack_id, total in candidates.items():
+                    observed = ack_info[ack_id]["observed_count"]
+                    reserves[ack_id] = (
+                        total if observed is None
+                        else min(total, observed)
                     )
-                    + len(move)
+
+                def split(amount, weights):
+                    total_weight = sum(weights.values())
+                    if amount <= 0 or total_weight <= 0:
+                        return {ack_id: 0 for ack_id in weights}
+                    shares = {}
+                    remainders = []
+                    for ack_id, weight in weights.items():
+                        exact = amount * weight
+                        shares[ack_id] = exact // total_weight
+                        remainders.append(
+                            (exact % total_weight, ack_id)
+                        )
+                    leftover = amount - sum(shares.values())
+                    for _remainder, ack_id in sorted(
+                        remainders, reverse=True
+                    )[:leftover]:
+                        shares[ack_id] += 1
+                    return shares
+
+                if sum(reserves.values()) <= aggregate_cap:
+                    growth = {
+                        ack_id: (
+                            candidates[ack_id]
+                            - reserves[ack_id]
+                        )
+                        for ack_id in candidates
+                    }
+                    extra = split(
+                        aggregate_cap
+                        - sum(reserves.values()),
+                        growth,
+                    )
+                    quotas = {
+                        ack_id: (
+                            reserves[ack_id] + extra[ack_id]
+                        )
+                        for ack_id in candidates
+                    }
+                else:
+                    quotas = split(aggregate_cap, reserves)
+                for ack_id, quota in quotas.items():
+                    credited = credited_keys.get(ack_id, [])
+                    excess_keys = aggregate_excess_keys.get(
+                        ack_id, []
+                    )
+                    if len(credited) > quota:
+                        move = credited[quota:]
+                        demoted.extend(move)
+                        tally(
+                            ack_id, "aggregate_cap", len(move)
+                        )
+                    elif quota > len(credited):
+                        move = excess_keys[
+                            : quota - len(credited)
+                        ]
+                        promoted.extend(move)
+                        tally(
+                            ack_id, "aggregate_cap", -len(move)
+                        )
+
+        if aggregate_deviation_cap is not None:
+            # Credited numeric warnings after the count-cap
+            # pass, with the deviation each carries. Demote
+            # the largest absolute deviations first until the
+            # total fits, so the biggest accepted deviation
+            # resurfaces before smaller ones and attribution
+            # never depends on validation order.
+            demoted_counts = {}
+            for key in demoted:
+                demoted_counts[key] = (
+                    demoted_counts.get(key, 0) + 1
                 )
-                matches.excess += len(move)
-                matches.aggregate_excess += len(move)
-                matches.excess_by_ack[ack_id] = (
-                    matches.excess_by_ack.get(ack_id, 0)
-                    + len(move)
+            remaining_deviations = {
+                key: list(entries)
+                for key, entries in deviation_by_key.items()
+            }
+
+            def take_deviation(key, ack_id=None):
+                entries = remaining_deviations.get(key, [])
+                for index, (owner, amount) in enumerate(
+                    entries
+                ):
+                    if ack_id is None or owner == ack_id:
+                        del entries[index]
+                        return owner, amount
+                return None
+
+            credited_deviations = []
+            for ack_id, keys in credited_keys.items():
+                for key in keys:
+                    if demoted_counts.get(key):
+                        demoted_counts[key] -= 1
+                        take_deviation(key, ack_id)
+                        continue
+                    taken = take_deviation(key, ack_id)
+                    if taken is not None:
+                        credited_deviations.append(
+                            (key, ack_id, taken[1])
+                        )
+            for key in promoted:
+                taken = take_deviation(key)
+                if taken is not None:
+                    credited_deviations.append(
+                        (key, taken[0], taken[1])
+                    )
+            total = sum(
+                (amount for _k, _a, amount
+                 in credited_deviations),
+                Decimal(0),
+            )
+            if total > aggregate_deviation_cap:
+                credited_deviations.sort(
+                    key=lambda item: (
+                        -item[2], str(item[0]), item[1]
+                    )
                 )
-            elif quota > len(credited):
-                move = excess_keys[: quota - len(credited)]
-                promoted.extend(move)
-                entry["excess_reasons"]["aggregate_cap"] -= len(
-                    move
-                )
-                if not entry["excess_reasons"]["aggregate_cap"]:
-                    del entry["excess_reasons"]["aggregate_cap"]
-                matches.excess -= len(move)
-                matches.aggregate_excess -= len(move)
-                matches.excess_by_ack[ack_id] -= len(move)
-                if not matches.excess_by_ack[ack_id]:
-                    del matches.excess_by_ack[ack_id]
+                for key, ack_id, amount in credited_deviations:
+                    if total <= aggregate_deviation_cap:
+                        break
+                    total -= amount
+                    if key in promoted:
+                        # Promoted by the count cap, demoted
+                        # by deviation: net no engine move,
+                        # one excess warning under the
+                        # deviation reason.
+                        promoted.remove(key)
+                    else:
+                        demoted.append(key)
+                    tally(
+                        ack_id,
+                        "aggregate_deviation_cap",
+                        1,
+                    )
         return demoted, promoted
 
     matches.finalize = finalize
@@ -3834,7 +4136,13 @@ def warning_acknowledgement_matcher(
     matches.excess_by_ack = {}
     matches.aggregate_excess = 0
     matches.deviation_excess = 0
+    matches.aggregate_deviation_excess = 0
+    matches.provisional_excess = 0
     matches.aggregate_cap = aggregate_cap
+    matches.aggregate_deviation_cap = (
+        _decimal_text(aggregate_deviation_cap)
+        if aggregate_deviation_cap is not None else None
+    )
     matches.acknowledged_total = 0
     matches.ack_info = ack_info
     return matches
@@ -3878,10 +4186,27 @@ def raise_acknowledgement_ceiling(
                 f"The ceiling is already {current:,}. Enter a "
                 "larger number to raise it."
             )
+        fully_bounded = (
+            ack["rule"] not in NUMERIC_AGGREGATE_RULES
+            or ack["deviation_bound"] is not None
+        )
         conn.execute(
-            "UPDATE warning_acknowledgements SET ceiling = ?"
+            "UPDATE warning_acknowledgements SET ceiling = ?,"
+            " backfill_declined_at = NULL,"
+            " review_deadline_at = CASE WHEN ?"
+            "   THEN NULL ELSE review_deadline_at END,"
+            " review_warned_at = CASE WHEN ?"
+            "   THEN NULL ELSE review_warned_at END,"
+            " review_paused_alerted_at = CASE WHEN ?"
+            "   THEN NULL ELSE review_paused_alerted_at END"
             " WHERE id = ?",
-            (ceiling, ack_id),
+            (
+                ceiling,
+                1 if fully_bounded else 0,
+                1 if fully_bounded else 0,
+                1 if fully_bounded else 0,
+                ack_id,
+            ),
         )
         _audit(
             conn,
@@ -3950,10 +4275,19 @@ def raise_acknowledgement_deviation_bound(
                 name: (observed, max(bound, parsed))
                 for name, (observed, bound) in per_group.items()
             }
+        fully_bounded = ack["ceiling"] is not None
         conn.execute(
             "UPDATE warning_acknowledgements"
             " SET deviation_bound = ?,"
-            "     deviation_bounds_by_group = ? WHERE id = ?",
+            "     deviation_bounds_by_group = ?,"
+            "     backfill_declined_at = NULL,"
+            "     review_deadline_at = CASE WHEN ?"
+            "       THEN NULL ELSE review_deadline_at END,"
+            "     review_warned_at = CASE WHEN ?"
+            "       THEN NULL ELSE review_warned_at END,"
+            "     review_paused_alerted_at = CASE WHEN ?"
+            "       THEN NULL ELSE review_paused_alerted_at END"
+            " WHERE id = ?",
             (
                 _decimal_text(parsed),
                 (
@@ -3961,6 +4295,9 @@ def raise_acknowledgement_deviation_bound(
                     if per_group
                     else ack["deviation_bounds_by_group"]
                 ),
+                1 if fully_bounded else 0,
+                1 if fully_bounded else 0,
+                1 if fully_bounded else 0,
                 ack_id,
             ),
         )
@@ -4146,11 +4483,16 @@ def acknowledgement_alert_candidates(db_path):
             "SELECT a.*, d.name AS dataset_name, d.user_id,"
             " d.workspace_id, d.contract_json,"
             " d.current_contract_version_id,"
-            " v.created_at AS current_version_created_at"
+            " v.created_at AS current_version_created_at,"
+            " sc.enabled AS schedule_enabled,"
+            " ds.source_url AS source_url"
             " FROM warning_acknowledgements a"
             " JOIN datasets d ON d.id = a.dataset_id"
             " LEFT JOIN contract_versions v"
             "   ON v.id = d.current_contract_version_id"
+            " LEFT JOIN schedules sc ON sc.dataset_id = d.id"
+            " LEFT JOIN dataset_settings ds"
+            "   ON ds.dataset_id = d.id"
             " WHERE a.revoked_at IS NULL AND a.consumed_at IS NULL"
             " ORDER BY a.id"
         ).fetchall()
@@ -4303,7 +4645,9 @@ def set_acknowledgement_materiality(
         return True, None
 
 
-def backfill_legacy_acknowledgements(db_path, matcher, run_id):
+def backfill_legacy_acknowledgements(
+    db_path, matcher, run_id, now=None
+):
     """Record standard guards on legacy acknowledgements from
     the delivery just saved.
 
@@ -4312,10 +4656,21 @@ def backfill_legacy_acknowledgements(db_path, matcher, run_id):
     deviation bound apply. Only fields still missing are
     filled, so values the owner set explicitly beforehand are
     kept. The update is conditional on the fields still being
-    missing, so concurrent deliveries backfill once. Returns
-    one dict per acknowledgement backfilled, for the owner
-    alert; the audit entry is written here, metadata only.
+    missing, so concurrent deliveries backfill once. Recorded
+    guards stay provisional for ACK_BACKFILL_PROVISIONAL_DAYS:
+    the owner can confirm, adjust, or roll back to unlimited,
+    and silence auto-confirms with an alert. An
+    acknowledgement the owner already rolled back is skipped:
+    unlimited is then the explicit choice, not an oversight.
+    Backfilling also clears any forced-review deadline.
+    Returns one dict per acknowledgement backfilled, for the
+    owner alert; the audit entry is written here, metadata
+    only.
     """
+    now_dt = now or datetime.now(timezone.utc)
+    provisional_until = (
+        now_dt + timedelta(days=ACK_BACKFILL_PROVISIONAL_DAYS)
+    ).isoformat()
     ack_info = getattr(matcher, "ack_info", None)
     if not ack_info:
         return []
@@ -4334,6 +4689,8 @@ def backfill_legacy_acknowledgements(db_path, matcher, run_id):
                 (ack_id,),
             ).fetchone()
             if ack is None or ack["revoked_at"]:
+                continue
+            if ack["backfill_declined_at"]:
                 continue
             if ack["scope"] == "next_delivery":
                 # It ends with this delivery; recording guards
@@ -4412,8 +4769,14 @@ def backfill_legacy_acknowledgements(db_path, matcher, run_id):
                 " observed_count = ?, ceiling = ?,"
                 " observed_deviation = ?, deviation_bound = ?,"
                 " deviation_bounds_by_group = ?,"
-                " backfilled_at = ?"
+                " backfilled_at = ?,"
+                " backfill_provisional_until = ?,"
+                " backfill_confirmed_at = NULL,"
+                " review_deadline_at = NULL,"
+                " review_warned_at = NULL,"
+                " review_paused_alerted_at = NULL"
                 " WHERE id = ? AND revoked_at IS NULL"
+                " AND backfill_declined_at IS NULL"
                 " AND (ceiling IS NULL"
                 "      OR observed_count IS NULL"
                 "      OR (? AND deviation_bound IS NULL))",
@@ -4431,7 +4794,8 @@ def backfill_legacy_acknowledgements(db_path, matcher, run_id):
                         else None
                     ),
                     bounds_by_group,
-                    _utc_now(),
+                    now_dt.isoformat(),
+                    provisional_until,
                     ack_id,
                     1 if numeric else 0,
                 ),
@@ -4463,8 +4827,454 @@ def backfill_legacy_acknowledgements(db_path, matcher, run_id):
                     _decimal_text(deviation_bound)
                     if deviation_bound is not None else None
                 ),
+                "provisional_until": provisional_until,
             })
     return backfilled
+
+
+def _provisional_ack(conn, ack_id, dataset_id, user_id, now_iso):
+    """(dataset row, ack row, error) for provisional actions."""
+    row = _owned_dataset(conn, dataset_id, user_id)
+    if row is None:
+        return None, None, "Dataset not found."
+    ack = conn.execute(
+        "SELECT * FROM warning_acknowledgements"
+        " WHERE id = ? AND dataset_id = ?",
+        (ack_id, dataset_id),
+    ).fetchone()
+    if ack is None or not _ack_is_active(
+        ack, row["current_contract_version_id"], now_iso
+    ):
+        return row, None, "That acknowledgement is no longer active."
+    if not ack["backfill_provisional_until"]:
+        return row, None, (
+            "That acknowledgement has no provisional recorded "
+            "limits to review."
+        )
+    return row, ack, None
+
+
+def confirm_backfill_acknowledgement(
+    db_path, ack_id, dataset_id, user_id, now=None
+):
+    """Owner confirms provisional recorded guards as final.
+    Returns (True, None) or (False, plain_error). Audited."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row, ack, error = _provisional_ack(
+            conn, ack_id, dataset_id, user_id, now_iso
+        )
+        if error:
+            return False, error
+        conn.execute(
+            "UPDATE warning_acknowledgements SET"
+            " backfill_provisional_until = NULL,"
+            " backfill_confirmed_at = ? WHERE id = ?",
+            (now_iso, ack_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_backfill_confirmed",
+            "Provisional acknowledgement limits confirmed",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            ceiling=ack["ceiling"],
+            deviation_bounded=ack["deviation_bound"] is not None,
+        )
+        return True, None
+
+
+def adjust_backfill_acknowledgement(
+    db_path, ack_id, dataset_id, user_id,
+    ceiling=None, deviation_bound=None, now=None,
+):
+    """Owner replaces provisional recorded guards with explicit
+    values (either may be set; at least one is required) and
+    confirms them in the same action. Unlike the raise
+    routes, adjusting may lower a limit the backfill recorded
+    from an anomalous delivery. Audited with the values set.
+    Returns (True, None) or (False, plain_error)."""
+    if ceiling is None and deviation_bound is None:
+        return False, (
+            "Enter a ceiling, a deviation bound, or both to "
+            "adjust the provisional limits."
+        )
+    if ceiling is not None and (
+        not isinstance(ceiling, int)
+        or isinstance(ceiling, bool)
+        or ceiling < 1
+        or ceiling > MAX_ACK_CEILING
+    ):
+        return False, (
+            f"The ceiling must be a whole number between 1 and "
+            f"{MAX_ACK_CEILING:,}."
+        )
+    parsed_bound = None
+    if deviation_bound is not None:
+        parsed_bound = _decimal_or_none(deviation_bound)
+        if (
+            parsed_bound is None
+            or parsed_bound <= 0
+            or parsed_bound > MAX_ACK_DEVIATION_BOUND
+        ):
+            return False, (
+                "The deviation bound must be a number above 0 "
+                "and at most "
+                f"{_decimal_text(MAX_ACK_DEVIATION_BOUND)}."
+            )
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row, ack, error = _provisional_ack(
+            conn, ack_id, dataset_id, user_id, now_iso
+        )
+        if error:
+            return False, error
+        if (
+            parsed_bound is not None
+            and ack["rule"] not in NUMERIC_AGGREGATE_RULES
+        ):
+            return False, (
+                "That acknowledgement has no deviation bound "
+                "to adjust."
+            )
+        new_ceiling = (
+            ceiling if ceiling is not None else ack["ceiling"]
+        )
+        new_bound = (
+            _decimal_text(parsed_bound)
+            if parsed_bound is not None
+            else ack["deviation_bound"]
+        )
+        per_group = _parse_deviation_bounds_by_group(
+            ack["deviation_bounds_by_group"]
+        )
+        bounds_by_group = ack["deviation_bounds_by_group"]
+        if parsed_bound is not None and per_group:
+            # The adjusted bound caps every group but never
+            # raises one: a group recorded tighter than the
+            # adjusted value keeps its tighter bound, so
+            # adjusting cannot silently loosen any group.
+            bounds_by_group = _deviation_bounds_by_group_text({
+                name: (observed, min(bound, parsed_bound))
+                for name, (observed, bound)
+                in per_group.items()
+            })
+        conn.execute(
+            "UPDATE warning_acknowledgements SET"
+            " ceiling = ?, deviation_bound = ?,"
+            " deviation_bounds_by_group = ?,"
+            " backfill_provisional_until = NULL,"
+            " backfill_confirmed_at = ? WHERE id = ?",
+            (
+                new_ceiling,
+                new_bound,
+                bounds_by_group,
+                now_iso,
+                ack_id,
+            ),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_backfill_adjusted",
+            "Provisional acknowledgement limits adjusted",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            previous_ceiling=ack["ceiling"],
+            ceiling=new_ceiling,
+            previous_deviation_bound=ack["deviation_bound"],
+            deviation_bound=new_bound,
+        )
+        return True, None
+
+
+def rollback_backfill_acknowledgement(
+    db_path, ack_id, dataset_id, user_id, now=None
+):
+    """Owner rolls provisional recorded guards back to
+    unlimited. The acknowledgement stays active on the old
+    terms and later deliveries do not re-record guards: the
+    decline is explicit and audited. Returns (True, None) or
+    (False, plain_error)."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row, ack, error = _provisional_ack(
+            conn, ack_id, dataset_id, user_id, now_iso
+        )
+        if error:
+            return False, error
+        conn.execute(
+            "UPDATE warning_acknowledgements SET"
+            " observed_count = NULL, ceiling = NULL,"
+            " observed_deviation = NULL,"
+            " deviation_bound = NULL,"
+            " deviation_bounds_by_group = NULL,"
+            " materiality_percent = NULL,"
+            " backfilled_at = NULL,"
+            " backfill_provisional_until = NULL,"
+            " backfill_declined_at = ? WHERE id = ?",
+            (now_iso, ack_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_backfill_rolled_back",
+            "Provisional acknowledgement limits rolled back",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            previous_ceiling=ack["ceiling"],
+            previous_deviation_bound=ack["deviation_bound"],
+        )
+        return True, None
+
+
+def provisional_backfills_expiring(db_path, now=None, days=3):
+    """Provisional recorded guards whose auto-confirm date
+    falls within the next days, for the reminder alert."""
+    now = now or datetime.now(timezone.utc)
+    until = (now + timedelta(days=days)).isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT a.*, d.name AS dataset_name"
+            " FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " WHERE a.backfill_provisional_until IS NOT NULL"
+            " AND a.backfill_provisional_until > ?"
+            " AND a.backfill_provisional_until <= ?"
+            " AND a.revoked_at IS NULL"
+            " AND a.consumed_at IS NULL"
+            " ORDER BY a.id",
+            (now.isoformat(), until),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def confirm_expired_provisional_backfills(db_path, now=None):
+    """Auto-confirm provisional guards whose review window has
+    passed. Returns one dict per acknowledgement confirmed,
+    for the owner alert; audited here, metadata only. Sample
+    datasets are excluded like other acknowledgement alerts.
+    """
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    confirmed = []
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT a.*, d.user_id, d.workspace_id,"
+            " d.name AS dataset_name, d.contract_json"
+            " FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " WHERE a.backfill_provisional_until IS NOT NULL"
+            " AND a.backfill_provisional_until <= ?"
+            " AND a.revoked_at IS NULL"
+            " AND a.consumed_at IS NULL"
+            " ORDER BY a.id",
+            (now_iso,),
+        ).fetchall()
+        for ack in rows:
+            if _is_sample_contract_json(ack["contract_json"]):
+                continue
+            cur = conn.execute(
+                "UPDATE warning_acknowledgements SET"
+                " backfill_provisional_until = NULL,"
+                " backfill_confirmed_at = ?"
+                " WHERE id = ?"
+                " AND backfill_provisional_until IS NOT NULL"
+                " AND backfill_provisional_until <= ?",
+                (now_iso, ack["id"], now_iso),
+            )
+            if cur.rowcount == 0:
+                continue
+            _audit(
+                conn,
+                "warning_acknowledgement_backfill_auto_confirmed",
+                "Provisional acknowledgement limits "
+                "auto-confirmed",
+                ack["user_id"],
+                ack["workspace_id"],
+                ack["dataset_id"],
+                acknowledgement_id=ack["id"],
+                ceiling=ack["ceiling"],
+                deviation_bounded=(
+                    ack["deviation_bound"] is not None
+                ),
+            )
+            confirmed.append({
+                "id": ack["id"],
+                "dataset_id": ack["dataset_id"],
+                "dataset_name": ack["dataset_name"],
+                "column_name": ack["column_name"],
+                "rule": ack["rule"],
+                "ceiling": ack["ceiling"],
+                "deviation_bound": ack["deviation_bound"],
+            })
+    return confirmed
+
+
+def set_ack_review_deadline(db_path, ack_id, deadline_iso):
+    """Stamp a forced-review deadline once. Returns True when
+    this call set it."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE warning_acknowledgements"
+            " SET review_deadline_at = ?"
+            " WHERE id = ? AND review_deadline_at IS NULL"
+            " AND revoked_at IS NULL AND consumed_at IS NULL",
+            (deadline_iso, ack_id),
+        )
+        return cur.rowcount > 0
+
+
+def mark_ack_review_alerted(db_path, ack, kind, now=None):
+    """Record one forced-review alert (warned or paused)
+    exactly once. Returns True when this call marked it.
+    The pause is audited; the warning is an alert only."""
+    column = {
+        "review_warned": "review_warned_at",
+        "review_paused": "review_paused_alerted_at",
+    }[kind]
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            f"UPDATE warning_acknowledgements SET {column} = ?"
+            f" WHERE id = ? AND {column} IS NULL",
+            (now_iso, ack["id"]),
+        )
+        if cur.rowcount == 0:
+            return False
+        if kind == "review_paused":
+            _audit(
+                conn,
+                "warning_acknowledgement_review_paused",
+                "Legacy warning acknowledgement paused at "
+                "its review deadline",
+                ack["user_id"],
+                ack["workspace_id"],
+                ack["dataset_id"],
+                acknowledgement_id=ack["id"],
+                scope=ack["scope"],
+            )
+        return True
+
+
+def set_ack_aggregate_deviation_cap(
+    db_path, dataset_id, user_id, cap
+):
+    """Set or clear (cap None) the dataset cap on total
+    acknowledged absolute deviation per delivery. Owner only,
+    audit-logged with the values set. Clearing returns to the
+    derived default. Returns (True, None) or
+    (False, plain_error)."""
+    parsed = None
+    if cap is not None:
+        parsed = _decimal_or_none(cap)
+        if (
+            parsed is None
+            or parsed <= 0
+            or parsed > MAX_ACK_DEVIATION_BOUND
+        ):
+            return False, (
+                "The dataset aggregate deviation cap must be "
+                "a number above 0 and at most "
+                f"{_decimal_text(MAX_ACK_DEVIATION_BOUND)}, "
+                "or blank for the derived default."
+            )
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        previous = row["ack_aggregate_deviation_cap"]
+        value = (
+            _decimal_text(parsed) if parsed is not None else None
+        )
+        conn.execute(
+            "UPDATE datasets"
+            " SET ack_aggregate_deviation_cap = ?"
+            " WHERE id = ?",
+            (value, dataset_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_aggregate_deviation_cap_set",
+            "Dataset acknowledgement aggregate deviation "
+            "cap set",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            previous_aggregate_deviation_cap=previous,
+            aggregate_deviation_cap=value,
+        )
+        return True, None
+
+
+def ack_review_queue(db_path, user_id, now=None):
+    """Acknowledgements awaiting an owner decision, per
+    dataset, for the digest review queue: provisional
+    recorded limits awaiting confirm, adjust, or rollback,
+    and legacy acknowledgements with a forced-review
+    deadline (paused ones counted apart). Returns
+    {dataset_id: {provisional, review_deadline,
+    review_paused, earliest_deadline}}."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT a.*, d.contract_json"
+            " FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " WHERE d.user_id = ? AND a.revoked_at IS NULL"
+            " AND a.consumed_at IS NULL"
+            " AND a.contract_version_id"
+            "     = d.current_contract_version_id"
+            " AND (a.expires_at IS NULL OR a.expires_at > ?)"
+            " AND (a.backfill_provisional_until IS NOT NULL"
+            "      OR a.review_deadline_at IS NOT NULL)"
+            " ORDER BY a.dataset_id, a.id",
+            (user_id, now_iso),
+        ).fetchall()
+    result = {}
+    for row in rows:
+        if _is_sample_contract_json(row["contract_json"]):
+            continue
+        entry = result.setdefault(row["dataset_id"], {
+            "provisional": 0,
+            "review_deadline": 0,
+            "review_paused": 0,
+            "earliest_deadline": None,
+        })
+        deadlines = []
+        if row["backfill_provisional_until"]:
+            entry["provisional"] += 1
+            deadlines.append(row["backfill_provisional_until"])
+        if row["review_deadline_at"] and ack_is_legacy(row):
+            if ack_review_paused(row, now_iso):
+                entry["review_paused"] += 1
+            else:
+                entry["review_deadline"] += 1
+            deadlines.append(row["review_deadline_at"])
+        for deadline in deadlines:
+            if (
+                entry["earliest_deadline"] is None
+                or deadline < entry["earliest_deadline"]
+            ):
+                entry["earliest_deadline"] = deadline
+    return {
+        dataset_id: entry
+        for dataset_id, entry in result.items()
+        if entry["provisional"]
+        or entry["review_deadline"]
+        or entry["review_paused"]
+    }
 
 
 def near_ceiling_acknowledgements(db_path, user_id, now=None):
@@ -4872,6 +5682,7 @@ _SUMMARY_COLUMNS = (
     " r.acknowledged_warnings, r.acknowledgement_excess_warnings,"
     " r.acknowledgement_aggregate_excess_warnings,"
     " r.acknowledgement_deviation_excess_warnings,"
+    " r.acknowledgement_aggregate_deviation_excess_warnings,"
     " r.total_rows, r.checks_run, r.source, r.created_at,"
     " r.contract_version_id, r.violation_metadata_json, r.duplicate_of_run_id,"
     " v.version_no AS contract_version_no"

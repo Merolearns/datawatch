@@ -21,7 +21,8 @@ Definitions, stated on the page so the numbers are checkable:
   that grew past an acknowledgement ceiling are back in the
   warnings count and also reported separately as excess, with
   the dataset aggregate cap and numeric deviation bound subsets
-  named apart so the guard that fired is visible.
+  named apart so the guard that fired is visible. The
+  dataset aggregate deviation cap subset is named apart too.
 - Acknowledgement expiries: active warning acknowledgements
   expiring within the next seven days, per dataset.
 - Near-ceiling acknowledgements: active acknowledgements whose
@@ -52,6 +53,9 @@ def weekly_digest(db_path, user_id, now=None):
     near_ceiling = store.near_ceiling_acknowledgements(
         db_path, user_id, now=now
     )
+    review_queue = store.ack_review_queue(
+        db_path, user_id, now=now
+    )
     health_rows = {
         row["id"]: row
         for row in health.sort_health(store.dataset_health(db_path, user_id), now)
@@ -72,6 +76,9 @@ def weekly_digest(db_path, user_id, now=None):
                 ),
                 "near_ceiling_acknowledgements": near_ceiling.get(
                     row["id"], []
+                ),
+                "ack_review_queue": review_queue.get(
+                    row["id"]
                 ),
                 "status": health_row.get("status", "No data yet"),
                 "trend": trend,
@@ -110,11 +117,35 @@ def weekly_digest(db_path, user_id, now=None):
             r.get("acknowledgement_deviation_excess_total") or 0
             for r in datasets
         ),
+        "acknowledgement_aggregate_deviation_excess_warnings": sum(
+            r.get(
+                "acknowledgement_aggregate_deviation_excess_total"
+            ) or 0
+            for r in datasets
+        ),
         "upcoming_ack_expiries": sum(
             r["upcoming_ack_expiries"] for r in datasets
         ),
         "near_ceiling_acknowledgements": sum(
             len(r["near_ceiling_acknowledgements"]) for r in datasets
+        ),
+        "ack_review_queue": sum(
+            (
+                r["ack_review_queue"]["provisional"]
+                + r["ack_review_queue"]["review_deadline"]
+                + r["ack_review_queue"]["review_paused"]
+            )
+            if r.get("ack_review_queue") else 0
+            for r in datasets
+        ),
+        "ack_review_earliest_deadline": min(
+            (
+                r["ack_review_queue"]["earliest_deadline"]
+                for r in datasets
+                if r.get("ack_review_queue")
+                and r["ack_review_queue"]["earliest_deadline"]
+            ),
+            default=None,
         ),
         "share_links_opened": sum(r["share_links_opened"] for r in datasets),
         "late": sum(1 for r in datasets if r["status"] == "Late"),

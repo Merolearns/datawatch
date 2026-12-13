@@ -55,6 +55,8 @@
       score. Each acknowledgement itself remains active.
       {% if run.acknowledgement_aggregate_excess_warnings %}Acknowledged warnings reached your dataset limit{% if run.acknowledgement_aggregate_cap %} of {{ run.acknowledgement_aggregate_cap }} per delivery{% endif %}, so {{ run.acknowledgement_aggregate_excess_warnings }} count again; raising the dataset cap to {{ (run.acknowledgement_aggregate_cap or 0) + run.acknowledgement_aggregate_excess_warnings }} would have covered this delivery.{% endif %}
       {% if run.acknowledgement_deviation_excess_warnings %}{{ run.acknowledgement_deviation_excess_warnings }} of them sat farther from the expected total than the deviation bound the owner accepted.{% endif %}
+      {% if run.acknowledgement_aggregate_deviation_excess_warnings %}Total acknowledged deviation reached your dataset limit{% if run.acknowledgement_aggregate_deviation_cap %} of {{ run.acknowledgement_aggregate_deviation_cap }} per delivery{% endif %}, so {{ run.acknowledgement_aggregate_deviation_excess_warnings }} count again, largest deviations first.{% endif %}
+      {% if run.acknowledgement_provisional_excess_warnings %}{{ run.acknowledgement_provisional_excess_warnings }} of them count again because provisional recorded limits were exceeded; those limits are provisional until confirmed, adjusted, or rolled back.{% endif %}
       <a href="/datasets/{{ run.dataset_id }}#warning-acknowledgements">Review or raise the ceiling</a>.
     </p>
     {% if run.acknowledgement_excess_detail %}
@@ -62,7 +64,7 @@
       {% for item in run.acknowledgement_excess_detail %}
       <li>
         <strong>{{ item.column or "Whole file" }}</strong> {{ item.rule }}{% if item.group is not none %} (group {{ item.group_by }} &ldquo;{{ item.group }}&rdquo; only){% elif item.value is not none %} &ldquo;{{ item.value }}&rdquo;{% endif %}:
-        {{ item.matched }} warnings matched{% if item.ceiling is not none %}, acknowledgement covers {{ item.ceiling }} per delivery{% endif %}{% if item.deviation_bound is not none %}, deviation bound {{ item.deviation_bound }}{% endif %}, so {{ item.excess }} count{{ 's' if item.excess == 1 }} in this run{% if item.reasons %} ({% for reason, count in item.reasons.items() %}{{ count }} past {{ {'ceiling': 'the ceiling', 'aggregate_cap': 'the dataset aggregate cap', 'deviation': 'the deviation bound'}[reason] }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.
+        {{ item.matched }} warnings matched{% if item.ceiling is not none %}, acknowledgement covers {{ item.ceiling }} per delivery{% endif %}{% if item.deviation_bound is not none %}, deviation bound {{ item.deviation_bound }}{% endif %}, so {{ item.excess }} count{{ 's' if item.excess == 1 }} in this run{% if item.provisional %} under provisional recorded limits{% endif %}{% if item.reasons %} ({% for reason, count in item.reasons.items() %}{{ count }} past {{ {'ceiling': 'the ceiling', 'aggregate_cap': 'the dataset aggregate cap', 'deviation': 'the deviation bound', 'aggregate_deviation_cap': 'the dataset aggregate deviation cap'}[reason] }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.
       </li>
       {% endfor %}
     </ul>

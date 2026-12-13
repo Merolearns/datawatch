@@ -205,7 +205,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     # acknowledged warnings stay listed, marked, but weigh zero and
     # stay out of the warnings count alerts and badges read.
     acknowledgements = store.active_warning_acknowledgements(
-        db_path, dataset["id"], version_id
+        db_path, dataset["id"], version_id, source=source
     )
     claimed_ack_ids = []
     if source in ("manual", "api", "url"):
@@ -235,6 +235,12 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             acknowledgements,
             aggregate_cap=store.ack_aggregate_cap_for(
                 dataset.get("ack_aggregate_cap"), acknowledgements
+            ),
+            aggregate_deviation_cap=(
+                store.ack_aggregate_deviation_cap_for(
+                    dataset.get("ack_aggregate_deviation_cap"),
+                    acknowledgements,
+                )
             ),
         )
         if acknowledgements
@@ -281,6 +287,9 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             "acknowledgement_aggregate_excess_warnings": 0,
             "acknowledgement_deviation_excess_warnings": 0,
             "acknowledgement_aggregate_cap": None,
+            "acknowledgement_aggregate_deviation_excess_warnings": 0,
+            "acknowledgement_aggregate_deviation_cap": None,
+            "acknowledgement_provisional_excess_warnings": 0,
         }
         result.update(engine.violation_metadata(result))
         result["column_sources"] = {}
@@ -502,6 +511,19 @@ def evaluate_alerts(db_path, dataset, result, run_id):
             f"{warnings} warnings exceeded the limit of {warnings_above}"
             f" on {filename}"
         )
+        provisional_excess = result.get(
+            "acknowledgement_provisional_excess_warnings", 0
+        )
+        if provisional_excess:
+            message += (
+                f". {provisional_excess} of them count again "
+                "because provisional recorded acknowledgement "
+                "limits were exceeded; those limits were "
+                "learned from one delivery and are provisional "
+                "until confirmed, adjusted, or rolled back "
+                "on the dataset page. If that delivery was "
+                "unusual, adjust the limits there"
+            )
         alert_id = store.create_alert(
             db_path, dataset["id"], run_id, "warnings_above", message
         )
@@ -516,6 +538,42 @@ def evaluate_alerts(db_path, dataset, result, run_id):
             }
         )
 
+    aggregate_deviation_excess = result.get(
+        "acknowledgement_aggregate_deviation_excess_warnings", 0
+    )
+    if aggregate_deviation_excess:
+        cap = result.get(
+            "acknowledgement_aggregate_deviation_cap"
+        )
+        message = (
+            "The known differences you acknowledged in "
+            f"{filename} add up past the dataset total "
+            "absolute deviation limit"
+            + (f" of {cap}" if cap else "")
+            + f", so the {aggregate_deviation_excess} "
+            "largest count as warnings again. Raise or clear "
+            "the dataset aggregate deviation cap on the "
+            "dataset page; clearing returns to the derived "
+            "default, it does not remove the cap."
+        )
+        alert_id = store.create_alert(
+            db_path, dataset["id"], run_id,
+            "ack_aggregate_deviation_cap", message,
+            dedupe_key=(
+                f"ack-agg-dev-cap:{dataset['id']}:{cap}"
+            ),
+        )
+        if alert_id is not None:
+            created.append(
+                {
+                    "id": alert_id,
+                    "dataset_id": dataset["id"],
+                    "run_id": run_id,
+                    "rule": "ack_aggregate_deviation_cap",
+                    "message": message,
+                    "acknowledged": 0,
+                }
+            )
     created.extend(_row_count_alert(db_path, dataset, result, run_id))
     for alert in created:
         dispatch_webhook(db_path, dataset, alert, run)
@@ -864,9 +922,19 @@ def dispatch_ack_backfill_alerts(
                 f"{ack['deviation_bound']}"
             )
         message += (
-            ", from the next delivery. This delivery was judged "
-            "under the old unlimited terms. Raise the limits or "
-            "revoke it on the dataset page."
+            ", from the next delivery. This delivery was not "
+            "checked against any limit: it was judged under "
+            "the old unlimited terms, and the limits were "
+            "learned from this one file. If this file was not "
+            "normal, adjust or roll back the recorded limits. "
+            "They are provisional"
+        )
+        if ack.get("provisional_until"):
+            message += f" until {ack['provisional_until'][:10]}"
+        message += (
+            ": confirm them, adjust them, or roll back to "
+            "unlimited on the dataset page. Silence "
+            "auto-confirms them with an alert."
         )
         alert_id = store.create_alert(
             db_path,
@@ -896,6 +964,32 @@ def dispatch_ack_backfill_alerts(
     return created
 
 
+def _dispatch_ack_lifecycle_alert(
+    db_path, ack, rule, message, dedupe_key
+):
+    alert_id = store.create_alert(
+        db_path, ack["dataset_id"], None, rule, message,
+        dedupe_key=dedupe_key,
+    )
+    if alert_id is None:
+        return None
+    alert = {
+        "id": alert_id,
+        "dataset_id": ack["dataset_id"],
+        "run_id": None,
+        "rule": rule,
+        "message": message,
+        "acknowledged": 0,
+    }
+    dataset = {
+        "id": ack["dataset_id"],
+        "name": ack["dataset_name"],
+    }
+    dispatch_webhook(db_path, dataset, alert)
+    dispatch_email_alert(db_path, dataset, alert)
+    return alert
+
+
 def evaluate_acknowledgement_alerts(db_path, now=None):
     """Alert once per acknowledgement lifecycle event: expiring
     within the warning window, expired, or reactivated by a
@@ -905,16 +999,200 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     acknowledgements that ended before this shipped do not flood
     on the first tick; the marker and audit entry still record
     that the end was observed. Messages carry column and rule
-    only, never the acknowledged value or note."""
+    only, never the acknowledged value or note.
+
+    The same tick auto-confirms provisional backfilled guards
+    whose review window passed, and runs the forced-review
+    deadline for legacy acknowledgements on scheduled-only
+    datasets: deadline set 30 days out with an alert, warned
+    7 days before, paused at the deadline with an alert until
+    explicit limits or a real delivery backfills it."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     now_iso = now.isoformat()
+    created = []
+    try:
+        auto_confirmed = (
+            store.confirm_expired_provisional_backfills(
+                db_path, now=now
+            )
+        )
+    except Exception as exc:
+        logger.warning(
+            "event=ack_auto_confirm_error error_type=%s",
+            type(exc).__name__,
+        )
+        auto_confirmed = []
+    for ack in auto_confirmed:
+        group = (
+            f"{ack['column_name'] or 'whole file'} {ack['rule']}"
+        )
+        message = (
+            f"The provisional recorded limits on a warning "
+            f"acknowledgement ({group}) were auto-confirmed "
+            "after the review window: it covers up to "
+            f"{ack['ceiling']} warnings per delivery"
+        )
+        if ack.get("deviation_bound") is not None:
+            message += (
+                ", with a deviation bound of "
+                f"{ack['deviation_bound']}"
+            )
+        message += (
+            ". Raise the limits or revoke it on the dataset "
+            "page."
+        )
+        alert = _dispatch_ack_lifecycle_alert(
+            db_path, ack, "ack_backfill_auto_confirmed",
+            message, f"ack-auto-confirmed:{ack['id']}",
+        )
+        if alert is not None:
+            created.append(alert)
+    for ack in store.provisional_backfills_expiring(
+        db_path, now=now
+    ):
+        group = (
+            f"{ack['column_name'] or 'whole file'} {ack['rule']}"
+        )
+        message = (
+            "Reminder: the provisional recorded limits on a "
+            f"warning acknowledgement ({group}) auto-confirm "
+            f"on {ack['backfill_provisional_until'][:10]} if "
+            "you do nothing. They were learned from one "
+            "delivery; confirm, adjust, or roll them back on "
+            "the dataset page before then if that delivery "
+            "was not normal."
+        )
+        alert = _dispatch_ack_lifecycle_alert(
+            db_path, ack, "ack_backfill_provisional_reminder",
+            message,
+            "ack-provisional-reminder:"
+            f"{ack['id']}:{ack['backfill_provisional_until']}",
+        )
+        if alert is not None:
+            created.append(alert)
+    review_warn_until = (
+        now
+        + datetime.timedelta(days=store.ACK_REVIEW_WARNING_DAYS)
+    ).isoformat()
+    for ack in store.acknowledgement_alert_candidates(db_path):
+        try:
+            if ack["contract_version_id"] != (
+                ack["current_contract_version_id"]
+            ):
+                continue
+            if ack["expires_at"] and ack["expires_at"] <= now_iso:
+                continue
+            if not store.ack_is_legacy(ack):
+                continue
+            # A rolled-back (declined) acknowledgement is
+            # still legacy: forced review reapplies on
+            # scheduled-only datasets, so rollback cannot
+            # convert review into permanent unlimited cover.
+            scheduled_only = bool(
+                ack.get("schedule_enabled")
+                and not ack.get("source_url")
+            )
+            group = (
+                f"{ack['column_name'] or 'whole file'} "
+                f"{ack['rule']}"
+            )
+            deadline = ack.get("review_deadline_at")
+            if deadline is None:
+                if not scheduled_only:
+                    continue
+                deadline = (
+                    now
+                    + datetime.timedelta(
+                        days=store.ACK_REVIEW_DEADLINE_DAYS
+                    )
+                ).isoformat()
+                if not store.set_ack_review_deadline(
+                    db_path, ack["id"], deadline
+                ):
+                    continue
+                message = (
+                    f"A legacy warning acknowledgement "
+                    f"({group}) has no recorded limits and "
+                    "this dataset only runs scheduled "
+                    "re-checks, so no delivery will record "
+                    "them. Review it by "
+                    f"{deadline[:10]}: set explicit limits "
+                    "on the dataset page, or deliver a real "
+                    "file to record them. After that date it "
+                    "pauses and those warnings count again "
+                    "on scheduled re-checks."
+                )
+                alert = _dispatch_ack_lifecycle_alert(
+                    db_path, ack, "ack_review_deadline_set",
+                    message,
+                    f"ack-review-deadline:{ack['id']}:"
+                    f"{deadline[:10]}",
+                )
+                if alert is not None:
+                    created.append(alert)
+                continue
+            if deadline <= now_iso:
+                if ack.get("review_paused_alerted_at"):
+                    continue
+                if not store.mark_ack_review_alerted(
+                    db_path, ack, "review_paused", now=now
+                ):
+                    continue
+                message = (
+                    f"A legacy warning acknowledgement "
+                    f"({group}) reached its review deadline "
+                    f"on {deadline[:10]} and is paused: "
+                    "those warnings count again on "
+                    "scheduled re-checks. Set explicit "
+                    "limits on the dataset page, or deliver "
+                    "a real file to record them and resume "
+                    "it."
+                )
+                alert = _dispatch_ack_lifecycle_alert(
+                    db_path, ack, "ack_review_paused",
+                    message,
+                    f"ack-review-paused:{ack['id']}:"
+                    f"{deadline[:10]}",
+                )
+                if alert is not None:
+                    created.append(alert)
+            elif deadline <= review_warn_until:
+                if ack.get("review_warned_at"):
+                    continue
+                if not store.mark_ack_review_alerted(
+                    db_path, ack, "review_warned", now=now
+                ):
+                    continue
+                message = (
+                    f"A legacy warning acknowledgement "
+                    f"({group}) reaches its review deadline "
+                    f"on {deadline[:10]}. Set explicit "
+                    "limits on the dataset page, or deliver "
+                    "a real file to record them, before it "
+                    "pauses and those warnings count again "
+                    "on scheduled re-checks."
+                )
+                alert = _dispatch_ack_lifecycle_alert(
+                    db_path, ack, "ack_review_warning",
+                    message,
+                    f"ack-review-warning:{ack['id']}:"
+                    f"{deadline[:10]}",
+                )
+                if alert is not None:
+                    created.append(alert)
+        except Exception as exc:
+            logger.warning(
+                "event=ack_review_error ack_id=%s "
+                "error_type=%s",
+                ack["id"],
+                type(exc).__name__,
+            )
     warn_until = (
         now + datetime.timedelta(days=store.ACK_EXPIRY_WARNING_DAYS)
     ).isoformat()
     recent_from = (
         now - datetime.timedelta(days=store.ACK_ALERT_RECENT_DAYS)
     ).isoformat()
-    created = []
     for ack in store.acknowledgement_alert_candidates(db_path):
         try:
             kind = None
