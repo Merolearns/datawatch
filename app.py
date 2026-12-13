@@ -244,9 +244,21 @@ def _parse_cross_rules_form(form):
     rule_severities = form.getlist("rule_severity")
     filter_columns = form.getlist("rule_filter_column")
     filter_values = form.getlist("rule_filter_values")
+    expected_groups = form.getlist("rule_expected_groups")
+    strict_groups = form.getlist("rule_strict_groups")
 
     def field(values, i):
         return values[i].strip() if i < len(values) else ""
+
+    def lines(values, i):
+        # One value per line, so values containing commas work.
+        if i >= len(values):
+            return []
+        return [
+            value.strip()
+            for value in values[i].splitlines()
+            if value.strip()
+        ]
 
     def tolerance(values, i, label):
         raw = field(values, i)
@@ -276,6 +288,8 @@ def _parse_cross_rules_form(form):
                 or field(minimums, i)
                 or field(maximums, i)
                 or field(filter_values, i)
+                or field(expected_groups, i)
+                or field(strict_groups, i) == "yes"
                 or field(rule_severities, i) == "warning"
             ):
                 return None, (
@@ -434,35 +448,47 @@ def _parse_cross_rules_form(form):
                         f"Cross-field rule {label} must be a whole "
                         "number."
                     )
-        # Optional row filter on sum, balance, and total band
-        # rules: count only rows whose filter column matches one
-        # of the typed values (comma separated).
+        # Optional row filter on aggregate and grouped rules:
+        # count only rows whose filter column matches one of the
+        # typed values, one per line so commas in values work.
         filter_column = field(filter_columns, i)
-        raw_filter_values = field(filter_values, i)
-        if filter_column or raw_filter_values:
+        values = lines(filter_values, i)
+        if filter_column or values:
             if rule["kind"] not in engine.FILTERABLE_KINDS:
                 return None, (
-                    "Only sum, balance, and total band rules can "
-                    "count filtered rows; clear the filter fields "
-                    "on this rule."
+                    "Only sum, balance, total band, and grouped "
+                    "rules can count filtered rows; clear the "
+                    "filter fields on this rule."
                 )
-            if not filter_column or not raw_filter_values:
+            if not filter_column or not values:
                 return None, (
                     "A filtered rule needs both a filter column "
                     "and the values that count, or neither."
                 )
-            values = [
-                value.strip()
-                for value in raw_filter_values.split(",")
-                if value.strip()
-            ]
-            if not values:
-                return None, (
-                    "A filtered rule needs the values that count, "
-                    "comma separated."
-                )
             rule["filter_column"] = filter_column
             rule["filter_values"] = values
+        # Optional expected groups on grouped rules: groups that
+        # must arrive every delivery, one per line; strict mode
+        # also flags arrived groups outside the list.
+        groups = lines(expected_groups, i)
+        strict = field(strict_groups, i)
+        if groups or strict:
+            if rule["kind"] not in engine.GROUP_KINDS:
+                return None, (
+                    "Only grouped rules can expect named groups; "
+                    "clear the expected groups on this rule."
+                )
+            if strict not in ("", "yes"):
+                return None, "Strict groups is on or off."
+            if strict == "yes" and not groups:
+                return None, (
+                    "Strict groups needs the expected group list "
+                    "it compares against, one group per line."
+                )
+            if groups:
+                rule["expected_groups"] = groups
+            if strict == "yes":
+                rule["strict_groups"] = True
         severity = field(rule_severities, i)
         if severity == "warning":
             rule["severity"] = "warning"
@@ -547,8 +573,14 @@ def _rule_rows(rules):
                     else "error"
                 ),
                 "filter_column": rule.get("filter_column") or "",
-                "filter_values": ", ".join(
+                "filter_values": "\n".join(
                     rule.get("filter_values") or []
+                ),
+                "expected_groups": "\n".join(
+                    rule.get("expected_groups") or []
+                ),
+                "strict_groups": (
+                    "yes" if rule.get("strict_groups") else ""
                 ),
             }
         )
@@ -571,6 +603,8 @@ def _builder_rule_prefill(form):
     rule_severities = form.getlist("rule_severity")
     filter_columns = form.getlist("rule_filter_column")
     filter_values = form.getlist("rule_filter_values")
+    expected_groups = form.getlist("rule_expected_groups")
+    strict_groups = form.getlist("rule_strict_groups")
 
     def field(values, i, limit=engine.MAX_COLUMN_NAME):
         return values[i][:limit] if i < len(values) else ""
@@ -606,6 +640,18 @@ def _builder_rule_prefill(form):
                     i,
                     engine.MAX_FILTER_VALUES
                     * (engine.MAX_ALLOWED_VALUE + 2),
+                ),
+                "expected_groups": field(
+                    expected_groups,
+                    i,
+                    engine.MAX_EXPECTED_GROUPS
+                    * (engine.MAX_ALLOWED_VALUE + 2),
+                ),
+                "strict_groups": (
+                    "yes"
+                    if i < len(strict_groups)
+                    and strict_groups[i].strip() == "yes"
+                    else ""
                 ),
             }
         )

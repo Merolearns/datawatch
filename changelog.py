@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Expected groups: grouped rules can now list the "
+            "groups that must arrive in every delivery, so a "
+            "missing location or account is flagged by name "
+            "instead of passing silently, and strict mode flags "
+            "groups that arrive without being listed. Grouped "
+            "rules can also count only matching rows through the "
+            "same filter as whole-file rules, and builder value "
+            "lists go one per line so values containing commas "
+            "work.",
             "Grouped and filtered aggregates: whole-file rules can "
             "now judge each group on its own, so lines must sum to "
             "each account's subtotal and every location must carry "

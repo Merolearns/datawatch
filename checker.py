@@ -1973,13 +1973,20 @@ _CROSS_RULE_KEYS = {
         "filter_column", "filter_values", "severity",
     ),
     "row_count_band": ("kind", "min_rows", "max_rows", "severity"),
-    "group_unique": ("kind", "column", "group_by", "severity"),
+    "group_unique": (
+        "kind", "column", "group_by",
+        "filter_column", "filter_values",
+        "expected_groups", "strict_groups", "severity",
+    ),
     "group_sum_equals": (
         "kind", "column", "group_by", "expected", "expected_column",
-        "tolerance", "severity",
+        "tolerance", "filter_column", "filter_values",
+        "expected_groups", "strict_groups", "severity",
     ),
     "group_count_band": (
-        "kind", "group_by", "min_rows", "max_rows", "severity",
+        "kind", "group_by", "min_rows", "max_rows",
+        "filter_column", "filter_values",
+        "expected_groups", "strict_groups", "severity",
     ),
 }
 
@@ -2011,6 +2018,7 @@ def sanitize_cross_rules(raw_rules, column_names):
             for key in keys
             if raw.get(key) is not None
             and (key != "severity" or raw.get(key) == "warning")
+            and (key != "strict_groups" or raw.get(key) is True)
         }
         if any(
             name not in column_names

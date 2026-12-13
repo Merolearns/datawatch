@@ -68,7 +68,7 @@
   {% if run.cross_filtered %}
   <p class="note" role="status">
     {{ run.cross_filtered }} {{ "row did" if run.cross_filtered == 1 else "rows did" }}
-    not match a whole-file rule filter and were not counted
+    not match a cross-field rule filter and were not counted
     in that rule's total, counted per rule. Filtered rows are
     excluded by the contract's choice, separate from blank or
     invalid cells.

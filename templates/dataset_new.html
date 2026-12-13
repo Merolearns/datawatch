@@ -320,17 +320,22 @@
     doubled deliveries), or a value is unique within each group (one
     row per SKU per location). Grouped checks judge each group once:
     lines sum to each account's subtotal, or every location carries
-    between 1 and 5 rows. Sum, balance, and total band rules can
-    count only matching rows through the filter fields (paid
-    invoices only; matching is exact, including capitalization,
-    and values are comma separated); rows that do not match are
-    reported separately from skipped cells. A typed group subtotal
-    is the same amount every group must reach; use the subtotal
-    column kind when each group carries its own. Grouped checks
-    judge groups present in the file: a group missing entirely is
-    not checked, rows with a blank group are not judged by group
-    rules, and group values appear in results and shared fix
-    lists. Sums skip blank and invalid cells the
+    between 1 and 5 rows. Sum, balance, total band, and grouped
+    rules can count only matching rows through the filter fields
+    (paid invoices only; matching is exact, including
+    capitalization, and values go one per line so commas in
+    values work); rows that do not match are reported separately
+    from skipped cells, and a filter matching no rows fails
+    visibly. A typed group subtotal is the same amount every
+    group must reach; use the subtotal column kind when each
+    group carries its own. Grouped rules can also list expected
+    groups, one per line: a listed group with no counted rows in
+    a delivery is flagged by name, so a missing location cannot
+    pass silently, and strict mode flags arrived groups that are
+    not listed. Without an expected list, grouped checks judge
+    groups present in the file only. Rows with a blank group are
+    not judged by group rules, and group values appear in
+    results and shared fix lists. Sums skip blank and invalid cells the
     way a spreadsheet SUM does, and the report says how many were
     skipped. A row with a blank or invalid operand
     is judged by the column rules only, never double-flagged. Tolerance
@@ -421,8 +426,19 @@
         </select>
       </div>
       <div class="field">
-        <label>Count rows where filter is</label>
-        <input type="text" name="rule_filter_values" aria-label="Filter values" placeholder="paid, settled; sum/balance/band only" value="{{ rule.filter_values or '' }}">
+        <label>Count rows where filter is (one per line)</label>
+        <textarea name="rule_filter_values" aria-label="Filter values" rows="2" placeholder="paid&#10;settled">{{ rule.filter_values or '' }}</textarea>
+      </div>
+      <div class="field">
+        <label>Expected groups (one per line, grouped rules)</label>
+        <textarea name="rule_expected_groups" aria-label="Expected groups" rows="2" placeholder="North&#10;South">{{ rule.expected_groups or '' }}</textarea>
+      </div>
+      <div class="field">
+        <label>Unlisted groups</label>
+        <select name="rule_strict_groups" aria-label="Strict groups">
+          <option value="" {% if rule.strict_groups != 'yes' %}selected{% endif %}>judge normally</option>
+          <option value="yes" {% if rule.strict_groups == 'yes' %}selected{% endif %}>flag as unexpected (strict)</option>
+        </select>
       </div>
       <div class="field">
         <label>Minimum</label>
@@ -527,19 +543,26 @@ function describeRule(row) {
   var band = (min && max) ? 'between ' + min + ' and ' + max
     : min ? 'at least ' + min : max ? 'at most ' + max : 'in band (set a minimum or maximum)';
   var filterColumn = row.querySelector('select[name="rule_filter_column"]').value;
-  var filterValues = row.querySelector('input[name="rule_filter_values"]').value;
-  var filter = (filterColumn && filterValues)
-    ? ' counting only rows where ' + filterColumn + ' is ' + filterValues.split(',').map(function (v) { return '"' + v.trim() + '"'; }).join(' or ')
+  var filterValues = row.querySelector('textarea[name="rule_filter_values"]').value
+    .split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
+  var filter = (filterColumn && filterValues.length)
+    ? ' counting only rows where ' + filterColumn + ' is ' + filterValues.map(function (v) { return '"' + v + '"'; }).join(' or ')
+    : '';
+  var expectedGroups = row.querySelector('textarea[name="rule_expected_groups"]').value
+    .split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
+  var strict = row.querySelector('select[name="rule_strict_groups"]').value === 'yes';
+  var expectedNote = expectedGroups.length
+    ? ' Expects ' + expectedGroups.map(function (v) { return '"' + v + '"'; }).join(', ') + ' every delivery' + (strict ? '; unlisted groups flag' : '') + '.'
     : '';
   if (kind === 'sum_equals') return 'Whole file: ' + left + ' sums to ' + (expected || '(expected total)') + filter + '.';
   if (kind === 'sum_equals_column') return 'Whole file: ' + left + ' sums to the ' + right + ' total' + filter + '. Use this only when the same total repeats on every row.';
   if (kind === 'balance') return 'Whole file: ' + left + ' and ' + right + ' sums balance' + filter + '.';
   if (kind === 'total_band') return 'Whole file: ' + left + ' total ' + band + ' (bounds included)' + filter + '.';
   if (kind === 'row_count_band') return 'Whole file: row count ' + band + ' (bounds included, header not counted).';
-  if (kind === 'group_unique') return 'Every row: ' + left + ' unique within each ' + right + '.';
-  if (kind === 'group_sum_equals') return 'Each group: ' + left + ' sums to ' + (expected || '(expected subtotal)') + ' within each ' + right + '.';
-  if (kind === 'group_sum_equals_column') return 'Each group: ' + left + ' sums to the ' + result + ' subtotal within each ' + right + '. Use this only when the same subtotal repeats on every row of a group.';
-  if (kind === 'group_count_band') return 'Each group: rows per ' + left + ' ' + band + ' (bounds included).';
+  if (kind === 'group_unique') return 'Every row: ' + left + ' unique within each ' + right + filter + '.' + expectedNote;
+  if (kind === 'group_sum_equals') return 'Each group: ' + left + ' sums to ' + (expected || '(expected subtotal)') + ' within each ' + right + filter + '.' + expectedNote;
+  if (kind === 'group_sum_equals_column') return 'Each group: ' + left + ' sums to the ' + result + ' subtotal within each ' + right + filter + '. Use this only when the same subtotal repeats on every row of a group.' + expectedNote;
+  if (kind === 'group_count_band') return 'Each group: rows per ' + left + ' ' + band + ' (bounds included)' + filter + '.' + expectedNote;
   return '';
 }
 function refreshRulePreviews() {
@@ -554,9 +577,11 @@ document.getElementById('add-rule').addEventListener('click', function () {
   var rows = document.querySelectorAll('.rule-row');
   var last = rows[rows.length - 1];
   var clone = last.cloneNode(true);
-  clone.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+  clone.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
   clone.querySelector('select[name="rule_kind"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_severity"]').selectedIndex = 0;
+  clone.querySelector('select[name="rule_strict_groups"]').selectedIndex = 0;
+  clone.querySelector('select[name="rule_filter_column"]').selectedIndex = 0;
   last.after(clone);
   refreshRuleColumns();
   refreshRulePreviews();

@@ -131,12 +131,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   judge each group once: a column sums to a constant or to a
   subtotal column within each group (lines against each account's
   subtotal; a subtotal column that disagrees with itself inside a
-  group is flagged), and rows per group stay in a band. Groups are
-  judged as present in the file; a group missing entirely is not
-  checked, and a rule that can judge no group fails visibly.
-  Sum, balance, and total band rules can count only rows matching
-  a filter (filter column plus up to 10 values, exact match, such
-  as paid invoices only); rows that do not match are disclosed
+  group is flagged), and rows per group stay in a band. Grouped
+  rules can list expected groups (up to 200): a listed group with
+  no counted rows in a delivery is flagged by name, so a missing
+  location cannot pass silently, each listed group adds one
+  presence check whether it arrived or not, and strict mode also
+  flags arrived groups outside the list. Without a list, groups
+  are judged as present in the file, and a rule that can judge
+  no group fails visibly. Sum, balance, total band, and grouped
+  rules can count only rows matching a filter (filter column
+  plus up to 10 values, exact match, such as paid invoices
+  only; builder values go one per line so commas in values
+  work); rows that do not match are disclosed
   separately in `cross_filtered`, never mixed into skipped cells
   (a blank or invalid filter cell counts as skipped, not
   filtered), zero matching rows fail visibly on every filtered
@@ -144,7 +150,8 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   list is rejected at save. Aggregate
   violations are file-level: no row is blamed, the clean/bad split is
   untouched, and the delivery still fails. Each aggregate rule counts
-  as one check, grouped rules one check per group judged. Sums follow
+  as one check, grouped rules one check per group judged plus
+  one presence check per expected group. Sums follow
   spreadsheet SUM semantics with exact
   decimal arithmetic: blank and type-invalid cells are excluded, the
   violation message discloses how many, and the result counts them in

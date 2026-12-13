@@ -1715,16 +1715,22 @@ def _cross_rule_attributed_columns(rule):
         return {rule.get("left")}
     if kind == "product":
         return {rule.get("result")}
-    if kind in ("required_if", "total_band", "group_unique"):
+    if kind in ("required_if", "total_band"):
         return {rule.get("column")}
     if kind == "balance":
         return {rule.get("left")}
     if kind == "group_count_band":
         return {rule.get("group_by")}
+    if kind == "group_unique":
+        # Row repeats attribute to the value column; missing or
+        # unlisted expected groups attribute to the group column.
+        return {rule.get("column"), rule.get("group_by")}
     if kind in ("sum_equals", "group_sum_equals"):
         columns = {rule.get("column")}
         if rule.get("expected_column"):
             columns.add(rule["expected_column"])
+        if kind == "group_sum_equals":
+            columns.add(rule.get("group_by"))
         return columns
     if kind == "row_count_band":
         return {""}

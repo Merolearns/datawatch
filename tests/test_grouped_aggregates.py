@@ -376,6 +376,9 @@ def test_missing_filter_column_skips_rule_whole():
       "expected_column": "subtotal"}, "exactly one expected subtotal"),
     ({"kind": "group_sum_equals", "column": "amount",
       "group_by": "account", "expected_column": "account"},
+     "needs numeric columns"),
+    ({"kind": "group_sum_equals", "column": "amount",
+      "group_by": "account", "expected_column": "amount"},
      "different from the summed column"),
     ({"kind": "group_count_band", "group_by": "account"},
      "needs a minimum, a maximum, or both"),
@@ -401,13 +404,6 @@ def test_missing_filter_column_skips_rule_whole():
     ({"kind": "sum_equals", "column": "amount", "expected": 1,
       "filter_column": "nope", "filter_values": ["paid"]},
      "unknown column"),
-    ({"kind": "group_unique", "column": "account",
-      "group_by": "status", "filter_column": "status",
-      "filter_values": ["paid"]}, "Only sum, balance, and total band"),
-    ({"kind": "group_sum_equals", "column": "amount",
-      "group_by": "account", "expected": 1,
-      "filter_column": "status", "filter_values": ["paid"]},
-     "Only sum, balance, and total band"),
 ])
 def test_validate_contract_rejects_grouped_filter_nonsense(rule, match):
     with pytest.raises(ValueError, match=match):
@@ -563,7 +559,7 @@ BUILDER_FORM = {
     "rule_max": ["", "10", "", ""],
     "rule_severity": ["error"] * 4,
     "rule_filter_column": ["", "", "status", ""],
-    "rule_filter_values": ["", "", "paid, open", ""],
+    "rule_filter_values": ["", "", "paid\nopen", ""],
 }
 
 
@@ -579,7 +575,7 @@ def test_builder_round_trip_saves_grouped_and_filtered_rules(authed, db):
     ).get_data(as_text=True)
     assert 'value="group_sum_equals_column" selected' in page
     assert 'value="group_count_band" selected' in page
-    assert 'value="paid, open"' in page
+    assert "paid\nopen</textarea>" in page
     detail = authed.get(
         f"/datasets/{dataset['id']}"
     ).get_data(as_text=True)
@@ -619,13 +615,13 @@ def test_builder_group_sum_constant_and_filter_errors(authed, db):
     assert resp.status_code == 200
     assert "both a filter column" in resp.get_data(as_text=True)
     # Filter on a non-filterable kind blocks plainly.
-    form["rule_kind"] = ["group_count_band"]
-    form["rule_left"] = ["account"]
-    form["rule_min"] = ["1"]
+    form["rule_kind"] = ["compare"]
+    form["rule_left"] = ["debit"]
+    form["rule_right"] = ["credit"]
     form["rule_filter_column"] = ["status"]
     resp = authed.post("/datasets/new", data=form)
     assert resp.status_code == 200
-    assert "Only sum, balance, and total band" in (
+    assert "Only sum, balance, total band, and grouped" in (
         resp.get_data(as_text=True)
     )
 
@@ -692,7 +688,7 @@ def test_run_page_shows_group_failures_and_filter_note(authed, db):
     assert run["cross_filtered"] == 1
     page = authed.get(f"/runs/{run['id']}").get_data(as_text=True)
     assert "amount sums to 150 within account" in page
-    assert "not match a whole-file rule filter" in page
+    assert "not match a cross-field rule filter" in page
 
 
 def test_zero_filter_matches_fail_balance_and_band_too():
