@@ -2013,6 +2013,16 @@ def sanitize_cross_rules(raw_rules, column_names):
         keys = _CROSS_RULE_KEYS.get(raw.get("kind"))
         if keys is None:
             continue
+        if (
+            ("expected_groups" in raw or "strict_groups" in raw)
+            and "expected_groups" not in keys
+        ) or (
+            raw.get("strict_groups") is True
+            and not raw.get("expected_groups")
+        ):
+            # Stripping expected/strict data would silently
+            # weaken the rule; drop it whole instead.
+            continue
         rule = {
             key: raw.get(key)
             for key in keys

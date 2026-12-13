@@ -428,6 +428,9 @@ def _validate_filter(rule, columns):
         or any(
             not isinstance(value, str)
             or not value
+            or value != value.strip()
+            or "\n" in value
+            or "\r" in value
             or len(value) > MAX_ALLOWED_VALUE
             for value in filter_values
         )
@@ -436,7 +439,8 @@ def _validate_filter(rule, columns):
         raise ValueError(
             f"Filter values must be 1 to {MAX_FILTER_VALUES} "
             f"different values of 1 to {MAX_ALLOWED_VALUE} "
-            "characters."
+            "characters, with no leading or trailing spaces or "
+            "line breaks."
         )
     allowed = next(
         (
@@ -496,6 +500,9 @@ def _validate_expected_groups(rule, columns):
         or any(
             not isinstance(value, str)
             or not value
+            or value != value.strip()
+            or "\n" in value
+            or "\r" in value
             or len(value) > MAX_ALLOWED_VALUE
             for value in expected
         )
@@ -504,7 +511,8 @@ def _validate_expected_groups(rule, columns):
         raise ValueError(
             f"Expected groups must be 1 to {MAX_EXPECTED_GROUPS} "
             f"different values of 1 to {MAX_ALLOWED_VALUE} "
-            "characters."
+            "characters, with no leading or trailing spaces or "
+            "line breaks."
         )
     group_by = rule.get("group_by")
     allowed = next(
@@ -2430,6 +2438,12 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
     )
     rows = [row for _, row in matched]
     if rule.get("filter_column") is not None and not rows:
+        failures, checks = _expected_group_failures(
+            rule, set(), filtered, 0
+        )
+        if failures:
+            _report_group_failures(failures, violations, kind, severity)
+            return checks, filter_skipped, filtered
         _zero_filter_failure(rule, kind, attributed, violations, severity)
         return 1, filter_skipped, filtered
     groups, ungroupable = _group_rows(
@@ -2601,6 +2615,14 @@ def _evaluate_aggregate_rule(
             rule, rows, columns, headers
         )
         if rule.get("filter_column") is not None and not matched:
+            failures, checks = _expected_group_failures(
+                rule, set(), filtered, 0
+            )
+            if failures:
+                _report_group_failures(
+                    failures, violations, kind, severity
+                )
+                return checks, filter_skipped, filtered
             _zero_filter_failure(
                 rule, kind, column, violations, severity
             )
@@ -2865,15 +2887,17 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
         names = cross_rule_columns(rule)
         arrived = [resolved.get(name) for name in names]
         if any(header is None for header in arrived):
-            # An empty delivery resolves no columns, but expected
-            # groups are still missing by name: that is exactly
-            # the truncated delivery the list exists to catch.
-            # With rows present, a missing column stays covered by
-            # its missing-column violation and the rule skips.
+            # Expected groups flag by name even when the rule
+            # cannot judge rows: an empty delivery, or the group
+            # column missing from the header. Absence costs the
+            # same presence checks however it arrives, so a
+            # sender cannot dilute it by choosing the cheapest
+            # representation. The missing-column violation, when
+            # there is one, stays a separate fact.
             if (
-                not rows
-                and rule.get("kind") in GROUP_KINDS
+                rule.get("kind") in GROUP_KINDS
                 and rule.get("expected_groups")
+                and resolved.get(rule.get("group_by")) is None
             ):
                 severity = rule.get("severity")
                 if severity not in SEVERITIES:

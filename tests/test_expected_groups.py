@@ -566,3 +566,56 @@ def test_missing_group_warning_acknowledgeable_whole_rule(authed, db):
     run2 = store.get_run(db, store.list_runs(db, dataset["id"])[0]["id"])
     assert run2["warnings"] == 0
     assert run2["acknowledged_warnings"] == 1
+
+
+def test_zero_match_filter_with_expected_list_keeps_denominator():
+    rule = dict(
+        COUNT_BAND,
+        filter_column="status", filter_values=["paid"],
+    )
+    result = engine.validate(
+        [full(status="open")], only_rule(rule)
+    )
+    # Both expected groups missing: two presence checks, the
+    # same as an empty delivery, not one collapsed check.
+    assert result["cross_errors"] == 2
+    assert result["cross_checks_run"] == 2
+    assert all(
+        "no rows matched the filter" in v["message"]
+        for v in result["violations"]
+        if v["rule"] == "group_count_band"
+    )
+
+
+def test_missing_group_column_still_names_expected_groups():
+    rows = [{"sku": "A1", "qty": "1", "status": "paid",
+             "channel": "direct"}]
+    result = engine.validate(rows, only_rule(COUNT_BAND))
+    missing = [
+        v for v in result["violations"]
+        if v["rule"] == "group_count_band"
+    ]
+    assert {v["value"] for v in missing} == {"North", "South"}
+    assert result["cross_checks_run"] == 2
+
+
+def test_unrepresentable_values_rejected_at_validation():
+    for rule in (
+        dict(COUNT_BAND, expected_groups=["North\nSouth"]),
+        dict(COUNT_BAND, expected_groups=[" South"]),
+        dict(COUNT_BAND, filter_column="status",
+             filter_values=["paid\nopen"]),
+    ):
+        with pytest.raises(ValueError, match="line breaks"):
+            engine.validate_contract(only_rule(rule))
+
+
+def test_sanitize_drops_rule_it_would_weaken():
+    names = {c["name"] for c in STOCK["columns"]}
+    raw = [{"kind": "sum_equals", "column": "qty", "expected": 1,
+            "expected_groups": ["North"]}]
+    assert checker.sanitize_cross_rules(raw, names) == []
+    raw = [dict(COUNT_BAND, strict_groups=True,
+                expected_groups=None)]
+    raw[0] = {k: v for k, v in raw[0].items() if v is not None}
+    assert checker.sanitize_cross_rules(raw, names) == []
