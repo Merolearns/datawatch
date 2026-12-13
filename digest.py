@@ -23,6 +23,9 @@ Definitions, stated on the page so the numbers are checkable:
   the dataset aggregate cap and numeric deviation bound subsets
   named apart so the guard that fired is visible. The
   dataset aggregate deviation cap subset is named apart too.
+  Guard totals count every guard that fired, including ones
+  hidden behind another, so they do not add up to the excess
+  total; they are shown beside the precedence subsets.
 - Acknowledgement expiries: active warning acknowledgements
   expiring within the next seven days, per dataset.
 - Near-ceiling acknowledgements: active acknowledgements whose
@@ -41,6 +44,21 @@ import health
 import store
 
 WINDOW_DAYS = 7
+
+
+def _sum_reasons(datasets, key):
+    totals = {}
+    for row in datasets:
+        for reason, count in (row.get(key) or {}).items():
+            totals[reason] = totals.get(reason, 0) + count
+    return {
+        reason: totals[reason]
+        for reason in (
+            "ceiling", "deviation", "aggregate_cap",
+            "aggregate_deviation_cap",
+        )
+        if reason in totals
+    }
 
 
 def weekly_digest(db_path, user_id, now=None):
@@ -122,6 +140,15 @@ def weekly_digest(db_path, user_id, now=None):
                 "acknowledgement_aggregate_deviation_excess_total"
             ) or 0
             for r in datasets
+        ),
+        # Guard totals across deliveries: precedence counts
+        # each excess warning once, guard counts every guard
+        # that fired and does not add up.
+        "acknowledgement_excess_reasons": _sum_reasons(
+            datasets, "acknowledgement_excess_reasons"
+        ),
+        "acknowledgement_guard_reasons": _sum_reasons(
+            datasets, "acknowledgement_guard_reasons"
         ),
         "upcoming_ack_expiries": sum(
             r["upcoming_ack_expiries"] for r in datasets

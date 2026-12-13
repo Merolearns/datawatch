@@ -556,6 +556,12 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         "acknowledgement_provisional_excess_warnings": result.get(
             "acknowledgement_provisional_excess_warnings", 0
         ),
+        "acknowledgement_excess_reasons": result.get(
+            "acknowledgement_excess_reasons", {}
+        ),
+        "acknowledgement_guard_reasons": result.get(
+            "acknowledgement_guard_reasons", {}
+        ),
         "total_rows": result["total_rows"],
         "checks_run": result["checks_run"],
         "violations_summary": result["violations_summary"],

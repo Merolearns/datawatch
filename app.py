@@ -3108,6 +3108,15 @@ def create_app(db_path=None):
                         0,
                     )
                 ),
+                # Precedence counts each excess warning once;
+                # guard counts every guard that fired and does
+                # not add up to the excess total.
+                "acknowledgement_excess_reasons": summary.get(
+                    "acknowledgement_excess_reasons", {}
+                ),
+                "acknowledgement_guard_reasons": summary.get(
+                    "acknowledgement_guard_reasons", {}
+                ),
                 "total_rows": summary["total_rows"],
                 "created_at": summary["created_at"],
                 "contract_version_id": summary["contract_version_id"],

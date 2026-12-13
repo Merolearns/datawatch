@@ -212,11 +212,29 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   the snooze marker.
   When aggregate-deviation demotion frees aggregate-cap
   headroom, the next aggregate-excess warnings take the
-  freed credit deterministically (oldest
-  acknowledgement first, then validation order), and the
-  run page
-  discloses every guard that fired on excess warnings, not
-  only the precedence winner that counted them.
+  freed credit, with priority rotating to the
+  acknowledgement least recently given refill credit
+  (never-credited acknowledgements queue by creation
+  time, so new or recreated ones cannot starve or jump
+  ahead of credited ones; acknowledgement id breaks
+  ties, then validation order within one
+  acknowledgement; scheduled re-checks do not move the
+  rotation), so the oldest
+  acknowledgement does not win every delivery. Every
+  guard that fired on excess warnings is disclosed, not
+  only the precedence winner that counted them: run
+  pages, alert messages, webhook payloads, email alerts,
+  the digest, share pages, and the ingest and runs APIs
+  carry guard counts beside the precedence counts, with
+  non-additive wording where they differ (one warning can
+  sit under several guards); alerts and share pages carry
+  counts only, never acknowledged values or group names.
+  Provisional and review-deadline dates keep a cadence
+  basis snapshot (history median, stated interval, or
+  thin history, with the window days and whether the cap
+  or floor set it), shown beside the operative date on
+  the dataset page; the date does not move if cadence
+  later changes.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -717,7 +735,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1360 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1372 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

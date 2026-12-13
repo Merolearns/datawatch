@@ -1103,6 +1103,28 @@ def get_run(db_path, run_id):
         metadata = result.pop("violation_metadata_json")
         if metadata:
             result.update(json.loads(metadata))
+            # Guard totals for share/alert/digest surfaces:
+            # counts only, never acknowledged values or group
+            # names. Older runs derive them from the detail.
+            detail = result.get(
+                "acknowledgement_excess_detail"
+            )
+            if detail is not None and (
+                "acknowledgement_guard_reasons" not in result
+                or "acknowledgement_excess_reasons" not in result
+            ):
+                precedence, guards = (
+                    engine.guard_reason_totals(detail)
+                )
+                result.setdefault(
+                    "acknowledgement_excess_reasons", precedence
+                )
+                result.setdefault(
+                    "acknowledgement_guard_reasons", guards
+                )
+            result["acknowledgement_guard_disclosure"] = (
+                engine.guard_disclosure(detail)
+            )
         else:
             # Legacy runs have no metadata. Aggregate in SQLite so reading
             # one cannot materialize an unbounded violation list, while
@@ -1424,7 +1446,64 @@ def digest_rows(db_path, user_id, since_iso):
             entry["is_sample"] = _is_sample_contract_json(
                 entry.pop("contract_json")
             )
+            entry["acknowledgement_excess_reasons"] = {}
+            entry["acknowledgement_guard_reasons"] = {}
             result.append(entry)
+        # Guard totals across the window's deliveries, from
+        # the stored excess detail (counts only). Only runs
+        # with excess carry detail, so this stays small.
+        by_id = {entry["id"]: entry for entry in result}
+        detail_rows = conn.execute(
+            """
+            SELECT r.dataset_id, r.violation_metadata_json
+            FROM runs r
+            JOIN datasets d ON d.id = r.dataset_id
+            WHERE d.user_id = ?
+              AND r.source IN ('manual', 'api', 'url')
+              AND r.total_rows > 0
+              AND r.created_at > ?
+              AND r.acknowledgement_excess_warnings > 0
+              AND r.violation_metadata_json IS NOT NULL
+            """,
+            (user_id, since_iso),
+        ).fetchall()
+        for dataset_id, metadata_json in detail_rows:
+            entry = by_id.get(dataset_id)
+            if entry is None:
+                continue
+            try:
+                detail = json.loads(metadata_json).get(
+                    "acknowledgement_excess_detail", []
+                )
+            except (TypeError, ValueError):
+                continue
+            precedence, guards = engine.guard_reason_totals(
+                detail
+            )
+            for target, totals in (
+                (
+                    entry["acknowledgement_excess_reasons"],
+                    precedence,
+                ),
+                (
+                    entry["acknowledgement_guard_reasons"],
+                    guards,
+                ),
+            ):
+                for reason, count in totals.items():
+                    target[reason] = (
+                        target.get(reason, 0) + count
+                    )
+        for entry in result:
+            for key in (
+                "acknowledgement_excess_reasons",
+                "acknowledgement_guard_reasons",
+            ):
+                entry[key] = {
+                    reason: entry[key][reason]
+                    for reason in engine.GUARD_REASON_ORDER
+                    if reason in entry[key]
+                }
         return result
 
 
@@ -2837,6 +2916,47 @@ def ack_cadence_windows(db_path, dataset_id):
     }
 
 
+def cadence_basis_snapshot(windows, kind, now=None):
+    """JSON-able snapshot of the cadence basis behind one
+    operative date. kind is "provisional" or "review".
+    basis is "history" (median delivery interval), "setting"
+    (owner-stated expected interval), or "thin" (history too
+    thin, floor window). capped/floored say whether the cap
+    or floor, rather than cadence, set the window."""
+    window = windows[f"{kind}_days"]
+    floor = (
+        ACK_BACKFILL_PROVISIONAL_DAYS
+        if kind == "provisional"
+        else ACK_REVIEW_DEADLINE_DAYS
+    )
+    cap = (
+        ACK_PROVISIONAL_MAX_DAYS
+        if kind == "provisional"
+        else ACK_REVIEW_MAX_DAYS
+    )
+    interval = windows.get("interval_days")
+    return {
+        "basis": windows.get("basis") or "thin",
+        "interval_days": interval,
+        "window_days": window,
+        "capped": bool(interval is not None and window >= cap),
+        "floored": bool(window <= floor),
+        "set_at": (now or datetime.now(timezone.utc)).isoformat(),
+    }
+
+
+def _parse_cadence_basis(raw):
+    if not raw:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def ack_near_ceiling(ack):
     ceiling = ack.get("ceiling")
     matched = ack.get("last_matched_count")
@@ -3159,6 +3279,24 @@ def _init_warning_acknowledgements(conn) -> None:
     ):
         _add_column_if_missing(
             conn, "warning_acknowledgements", column, "TEXT"
+        )
+    # Cadence basis snapshots: the interval, basis, window,
+    # and cap/floor state in force when each operative date
+    # was set, as JSON, so the dataset page can show why the
+    # date is what it is even after cadence moves.
+    # last_refill_at records when this acknowledgement last
+    # received refill credit, so refill priority rotates to
+    # the least recently credited; never-credited
+    # acknowledgements queue by creation time, so a stream
+    # of new acknowledgements cannot starve credited ones
+    # or jump the queue by being recreated.
+    for column, kind in (
+        ("provisional_basis", "TEXT"),
+        ("review_basis", "TEXT"),
+        ("last_refill_at", "TEXT"),
+    ):
+        _add_column_if_missing(
+            conn, "warning_acknowledgements", column, kind
         )
     # Matched volume per delivery, for the near-ceiling trend.
     conn.executescript(
@@ -3730,6 +3868,12 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
             and ack_review_paused(entry, now_iso)
         )
         entry["legacy"] = ack_is_legacy(entry)
+        entry["provisional_basis"] = _parse_cadence_basis(
+            entry.get("provisional_basis")
+        )
+        entry["review_basis"] = _parse_cadence_basis(
+            entry.get("review_basis")
+        )
         # Last deliveries matched volume, oldest first, as plain
         # numbers. Acknowledgements from before the history fall
         # back to their latest matched count alone.
@@ -3906,6 +4050,11 @@ def warning_acknowledgement_matcher(
             ),
             "backfill_deviations": {},
             "provisional": bool(ack.get("provisional")),
+            "refill_priority_at": (
+                ack.get("last_refill_at")
+                or ack.get("created_at")
+                or ""
+            ),
             "matched": 0,
             "excess_reasons": {},
             # Every guard that demonstrably fired on an excess
@@ -4280,9 +4429,14 @@ def warning_acknowledgement_matcher(
             # Refill: deviation demotion frees count-cap
             # headroom, so the next aggregate-excess warnings
             # take the freed credit instead of the cap going
-            # unused. Deterministic order (acknowledgement id,
-            # then validation order); a candidate whose
-            # deviation would break the deviation cap is
+            # unused. Priority rotates to the least recently
+            # refill-credited acknowledgement; never-credited
+            # acknowledgements queue by creation time, so new
+            # or recreated acknowledgements cannot starve or
+            # jump ahead of credited ones. Acknowledgement id
+            # breaks ties, then validation order within one
+            # acknowledgement. A candidate
+            # whose deviation would break the deviation cap is
             # skipped and that guard is disclosed for it.
             if aggregate_cap is not None:
                 credited_final = (
@@ -4291,8 +4445,17 @@ def warning_acknowledgement_matcher(
                 )
                 headroom = aggregate_cap - credited_final
                 if headroom > 0:
+                    def refill_priority(ack_id):
+                        return (
+                            ack_info[ack_id].get(
+                                "refill_priority_at"
+                            ) or "",
+                            ack_id,
+                        )
+
                     for ack_id in sorted(
-                        aggregate_excess_keys
+                        aggregate_excess_keys,
+                        key=refill_priority,
                     ):
                         if headroom <= 0:
                             break
@@ -4328,6 +4491,12 @@ def warning_acknowledgement_matcher(
                                 continue
                             total += amount
                             promoted.append(key)
+                            if ack_id not in (
+                                matches.refill_credited
+                            ):
+                                matches.refill_credited.append(
+                                    ack_id
+                                )
                             tally(
                                 ack_id, "aggregate_cap", -1
                             )
@@ -4335,6 +4504,7 @@ def warning_acknowledgement_matcher(
         return demoted, promoted
 
     matches.finalize = finalize
+    matches.refill_credited = []
     matches._finalized = False
     matches.excess = 0
     matches.excess_by_ack = {}
@@ -4757,11 +4927,17 @@ def mark_acknowledgement_alerted(db_path, ack, kind, now=None):
         return True
 
 
-def record_ack_matched_counts(db_path, matcher, run_id):
+def record_ack_matched_counts(
+    db_path, matcher, run_id, delivery=True
+):
     """Persist each acknowledgement's matched volume on the run
     just saved, for the near-ceiling indicator. Matched includes
     warnings past the ceiling: that volume is exactly what the
-    indicator must not hide."""
+    indicator must not hide. On a real delivery, acknowledgements
+    that received refill credit are stamped with this run, so
+    refill priority rotates to the least recently credited on
+    the next delivery; scheduled re-checks never move the
+    rotation."""
     ack_info = getattr(matcher, "ack_info", None)
     if not ack_info:
         return
@@ -4792,6 +4968,16 @@ def record_ack_matched_counts(db_path, matcher, run_id):
                 "  ORDER BY id DESC LIMIT ?)",
                 (ack_id, ack_id, ACK_MATCHED_HISTORY_KEEP),
             )
+        if delivery:
+            for ack_id in getattr(
+                matcher, "refill_credited", []
+            ):
+                conn.execute(
+                    "UPDATE warning_acknowledgements"
+                    " SET last_refill_at = ?"
+                    " WHERE id = ?",
+                    (_utc_now(), ack_id),
+                )
 
 
 def set_acknowledgement_materiality(
@@ -4930,9 +5116,15 @@ def backfill_legacy_acknowledgements(
                 cadence_cache[ack["dataset_id"]] = (
                     ack_cadence_windows(
                         db_path, ack["dataset_id"]
-                    )["provisional_days"]
+                    )
                 )
-            provisional_days = cadence_cache[ack["dataset_id"]]
+            windows = cadence_cache[ack["dataset_id"]]
+            provisional_days = windows["provisional_days"]
+            provisional_basis = json.dumps(
+                cadence_basis_snapshot(
+                    windows, "provisional", now=now_dt
+                )
+            )
             provisional_until = (
                 now_dt + timedelta(days=provisional_days)
             ).isoformat()
@@ -5000,8 +5192,10 @@ def backfill_legacy_acknowledgements(
                 " deviation_bounds_by_group = ?,"
                 " backfilled_at = ?,"
                 " backfill_provisional_until = ?,"
+                " provisional_basis = ?,"
                 " backfill_confirmed_at = NULL,"
                 " review_deadline_at = NULL,"
+                " review_basis = NULL,"
                 " review_warned_at = NULL,"
                 " review_paused_alerted_at = NULL,"
                 " review_snoozed_at = NULL,"
@@ -5027,6 +5221,7 @@ def backfill_legacy_acknowledgements(
                     bounds_by_group,
                     now_dt.isoformat(),
                     provisional_until,
+                    provisional_basis,
                     ack_id,
                     1 if numeric else 0,
                 ),
@@ -5249,6 +5444,7 @@ def rollback_backfill_acknowledgement(
             " materiality_percent = NULL,"
             " backfilled_at = NULL,"
             " backfill_provisional_until = NULL,"
+            " provisional_basis = NULL,"
             " backfill_declined_at = ? WHERE id = ?",
             (now_iso, ack_id),
         )
@@ -5352,17 +5548,24 @@ def confirm_expired_provisional_backfills(db_path, now=None):
     return confirmed
 
 
-def set_ack_review_deadline(db_path, ack_id, deadline_iso):
-    """Stamp a forced-review deadline once. Returns True when
-    this call set it."""
+def set_ack_review_deadline(
+    db_path, ack_id, deadline_iso, basis=None
+):
+    """Stamp a forced-review deadline once, with the cadence
+    basis snapshot behind it. Returns True when this call
+    set it."""
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "UPDATE warning_acknowledgements"
-            " SET review_deadline_at = ?"
+            " SET review_deadline_at = ?, review_basis = ?"
             " WHERE id = ? AND review_deadline_at IS NULL"
             " AND revoked_at IS NULL AND consumed_at IS NULL",
-            (deadline_iso, ack_id),
+            (
+                deadline_iso,
+                json.dumps(basis) if basis else None,
+                ack_id,
+            ),
         )
         return cur.rowcount > 0
 
@@ -5450,9 +5653,13 @@ def snooze_ack_review_deadline(
                 "once. Set explicit limits, deliver a real "
                 "file, or archive the dataset instead."
             )
-        window_days = ack_cadence_windows(
-            db_path, dataset_id
-        )["review_days"]
+        windows = ack_cadence_windows(db_path, dataset_id)
+        window_days = windows["review_days"]
+        review_basis = json.dumps(
+            cadence_basis_snapshot(
+                windows, "review", now=now_dt
+            )
+        )
         base = max(now_iso, ack["review_deadline_at"])
         new_deadline = (
             datetime.fromisoformat(base)
@@ -5461,13 +5668,17 @@ def snooze_ack_review_deadline(
         cur = conn.execute(
             "UPDATE warning_acknowledgements SET"
             " review_deadline_at = ?,"
+            " review_basis = ?,"
             " review_warned_at = NULL,"
             " review_paused_alerted_at = NULL,"
             " review_snoozed_at = ?,"
             " review_snooze_reason = ?"
             " WHERE id = ? AND review_snoozed_at IS NULL"
             " AND review_deadline_at IS NOT NULL",
-            (new_deadline, now_iso, reason, ack_id),
+            (
+                new_deadline, review_basis, now_iso, reason,
+                ack_id,
+            ),
         )
         if cur.rowcount == 0:
             return False, (
@@ -5502,6 +5713,7 @@ def clear_ack_review_deadline(db_path, ack, now=None):
         cur = conn.execute(
             "UPDATE warning_acknowledgements SET"
             " review_deadline_at = NULL,"
+            " review_basis = NULL,"
             " review_warned_at = NULL,"
             " review_paused_alerted_at = NULL"
             " WHERE id = ? AND review_deadline_at IS NOT NULL"
@@ -6082,6 +6294,14 @@ def _run_summary(conn, row):
         parsed = json.loads(metadata)
         summary["violations_total"] = parsed["violations_total"]
         summary["violations_summary"] = parsed.get("violations_summary", [])
+        detail = parsed.get("acknowledgement_excess_detail", [])
+        precedence, guards = engine.guard_reason_totals(detail)
+        summary["acknowledgement_excess_reasons"] = parsed.get(
+            "acknowledgement_excess_reasons", precedence
+        )
+        summary["acknowledgement_guard_reasons"] = parsed.get(
+            "acknowledgement_guard_reasons", guards
+        )
     else:
         summary["violations_total"] = conn.execute(
             "SELECT COUNT(*) FROM violations WHERE run_id = ?", (summary["id"],)
@@ -6415,7 +6635,9 @@ def export_account(db_path, user_id):
                             " backfill_confirmed_at,"
                             " backfill_declined_at,"
                             " review_deadline_at, review_snoozed_at,"
-                            " review_snooze_reason"
+                            " review_snooze_reason,"
+                            " provisional_basis, review_basis,"
+                            " last_refill_at"
                             " FROM warning_acknowledgements"
                             " WHERE dataset_id = ? ORDER BY id DESC"
                             " LIMIT 100",

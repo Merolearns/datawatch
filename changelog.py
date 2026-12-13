@@ -33,6 +33,26 @@ ENTRIES = [
             "and run pages now disclose every guard that "
             "fired on excess warnings, not only the one "
             "that counted them.",
+            "That guard disclosure now rides everywhere: "
+            "alert messages, webhook payloads, email "
+            "alerts, the weekly digest, share pages, and "
+            "the API carry every guard that fired beside "
+            "the counts that were already shown, with a "
+            "plain note where the guard counts do not add "
+            "up. Alerts and share pages show counts only, "
+            "never acknowledged values or group names.",
+            "Refill credit rotates: when freed credit is "
+            "handed to held-back warnings, priority goes "
+            "to the acknowledgement least recently given "
+            "that credit, so the oldest acknowledgement "
+            "does not win every delivery.",
+            "Provisional and review-deadline dates now "
+            "remember why they are what they are: the "
+            "dataset page shows the cadence basis behind "
+            "each date (delivery history, your stated "
+            "interval, or thin history, with the window "
+            "and any cap or floor), and the date does not "
+            "move if cadence later changes.",
             "Printed run and share reports now carry an identity "
             "block: dataset, run number and date, contract "
             "version, score, and a short verification code you "

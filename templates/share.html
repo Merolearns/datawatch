@@ -37,6 +37,7 @@
       in an acknowledged group exceeded what the owner accepted
       (volume, dataset total, or deviation from the expected total)
       and need review; they are counted in the warnings above.
+      {% if run.acknowledgement_guard_disclosure %}{{ run.acknowledgement_guard_disclosure }}{% endif %}
     </p>
     {% endif %}
 

@@ -2571,6 +2571,18 @@ def violation_metadata(result):
     metadata["acknowledgement_excess_detail"] = result.get(
         "acknowledgement_excess_detail", []
     )
+    precedence, guards = guard_reason_totals(
+        metadata["acknowledgement_excess_detail"]
+    )
+    metadata["acknowledgement_excess_reasons"] = result.get(
+        "acknowledgement_excess_reasons", precedence
+    )
+    metadata["acknowledgement_guard_reasons"] = result.get(
+        "acknowledgement_guard_reasons", guards
+    )
+    metadata["acknowledgement_refill_credited"] = result.get(
+        "acknowledgement_refill_credited", 0
+    )
     metadata["acknowledgement_aggregate_excess_warnings"] = (
         result.get("acknowledgement_aggregate_excess_warnings", 0)
     )
@@ -3797,6 +3809,85 @@ def _evaluate_cross_rules(
     return checks, skipped, filtered
 
 
+
+GUARD_REASON_ORDER = (
+    "ceiling",
+    "deviation",
+    "aggregate_cap",
+    "aggregate_deviation_cap",
+)
+GUARD_REASON_LABELS = {
+    "ceiling": "the ceiling",
+    "deviation": "the deviation bound",
+    "aggregate_cap": "the dataset aggregate cap",
+    "aggregate_deviation_cap": (
+        "the dataset aggregate deviation cap"
+    ),
+}
+
+
+def guard_reason_totals(detail):
+    """Aggregate (precedence, guard) reason counts across the
+    per-acknowledgement excess detail. Precedence counts each
+    excess warning once, under the first guard that fired;
+    guard counts every guard that demonstrably fired, so one
+    warning can appear under more than one guard and the guard
+    counts do not add up to the excess total. Counts only:
+    no acknowledged values or group names, so the totals are
+    safe for alerts, share pages, and the digest."""
+    precedence = {}
+    guards = {}
+    for item in detail or []:
+        for reason, count in (item.get("reasons") or {}).items():
+            if count:
+                precedence[reason] = (
+                    precedence.get(reason, 0) + count
+                )
+        for reason, count in (
+            item.get("guard_reasons") or {}
+        ).items():
+            if count:
+                guards[reason] = guards.get(reason, 0) + count
+    ordered = [
+        reason for reason in GUARD_REASON_ORDER
+        if reason in precedence or reason in guards
+    ] + sorted(
+        (set(precedence) | set(guards))
+        - set(GUARD_REASON_ORDER)
+    )
+    return (
+        {reason: precedence[reason] for reason in ordered
+         if reason in precedence},
+        {reason: guards[reason] for reason in ordered
+         if reason in guards},
+    )
+
+
+def guard_disclosure(detail):
+    """One plain sentence naming every guard that fired on
+    excess warnings, or None when the guard counts match the
+    precedence counts already disclosed (nothing was hidden
+    behind another guard). Non-additive wording is explicit
+    because one warning can sit under several guards."""
+    precedence, guards = guard_reason_totals(detail)
+    if not guards or guards == precedence:
+        return None
+    parts = ", ".join(
+        f"{count} past {GUARD_REASON_LABELS.get(reason, reason)}"
+        for reason, count in guards.items()
+    )
+    total = sum(precedence.values())
+    return (
+        f"The {total} excess warning"
+        f"{'s are' if total != 1 else ' is'} counted once "
+        "each in the totals above. Counting every "
+        "acknowledgement guard that fired, including ones "
+        "hidden behind another (one warning can appear "
+        "under more than one guard, so these counts do "
+        f"not add up): {parts}."
+    )
+
+
 def _excess_detail(matcher):
     """Per-acknowledgement excess breakdown from a matcher, or []
     when the matcher carries no tallies."""
@@ -4178,6 +4269,21 @@ def validate(
         # reconciliation instead of a bare total.
         "acknowledgement_excess_detail": _excess_detail(acknowledged)
         if counts is None else [],
+        # Guard totals across the detail: precedence counts
+        # each excess warning once; guard counts every guard
+        # that fired and do not add up (see guard_reason_totals).
+        "acknowledgement_excess_reasons": guard_reason_totals(
+            _excess_detail(acknowledged)
+        )[0] if counts is None else {},
+        "acknowledgement_guard_reasons": guard_reason_totals(
+            _excess_detail(acknowledged)
+        )[1] if counts is None else {},
+        # Acknowledgements given freed aggregate-cap credit
+        # under the least-recently-credited rotation, so the
+        # run page can say rotation happened.
+        "acknowledgement_refill_credited": len(
+            getattr(acknowledged, "refill_credited", [])
+        ) if counts is None else 0,
         # Subsets of the excess above, by guard: warnings held
         # back by the dataset aggregate cap, and numeric
         # aggregate warnings whose deviation outgrew the bound

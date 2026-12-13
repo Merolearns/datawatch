@@ -323,7 +323,10 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
     if ack_matcher is not None:
-        store.record_ack_matched_counts(db_path, ack_matcher, run_id)
+        store.record_ack_matched_counts(
+            db_path, ack_matcher, run_id,
+            delivery=source in ("manual", "api", "url"),
+        )
         if source in ("manual", "api", "url"):
             # Legacy acknowledgements record their standard
             # guards from this delivery; it was judged under
@@ -447,6 +450,16 @@ def _purge_run_sources(db_path, user_id):
         logger.warning("event=source_purge_error error_type=%s", type(exc).__name__)
 
 
+def _guard_sentence(result):
+    """Guard disclosure for alert text, or empty string.
+    Counts only: no acknowledged values or group names ever
+    ride an alert, webhook, or email."""
+    sentence = engine.guard_disclosure(
+        result.get("acknowledgement_excess_detail")
+    )
+    return f" {sentence}" if sentence else ""
+
+
 def evaluate_alerts(db_path, dataset, result, run_id):
     """Create alerts for any rule the run broke. Returns the created alerts."""
     rules = store.get_alert_rules(db_path, dataset["id"])
@@ -524,6 +537,7 @@ def evaluate_alerts(db_path, dataset, result, run_id):
                 "on the dataset page. If that delivery was "
                 "unusual, adjust the limits there"
             )
+        message += _guard_sentence(result)
         alert_id = store.create_alert(
             db_path, dataset["id"], run_id, "warnings_above", message
         )
@@ -555,7 +569,7 @@ def evaluate_alerts(db_path, dataset, result, run_id):
             "the dataset aggregate deviation cap on the "
             "dataset page; clearing returns to the derived "
             "default, it does not remove the cap."
-        )
+        ) + _guard_sentence(result)
         alert_id = store.create_alert(
             db_path, dataset["id"], run_id,
             "ack_aggregate_deviation_cap", message,
@@ -647,6 +661,26 @@ def webhook_payload(dataset, alert, run=None):
             "total_rows": run["total_rows"],
             "report_path": f"/runs/{run['id']}",
         }
+        # Guard totals, counts only (no acknowledged values
+        # or group names): precedence counts each excess
+        # warning once, guard counts every guard that fired
+        # and does not add up to the excess total.
+        detail = run.get("acknowledgement_excess_detail")
+        precedence = run.get(
+            "acknowledgement_excess_reasons"
+        )
+        guards = run.get("acknowledgement_guard_reasons")
+        if precedence is None or guards is None:
+            precedence, guards = engine.guard_reason_totals(
+                detail
+            )
+        if guards:
+            payload["run"][
+                "acknowledgement_excess_reasons"
+            ] = precedence
+            payload["run"][
+                "acknowledgement_guard_reasons"
+            ] = guards
         origin = public_origin()
         if origin:
             payload["run"]["report_url"] = origin + payload["run"]["report_path"]
@@ -810,6 +844,11 @@ def dispatch_email_alert(db_path, dataset, alert, run=None):
                 f"Errors: {run['errors']}",
                 f"Rows: {run['total_rows']}",
             ]
+            sentence = engine.guard_disclosure(
+                run.get("acknowledgement_excess_detail")
+            )
+            if sentence:
+                lines += ["", sentence]
             origin = mailer.configured_origin()
             if origin:
                 lines += ["", f"Report: {origin}/runs/{run['id']}"]
@@ -1134,15 +1173,19 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 # Cadence-scaled: a monthly dataset gets
                 # windows that span real deliveries, not a
                 # fixed 30 days.
-                review_days = store.ack_cadence_windows(
+                windows = store.ack_cadence_windows(
                     db_path, ack["dataset_id"]
-                )["review_days"]
+                )
+                review_days = windows["review_days"]
                 deadline = (
                     now
                     + datetime.timedelta(days=review_days)
                 ).isoformat()
                 if not store.set_ack_review_deadline(
-                    db_path, ack["id"], deadline
+                    db_path, ack["id"], deadline,
+                    basis=store.cadence_basis_snapshot(
+                        windows, "review", now=now
+                    ),
                 ):
                     continue
                 message = (
