@@ -824,7 +824,9 @@ let out = "";
 globalThis.Blob = class { constructor(parts) { out = parts.join(""); } };
 globalThis.URL = { createObjectURL() { return "blob:x"; }, revokeObjectURL() {} };
 const buttons = ["clean", "bad", "violations"].map((k) => ({
-  k, getAttribute() { return k; }, addEventListener(_, f) { this.f = f; },
+  k, textContent: k, getAttribute() { return k; },
+  setAttribute() {}, removeAttribute() {},
+  addEventListener(_, f) { this.f = f; },
 }));
 globalThis.document = {
   getElementById() { return { textContent: fs.readFileSync(payloadPath, "utf8") }; },
