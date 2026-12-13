@@ -146,7 +146,7 @@ def test_exact_score_with_capped_retained_violations(monkeypatch):
     assert result["violations_truncated"] is True
     assert result["bad_rows"] == list(range(1, 11))
     assert result["violations_summary"] == [
-        {"column": "status", "rule": "allowed", "count": 10}
+        {"column": "status", "rule": "allowed", "severity": "error", "count": 10}
     ]
     assert result["checks_run"] == 30
     assert result["score"] == 66.7

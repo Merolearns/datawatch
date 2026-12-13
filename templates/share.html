@@ -16,12 +16,13 @@
 
     <div class="share-result {% if run.errors == 0 %}is-pass{% else %}is-fail{% endif %}">
       <span class="share-score">{{ "%.1f"|format(run.score) }}<span class="share-out-of">/100</span></span>
-      <span class="share-verdict">{% if run.errors == 0 %}Passed{% else %}Failed{% endif %}</span>
+      <span class="share-verdict">{% if run.errors > 0 %}Failed{% elif run.warnings > 0 %}Passed with warnings{% else %}Passed{% endif %}</span>
     </div>
 
     <dl class="share-stats">
       <div><dt>Rows</dt><dd>{{ run.total_rows }}</dd></div>
       <div><dt>Errors</dt><dd>{{ run.errors }}</dd></div>
+      <div><dt>Warnings</dt><dd>{{ run.warnings }}</dd></div>
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
 
@@ -55,20 +56,20 @@
     {% endif %}
 
     <h2>Problems by column</h2>
-    {% if grouped %}
+    {% if grouped_errors %}
     <table class="table">
       <caption class="sr-only">Violation counts by column and rule</caption>
       <thead>
         <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Count</th></tr>
       </thead>
       <tbody>
-        {% for (column, rule), count in grouped %}
+        {% for (column, rule), count in grouped_errors %}
         <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ count }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
 
-    <h2>Violations</h2>
+    <h2>Errors</h2>
     <table class="table">
       <caption class="sr-only">Individual violations</caption>
       <thead>
@@ -85,11 +86,52 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if run.violations_total > limit %}
-    <p class="muted small">Showing {{ violations|length }} of {{ run.violations_total }} violations. The CSV contains {{ run.violations|length }} violations.</p>
-    {% endif %}
     {% else %}
-    <p>No problems found. Every row matched the data contract.</p>
+    <p>No errors found.{% if not grouped_warnings %} Every row matched the data contract.{% endif %}</p>
+    {% endif %}
+
+    {% if grouped_warnings %}
+    <h2>Warnings</h2>
+    <p class="muted">
+      Warnings are soft-rule notes from warning-severity columns. They
+      do not fail this delivery, no resend is needed for them, and
+      their rows stay in the clean-rows download as accepted rows,
+      flagged here so they are not invisible. Fix them when
+      convenient, or tell the owner if a value should be allowed.
+    </p>
+    <table class="table">
+      <caption class="sr-only">Warning counts by column and rule</caption>
+      <thead>
+        <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Count</th></tr>
+      </thead>
+      <tbody>
+        {% for (column, rule), count in grouped_warnings %}
+        <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if warning_violations %}
+    <table class="table">
+      <caption class="sr-only">Individual warnings</caption>
+      <thead>
+        <tr><th scope="col">Row</th><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Value</th></tr>
+      </thead>
+      <tbody>
+        {% for v in warning_violations %}
+        <tr>
+          <td>{{ v.row if v.row is not none else "–" }}</td>
+          <td>{{ v.column or "Whole file" }}</td>
+          <td>{{ v.rule }}</td>
+          <td>{{ v.value if v.value not in (none, "") else "(empty)" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% endif %}
+
+    {% if run.violations_total > limit %}
+    <p class="muted small">Showing {{ limit }} of {{ run.violations_total }} violations. The CSV contains {{ run.violations|length }} violations.</p>
     {% endif %}
 
     <p class="share-foot muted small">Shared from DataWatch. This link is read-only and expires {{ link.expires_at[:16]|replace('T', ' ') }} UTC.</p>

@@ -1963,6 +1963,8 @@ def sanitize_contract(raw):
             and column["type"] == "date"
         ):
             column["date_format"] = raw_column["date_format"]
+        if isinstance(raw_column, dict) and raw_column.get("severity") == "warning":
+            column["severity"] = "warning"
     if not columns:
         return None
     for column in columns:

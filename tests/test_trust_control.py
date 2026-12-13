@@ -364,6 +364,7 @@ def test_clone_copies_contract_and_pattern_block(db):
     assert store.get_alert_rules(db, clone_id) == {
         "score_below": None,
         "errors_above": None,
+        "warnings_above": None,
     }
     assert store.get_last_csv(db, clone_id) is None
     (event,) = store.list_audit_log(db, event_type="contract_cloned")

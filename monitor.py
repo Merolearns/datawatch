@@ -283,7 +283,16 @@ def evaluate_alerts(db_path, dataset, result, run_id):
     filename = run["filename"] if run else dataset["name"]
 
     score_below = rules.get("score_below")
-    if score_below is not None and result["score"] < score_below:
+    # A warn-only run never pages through the score rule: warnings
+    # alert only when the owner set a warnings threshold. Without
+    # this, a pre-existing score threshold would page on exactly the
+    # noise warning severity exists to silence.
+    warn_only = (
+        result["summary"]["errors"] == 0
+        and result["summary"]["warnings"] > 0
+        and rules.get("warnings_above") is None
+    )
+    if score_below is not None and result["score"] < score_below and not warn_only:
         message = (
             f"Score {result['score']} fell below {score_below} on {filename}"
         )
@@ -316,6 +325,29 @@ def evaluate_alerts(db_path, dataset, result, run_id):
                 "dataset_id": dataset["id"],
                 "run_id": run_id,
                 "rule": "errors_above",
+                "message": message,
+                "acknowledged": 0,
+            }
+        )
+
+    # Warnings alert only when the owner set a warnings threshold;
+    # by default a warn-only delivery never pages anyone.
+    warnings_above = rules.get("warnings_above")
+    if warnings_above is not None and result["summary"]["warnings"] > warnings_above:
+        warnings = result["summary"]["warnings"]
+        message = (
+            f"{warnings} warnings exceeded the limit of {warnings_above}"
+            f" on {filename}"
+        )
+        alert_id = store.create_alert(
+            db_path, dataset["id"], run_id, "warnings_above", message
+        )
+        created.append(
+            {
+                "id": alert_id,
+                "dataset_id": dataset["id"],
+                "run_id": run_id,
+                "rule": "warnings_above",
                 "message": message,
                 "acknowledged": 0,
             }

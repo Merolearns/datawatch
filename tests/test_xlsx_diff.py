@@ -334,7 +334,7 @@ def test_ingest_csv_still_works_and_diff_null_then_present(client, db):
     diff = second.get_json()["diff"]
     assert diff["violations_total_delta"] == 1
     assert diff["new_violation_types"] == [
-        {"column": "amount", "rule": "range", "count": 1}
+        {"column": "amount", "rule": "range", "severity": "error", "count": 1}
     ]
 
 
@@ -471,10 +471,10 @@ def test_run_diff_math_and_top_movers():
     assert diff["total_rows_delta"] == -2
     assert diff["violations_total_delta"] == 3
     assert diff["new_violation_types"] == [
-        {"column": "b", "rule": "required", "count": 2}
+        {"column": "b", "rule": "required", "severity": "error", "count": 2}
     ]
     assert diff["resolved_violation_types"] == [
-        {"column": "c", "rule": "unique", "count": 3}
+        {"column": "c", "rule": "unique", "severity": "error", "count": 3}
     ]
     assert diff["column_changes"] == [
         {"column": "a", "before": 1, "after": 5, "delta": 4},

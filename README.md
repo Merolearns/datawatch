@@ -86,6 +86,20 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
 - **Validation engine** — checks every row against the contract: required
   values, types, ranges, patterns, allowed values, uniqueness, and missing
   columns. Every violation names its row, column, rule, and offending value.
+- **Warning severity** - each contract column can be set to warning
+  instead of error (builder Severity, or `severity` in contract JSON).
+  Warning violations are listed and counted separately on the run page,
+  share page, dashboard, digest, and API responses; they never fail the
+  delivery (the verdict reads Pass with warnings), never put a row in
+  the bad-rows export, and weigh a quarter of an error in the score:
+  score = 100 x (1 - (errors + 0.25 x warnings) / checks), floored at
+  0. A delivery fails only on errors. Warnings alert only when the
+  owner sets a warnings threshold in the alert rules (blank, the
+  default, means warnings never alert). When the latest run sees a new
+  value break a warning-severity allowed list, the dataset page offers
+  one-click add to the allowed values, saved as a new contract version
+  with an audit entry. Template and example contracts start at error
+  severity; duplicate-delivery flags stay warning-only and score-free.
 - **Dashboard health overview** - every dataset shows one status word
   (Late, Failing, No data yet, Healthy), last score and delivery,
   freshness state, open alerts, and schedule state, problems first.
@@ -513,7 +527,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 959 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 989 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

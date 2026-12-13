@@ -73,6 +73,13 @@ DELIMITERS = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
 # are accepted only when one part is over 12, so the order is provable;
 # an ambiguous value such as 03/04/2026 is flagged, never guessed.
 DATE_FORMATS = frozenset(("iso", "mdy", "dmy"))
+# Per-column severity: "error" (default) fails the delivery; "warning"
+# is reported and counted separately, never fails the delivery, never
+# puts a row in the bad-rows export, and weighs a quarter of an error
+# in the score (see validate). Structural problems that make the file
+# ambiguous (alias conflicts) stay errors regardless of column severity.
+SEVERITIES = frozenset(("error", "warning"))
+WARNING_SCORE_WEIGHT = 0.25
 
 # Shared by authenticated runs and the checker. Never wait while holding a
 # request or scheduler thread. Two admitted jobs fit the single worker budget.
@@ -174,6 +181,11 @@ def validate_contract(contract, *, name=None, check_patterns=False):
                 raise ValueError(
                     f"Date format for {label!r} needs a date column."
                 )
+        severity = column.get("severity")
+        if severity is not None and severity not in SEVERITIES:
+            raise ValueError(
+                f"Invalid severity for {label!r}; use error or warning."
+            )
         if any(type(column.get(key, False)) is not bool for key in ("required", "unique")):
             raise ValueError("Required and unique must be booleans.")
         allowed = column.get("allowed")
@@ -1031,7 +1043,11 @@ def content_hash(text) -> str:
 
 def _summary_groups(run):
     return {
-        (group.get("column"), group.get("rule")): group.get("count", 0)
+        (
+            group.get("column"),
+            group.get("rule"),
+            group.get("severity") or "error",
+        ): group.get("count", 0)
         for group in run.get("violations_summary") or []
     }
 
@@ -1049,24 +1065,24 @@ def run_diff(current, previous):
     now_groups = _summary_groups(current)
     before_groups = _summary_groups(previous)
     new_types = [
-        {"column": column, "rule": rule, "count": count}
-        for (column, rule), count in now_groups.items()
-        if (column, rule) not in before_groups
+        {"column": column, "rule": rule, "severity": severity, "count": count}
+        for (column, rule, severity), count in now_groups.items()
+        if (column, rule, severity) not in before_groups
     ]
     resolved_types = [
-        {"column": column, "rule": rule, "count": count}
-        for (column, rule), count in before_groups.items()
-        if (column, rule) not in now_groups
+        {"column": column, "rule": rule, "severity": severity, "count": count}
+        for (column, rule, severity), count in before_groups.items()
+        if (column, rule, severity) not in now_groups
     ]
     new_types.sort(key=lambda item: (-item["count"], item["column"] or "", item["rule"]))
     resolved_types.sort(
         key=lambda item: (-item["count"], item["column"] or "", item["rule"])
     )
     now_columns = Counter()
-    for (column, _rule), count in now_groups.items():
+    for (column, _rule, _severity), count in now_groups.items():
         now_columns[column] += count
     before_columns = Counter()
-    for (column, _rule), count in before_groups.items():
+    for (column, _rule, _severity), count in before_groups.items():
         before_columns[column] += count
     column_changes = [
         {
@@ -1118,35 +1134,79 @@ def validate_rows(rows, contract, present=None):
 
 
 class ViolationCounts:
+    """Exact violation aggregates, split by severity.
+
+    Errors and warnings are counted separately. Only error rows are
+    bad rows; a row whose only problems are warnings stays in the
+    clean export and is listed under warning_rows instead.
+    """
+
     def __init__(self):
-        self.retained = []
+        self._retained_errors = []
+        self._retained_warnings = []
         self.groups = Counter()
         self.columns = Counter()
+        self.column_warnings = Counter()
         self.bad_rows = set()
+        self.warning_rows = set()
         self.total = 0
+        self.errors = 0
+        self.warnings = 0
 
     def append(self, violation):
         row, column, rule = (violation.get(key) for key in ("row", "column", "rule"))
+        severity = violation.get("severity")
+        if severity not in SEVERITIES:
+            severity = "error"
+            violation["severity"] = severity
         self.total += 1
-        self.groups[column, rule] += 1
+        self.groups[column, rule, severity] += 1
         self.columns[column] += 1
-        if row is not None:
-            self.bad_rows.add(row)
-        if len(self.retained) < MAX_VIOLATIONS:
+        if severity == "warning":
+            self.warnings += 1
+            self.column_warnings[column] += 1
+            if row is not None:
+                self.warning_rows.add(row)
+        else:
+            self.errors += 1
+            if row is not None:
+                self.bad_rows.add(row)
+        retained = (
+            self._retained_warnings
+            if severity == "warning"
+            else self._retained_errors
+        )
+        if len(retained) < MAX_VIOLATIONS:
             violation["message"] = shorten(violation.get("message"))
             violation["value"] = shorten(violation.get("value"))
-            self.retained.append(violation)
+            retained.append(violation)
+
+    @property
+    def retained(self):
+        # Errors first when the shared cap binds: warnings fill only
+        # the space errors leave, so a warning flood can never hide
+        # errors from the stored list, the run page, or exports.
+        merged = self._retained_errors[:MAX_VIOLATIONS]
+        merged += self._retained_warnings[: MAX_VIOLATIONS - len(merged)]
+        return merged
 
     def result(self):
+        retained = self.retained
         return {
-            "violations": self.retained,
+            "violations": retained,
             "violations_total": self.total,
-            "violations_truncated": self.total > len(self.retained),
+            "violations_truncated": self.total > len(retained),
             "violations_summary": [
-                {"column": column, "rule": rule, "count": count}
-                for (column, rule), count in self.groups.most_common()
+                {
+                    "column": column,
+                    "rule": rule,
+                    "severity": severity,
+                    "count": count,
+                }
+                for (column, rule, severity), count in self.groups.most_common()
             ],
             "bad_rows": sorted(self.bad_rows),
+            "warning_rows": sorted(self.warning_rows),
         }
 
 
@@ -1167,6 +1227,9 @@ def violation_metadata(result):
             "violations_summary", metadata["violations_summary"]
         )
         metadata["bad_rows"] = result.get("bad_rows", metadata["bad_rows"])
+        metadata["warning_rows"] = result.get(
+            "warning_rows", metadata["warning_rows"]
+        )
     else:
         metadata["violations_truncated"] = False
     return metadata
@@ -1264,12 +1327,45 @@ def _coerce_limit(limit, col_type: str, date_format=None):
     return str(limit)
 
 
-def _violation(row, column, rule, message, value):
+def value_satisfies_column(column, value):
+    """True when value passes the column rules other than allowed.
+
+    Used before adding a value to an allowed list, so the contract
+    never both allows and forbids the same value through its type,
+    range, or pattern rules.
+    """
+    col_type = column.get("type", "string")
+    date_format = column.get("date_format")
+    if not _type_is_valid(value, col_type, date_format):
+        return False
+    if col_type in ("integer", "number", "date"):
+        comparable = _comparable(value, col_type, date_format)
+        minv, maxv = column.get("min"), column.get("max")
+        if minv is not None and comparable < _coerce_limit(
+            minv, col_type, date_format
+        ):
+            return False
+        if maxv is not None and comparable > _coerce_limit(
+            maxv, col_type, date_format
+        ):
+            return False
+    pattern = column.get("pattern")
+    if pattern:
+        try:
+            compiled = redos.compile_pattern(pattern)
+            if not redos.safe_fullmatch(compiled, value):
+                return False
+        except (re.error, redos.PatternUnsafeError, redos.PatternTimeoutError):
+            return False
+    return True
+
+
+def _violation(row, column, rule, message, value, severity="error"):
     return {
         "row": row,
         "column": column,
         "rule": rule,
-        "severity": "error",
+        "severity": severity,
         "message": message,
         "value": value,
     }
@@ -1310,6 +1406,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         if not name:
             continue
         col_type = col.get("type", "string")
+        severity = col.get("severity") or "error"
         required = col.get("required", False)
         unique = col.get("unique", False)
         minv = col.get("min")
@@ -1332,9 +1429,15 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                     "missing_column",
                     f"{name} is missing from the data",
                     None,
+                    severity,
                 )
             )
-            column_stats[name] = {"nulls": 0, "distinct": 0, "violations": 1}
+            column_stats[name] = {
+                "nulls": 0,
+                "distinct": 0,
+                "violations": 1,
+                "warnings": 1 if severity == "warning" else 0,
+            }
             continue
 
         seen = {}
@@ -1374,6 +1477,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "required",
                             f"{name} is required but empty",
                             value,
+                            severity,
                         )
                     )
                 continue
@@ -1390,7 +1494,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                 else:
                     message = f"{name} must be a valid {col_type}"
                 violations.append(
-                    _violation(row_num, name, "type", message, value)
+                    _violation(row_num, name, "type", message, value, severity)
                 )
                 continue
 
@@ -1409,6 +1513,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 "range",
                                 f"{name} must be at least {minv}",
                                 value,
+                                severity,
                             )
                         )
                 if maxv is not None:
@@ -1421,6 +1526,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 "range",
                                 f"{name} must be at most {maxv}",
                                 value,
+                                severity,
                             )
                         )
 
@@ -1444,6 +1550,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "pattern",
                             f"{name} must match pattern {shorten(pattern, 150)!r}",
                             value,
+                            severity,
                         )
                     )
 
@@ -1458,6 +1565,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "allowed",
                             allowed_message,
                             value,
+                            severity,
                         )
                     )
 
@@ -1476,6 +1584,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 f"first appeared in row {first_row}"
                             ),
                             value,
+                            severity,
                         )
                     )
                 else:
@@ -1488,21 +1597,29 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
             "nulls": nulls,
             "distinct": len(seen if unique else distinct_values),
             "violations": violations.columns[name],
+            "warnings": violations.column_warnings[name],
         }
 
-    errors = violations.total
+    errors = violations.errors
+    warnings = violations.warnings
     total_rows = len(rows)
 
+    # Score: 100 * (1 - (errors + 0.25 * warnings) / checks_run),
+    # floored at 0. A warning weighs a quarter of an error, so a
+    # warn-only delivery still scores below 100 but never fails:
+    # passed means zero errors, with or without warnings.
     if total_rows == 0 and columns:
         score = 0.0
     else:
-        score = round(100 * (1 - errors / max(1, checks_run)), 1)
+        weighted = errors + WARNING_SCORE_WEIGHT * warnings
+        score = round(100 * (1 - weighted / max(1, checks_run)), 1)
         if score < 0:
             score = 0.0
 
     return {
         "score": score,
         "passed": errors == 0,
+        "passed_with_warnings": errors == 0 and warnings > 0,
         "total_rows": total_rows,
         "checks_run": checks_run,
         # Columns that arrived under an alias: {contract name: header
@@ -1514,5 +1631,5 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         },
         **violations.result(),
         "column_stats": column_stats,
-        "summary": {"errors": errors, "warnings": 0},
+        "summary": {"errors": errors, "warnings": warnings},
     }

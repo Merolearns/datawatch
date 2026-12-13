@@ -36,6 +36,7 @@
       <strong>{{ digest.totals.healthy }}</strong> healthy,
       <strong>{{ digest.totals.no_data }}</strong> with no data yet</li>
     <li><strong>{{ digest.totals.alerts_fired }}</strong> alerts fired</li>
+    <li><strong>{{ digest.totals.warnings }}</strong> warnings across deliveries (warnings never fail a delivery)</li>
     <li><strong>{{ digest.totals.share_links_opened }}</strong> active share links</li>
   </ul>
 </section>
@@ -49,6 +50,7 @@
       <th scope="col">Average score</th>
       <th scope="col">Score trend</th>
       <th scope="col">Alerts fired</th>
+      <th scope="col">Warnings</th>
       <th scope="col">Active share links</th>
     </tr>
   </thead>
@@ -65,6 +67,7 @@
         {% else %}{{ row.trend }}{% endif %}
       </td>
       <td>{{ row.alerts_fired }}</td>
+      <td>{{ row.warnings_total or 0 }}</td>
       <td>{{ row.share_links_opened }}</td>
     </tr>
     {% endfor %}

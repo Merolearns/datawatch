@@ -129,7 +129,9 @@ def test_ingest_raw_body_success_updates_last_used(app, client, db):
     body = resp.json
     assert body["dataset_id"] == dataset_id and body["passed"] is False
     assert body["total_rows"] == 4 and body["errors"] == 2
-    assert {"column": "amount", "rule": "range", "count": 1} in body[
+    assert {
+        "column": "amount", "rule": "range", "severity": "error", "count": 1
+    } in body[
         "violations_summary"
     ]
     assert body["violations_truncated"] is False

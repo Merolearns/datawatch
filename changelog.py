@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Warning severity: set a contract column to warning and "
+            "its rule breaks are reported and counted separately "
+            "without failing the delivery or paging you. The verdict "
+            "reads Pass with warnings, warning rows stay in the "
+            "clean-rows file, and each warning weighs a quarter of "
+            "an error in the score. A new value that breaks a "
+            "warning allowed list can be accepted from the dataset "
+            "page in one click.",
             "Real-world client files just work: UTF-16 and "
             "Windows-1252 encodings, semicolon, tab, and pipe "
             "delimiters, and European decimal commas in semicolon "

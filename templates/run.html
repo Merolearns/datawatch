@@ -33,7 +33,7 @@
 
   <div class="score-banner">
     <span class="{% if run.errors == 0 %}score-good{% else %}score-bad{% endif %}">
-      {{ "%.1f"|format(run.score) }}/100 — {% if run.errors == 0 %}Pass{% else %}Fail{% endif %}
+      {{ "%.1f"|format(run.score) }}/100 — {% if run.errors > 0 %}Fail{% elif run.warnings > 0 %}Pass with warnings{% else %}Pass{% endif %}
     </span>
   </div>
 
@@ -138,11 +138,14 @@
   </table>
   {% endif %}
 
-  <h2>Violations</h2>
-  {% if not run.violations %}
-    <p class="muted">No violations — this file matches the contract.</p>
+  {% set error_violations = run.violations|selectattr('severity', 'ne', 'warning')|list %}
+  {% set warning_violations = run.violations|selectattr('severity', 'eq', 'warning')|list %}
+  <h2>Errors</h2>
+  {% if run.errors == 0 %}
+    <p class="muted">No errors.{% if run.warnings == 0 %} This file matches the contract.{% endif %}</p>
   {% else %}
     <table class="table">
+      <caption class="sr-only">Error violations</caption>
       <thead>
         <tr>
           <th scope="col">Row</th>
@@ -153,7 +156,7 @@
         </tr>
       </thead>
       <tbody>
-        {% for v in run.violations[:200] %}
+        {% for v in error_violations[:200] %}
           <tr>
             <td>{{ v.row if v.row is not none else '—' }}</td>
             <td>{{ v.column }}</td>
@@ -164,12 +167,45 @@
         {% endfor %}
       </tbody>
     </table>
+  {% endif %}
 
-    {% if show_truncated %}
-      <p class="muted">
-        Showing {{ run.violations[:200]|length }} of {{ run.violations_total }} violations.
-        The CSV contains {{ run.violations|length }} violations.
-      </p>
-    {% endif %}
+  {% if run.warnings > 0 %}
+  <h2>Warnings</h2>
+  <p class="muted">
+    Warnings come from warning-severity columns. They never fail the
+    delivery and their rows stay in the clean-rows file. In the score,
+    each warning weighs a quarter of an error:
+    100 x (1 - (errors + 0.25 x warnings) / checks).
+  </p>
+    <table class="table">
+      <caption class="sr-only">Warning violations</caption>
+      <thead>
+        <tr>
+          <th scope="col">Row</th>
+          <th scope="col">Column</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Message</th>
+          <th scope="col">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in warning_violations[:200] %}
+          <tr>
+            <td>{{ v.row if v.row is not none else '—' }}</td>
+            <td>{{ v.column }}</td>
+            <td>{{ v.rule }}</td>
+            <td>{{ v.message }}</td>
+            <td>{{ v.value if v.value is not none else '—' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if show_truncated %}
+    <p class="muted">
+      Showing the first {{ run.violations[:200]|length }} of {{ run.violations_total }} violations.
+      The CSV contains {{ run.violations|length }} violations.
+    </p>
   {% endif %}
 {% endblock %}

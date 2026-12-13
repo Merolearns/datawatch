@@ -106,6 +106,7 @@ def _parse_contract_form(form):
     alloweds = form.getlist("col_allowed")
     aliases_list = form.getlist("col_aliases")
     date_formats = form.getlist("col_date_format")
+    severities = form.getlist("col_severity")
 
     if len(names) > engine.MAX_COLUMNS:
         return None, f"A contract can have up to {engine.MAX_COLUMNS} columns."
@@ -150,6 +151,10 @@ def _parse_contract_form(form):
             and date_formats[i].strip() in engine.DATE_FORMATS
         ):
             col["date_format"] = date_formats[i].strip()
+        # Severity is stored only when it is not the error default, so
+        # existing contracts keep their exact shape.
+        if i < len(severities) and severities[i].strip() == "warning":
+            col["severity"] = "warning"
 
         if i < len(aliases_list):
             raw_aliases = aliases_list[i]
@@ -191,7 +196,7 @@ CONTRACT_EXPORT_FORMAT = "datawatch-contract"
 CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
 _CONTRACT_COLUMN_KEYS = (
     "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
-    "aliases", "date_format",
+    "aliases", "date_format", "severity",
 )
 
 
@@ -232,7 +237,8 @@ def _parse_contract_import(text):
         cleaned = {
             key: column.get(key)
             for key in _CONTRACT_COLUMN_KEYS
-            if key != "date_format" or column.get(key) is not None
+            if (key != "date_format" or column.get(key) is not None)
+            and (key != "severity" or column.get(key) == "warning")
         }
         for flag in ("required", "unique"):
             if cleaned[flag] is None:
@@ -263,6 +269,7 @@ def _builder_prefill(form):
     alloweds = form.getlist("col_allowed")
     aliases_list = form.getlist("col_aliases")
     date_formats = form.getlist("col_date_format")
+    severities = form.getlist("col_severity")
     columns = []
     for i, name in enumerate(names):
         col_type = types[i].strip() if i < len(types) else "string"
@@ -303,6 +310,11 @@ def _builder_prefill(form):
                     and date_formats[i].strip() in engine.DATE_FORMATS
                     else None
                 ),
+                "severity": (
+                    "warning"
+                    if i < len(severities) and severities[i].strip() == "warning"
+                    else "error"
+                ),
             }
         )
     return columns or [
@@ -317,6 +329,7 @@ def _builder_prefill(form):
             "allowed": None,
             "aliases": None,
             "date_format": None,
+            "severity": "error",
         }
     ]
 
@@ -993,9 +1006,11 @@ def create_app(db_path=None):
                 {
                     key: column.get(key)
                     for key in _CONTRACT_COLUMN_KEYS
-                    # Omit unset date_format so exports of older
-                    # contracts stay byte-identical in shape.
-                    if key != "date_format" or column.get(key) is not None
+                    # Omit unset date_format and default severity so
+                    # exports of older contracts stay byte-identical
+                    # in shape.
+                    if (key != "date_format" or column.get(key) is not None)
+                    and (key != "severity" or column.get(key) == "warning")
                 }
                 for column in dataset["contract"].get("columns", [])
                 if isinstance(column, dict)
@@ -1545,6 +1560,9 @@ def create_app(db_path=None):
             versions=store.list_contract_versions(
                 db_path, dataset["id"], dataset["user_id"], limit=100
             ),
+            warning_suggestions=store.warning_allowed_suggestions(
+                db_path, dataset["id"], dataset["contract"]
+            ),
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
@@ -1726,6 +1744,7 @@ def create_app(db_path=None):
             abort(404)
         score_raw = (request.form.get("score_below") or "").strip()
         errors_raw = (request.form.get("errors_above") or "").strip()
+        warnings_raw = (request.form.get("warnings_above") or "").strip()
 
         score_below = None
         if score_raw:
@@ -1756,8 +1775,49 @@ def create_app(db_path=None):
                     "Error threshold must be a whole number of 0 or more.",
                 )
 
-        store.set_alert_rules(db_path, dataset_id, score_below, errors_above)
+        warnings_above = None
+        if warnings_raw:
+            try:
+                warnings_above = int(warnings_raw)
+            except ValueError:
+                return _render_dataset(
+                    dataset,
+                    "Warning threshold must be a whole number of 0 or more.",
+                )
+            if warnings_above < 0:
+                return _render_dataset(
+                    dataset,
+                    "Warning threshold must be a whole number of 0 or more.",
+                )
+
+        store.set_alert_rules(
+            db_path, dataset_id, score_below, errors_above, warnings_above
+        )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+    @app.route("/datasets/<int:dataset_id>/allowed-values", methods=["POST"])
+    @login_required
+    def dataset_add_allowed_value(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        try:
+            run_id = int(request.form.get("run_id", ""))
+        except ValueError:
+            run_id = None
+        _version, error = store.add_allowed_value(
+            db_path,
+            dataset_id,
+            session["user_id"],
+            request.form.get("column", ""),
+            request.form.get("value", ""),
+            run_id=run_id,
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id) + "#warning-values"
+        )
 
     @app.route("/digest")
     @login_required

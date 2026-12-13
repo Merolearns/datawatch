@@ -823,10 +823,17 @@ def share_page(token):
         return _unavailable(invalid_token=True)
     store.record_share_open(_db(), link["id"])
     dataset = store.get_dataset(_db(), run["dataset_id"])
-    grouped = [
+    grouped_errors = [
         ((group["column"] or "", group["rule"]), group["count"])
         for group in run["violations_summary"]
+        if group.get("severity") != "warning"
     ]
+    grouped_warnings = [
+        ((group["column"] or "", group["rule"]), group["count"])
+        for group in run["violations_summary"]
+        if group.get("severity") == "warning"
+    ]
+    share_violations = run["violations"][:SHARE_VIOLATION_LIMIT]
     previous = store.previous_run_summary(_db(), run["dataset_id"], run["id"])
     return _public(
         render_template(
@@ -836,8 +843,14 @@ def share_page(token):
             run=run,
             diff=engine.run_diff(run, previous),
             dataset_name=dataset["name"] if dataset else "Dataset",
-            grouped=grouped,
-            violations=run["violations"][:SHARE_VIOLATION_LIMIT],
+            grouped_errors=grouped_errors,
+            grouped_warnings=grouped_warnings,
+            violations=[
+                v for v in share_violations if v.get("severity") != "warning"
+            ],
+            warning_violations=[
+                v for v in share_violations if v.get("severity") == "warning"
+            ],
             limit=SHARE_VIOLATION_LIMIT,
             has_source=store.run_has_source_text(_db(), run["id"]),
         )

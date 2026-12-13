@@ -11,13 +11,14 @@
 
   <div class="score-banner">
     <span class="{% if result.passed %}score-good{% else %}score-bad{% endif %}">
-      {{ "%.1f"|format(result.score) }}/100, {% if result.passed %}Pass{% else %}Fail{% endif %}
+      {{ "%.1f"|format(result.score) }}/100, {% if not result.passed %}Fail{% elif result.summary.warnings > 0 %}Pass with warnings{% else %}Pass{% endif %}
     </span>
   </div>
 
   <div class="stats">
     <span class="stat">Rows checked: {{ result.total_rows }}</span>
     <span class="stat">Errors: {{ result.summary.errors }}</span>
+    <span class="stat">Warnings: {{ result.summary.warnings }}</span>
     <span class="stat">Rows with errors: {{ bad_count }}</span>
   </div>
 

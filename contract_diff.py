@@ -2,7 +2,8 @@
 
 Compares column rules only: columns added or removed, and per-column
 rule changes (type, required, unique, min, max, pattern, allowed
-values, header aliases). No cell data is involved; contracts never
+values, header aliases, date format, severity). No cell data is
+involved; contracts never
 contain any.
 """
 
@@ -16,6 +17,7 @@ _RULE_LABELS = (
     ("allowed", "Allowed values"),
     ("aliases", "Header aliases"),
     ("date_format", "Date format"),
+    ("severity", "Severity"),
 )
 
 
@@ -32,6 +34,8 @@ def _rule_value(column, key):
         return column.get("type") or "string"
     if key in ("required", "unique"):
         return bool(column.get(key))
+    if key == "severity":
+        return column.get("severity") or "error"
     if key in ("allowed", "aliases"):
         values = column.get(key)
         return list(values) if values else None

@@ -193,8 +193,28 @@
 
 {% include "_recurring_settings.html" %}
 
+{% if warning_suggestions %}
+<h2 id="warning-values">New values seen as warnings</h2>
+<p class="muted">The latest run saw these values break a warning-severity allowed list. Warnings never fail a delivery. If a value is legitimate, add it to the contract; that saves a new contract version and is recorded in the audit log.</p>
+<ul>
+  {% for item in warning_suggestions %}
+  <li>
+    <strong>{{ item.column }}</strong>: &ldquo;{{ item.value }}&rdquo;
+    ({{ item.count }} row{{ 's' if item.count != 1 }})
+    <form method="post" action="/datasets/{{ dataset.id }}/allowed-values" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="column" value="{{ item.column }}">
+      <input type="hidden" name="value" value="{{ item.value }}">
+      <input type="hidden" name="run_id" value="{{ item.run_id }}">
+      <button type="submit" class="btn btn-small">Add to allowed values</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h2 id="alert-rules">Alert rules</h2>
-<p class="muted">When a run breaks a rule, an alert appears on the Alerts page. Leave a field blank to turn that rule off.</p>
+<p class="muted">When a run breaks a rule, an alert appears on the Alerts page. Leave a field blank to turn that rule off. Warnings never alert unless you set a warnings threshold; a run with warnings but no errors also never fires the score rule on warnings alone.</p>
 {% if suggestion %}
   {% if suggestion.enough %}
   <p class="muted">
@@ -223,6 +243,10 @@
   <p>
     <label for="errors_above">Alert when errors go above</label>
     <input type="text" name="errors_above" id="errors_above" value="{{ alert_rules.errors_above if alert_rules.errors_above is not none else '' }}" placeholder="e.g. 0">
+  </p>
+  <p>
+    <label for="warnings_above">Alert when warnings go above</label>
+    <input type="text" name="warnings_above" id="warnings_above" value="{{ alert_rules.warnings_above if alert_rules.warnings_above is not none else '' }}" placeholder="blank = warnings never alert">
   </p>
   <p>
     <button type="submit" class="btn btn-primary">Save alert rules</button>

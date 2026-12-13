@@ -146,6 +146,7 @@ def test_dataset_page_suggestion_and_prefill(client, db):
     assert store.get_alert_rules(db, dataset_id) == {
         "score_below": None,
         "errors_above": None,
+        "warnings_above": None,
     }
     # Submitting the prefilled values is what saves them.
     client.post(
@@ -155,6 +156,7 @@ def test_dataset_page_suggestion_and_prefill(client, db):
     assert store.get_alert_rules(db, dataset_id) == {
         "score_below": 99.0,
         "errors_above": 0,
+        "warnings_above": None,
     }
 
 

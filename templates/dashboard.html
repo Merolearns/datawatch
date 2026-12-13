@@ -142,6 +142,9 @@
               {% else %}
                 <span class="score-warn">{{ ds.status }}</span>
               {% endif %}
+              {% if ds.last_warnings %}
+                <span class="badge" title="The latest run passed with warning-severity violations; warnings never fail a delivery">{{ ds.last_warnings }} warning{{ 's' if ds.last_warnings != 1 }}</span>
+              {% endif %}
               {% if ds.last_duplicate_of_run_id %}
                 <span class="badge" title="The latest delivery has exactly the same content as the previous delivery">Duplicate delivery</span>
               {% endif %}
@@ -208,7 +211,8 @@
     <p class="muted small">
       Status: Late means no delivery arrived by the freshness deadline.
       Failing means the latest run has errors. Healthy means the latest
-      run passed and nothing is late.
+      run passed and nothing is late. Warnings never fail a delivery;
+      the latest run warning count shows beside the status.
     </p>
     {% else %}
     <div class="empty-state">
