@@ -240,6 +240,9 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             rows,
             dataset["contract"],
             acknowledged=ack_matcher,
+            group_aliases=store.active_group_aliases(
+                db_path, dataset["id"]
+            ),
         )
     except redos.PatternUnsafeError as exc:
         # Block only when this snapshot is still the current contract.
@@ -289,6 +292,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             )
         _purge_run_sources(db_path, dataset["user_id"])
         evaluate_alerts(db_path, dataset, result, run_id)
+        _after_delivery(db_path, dataset, source)
         return run_id, result
     result["duplicate_of_run_id"] = duplicate_of_run_id
     result["source_info"] = source_info
@@ -315,7 +319,86 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         )
     _purge_run_sources(db_path, dataset["user_id"])
     evaluate_alerts(db_path, dataset, result, run_id)
+    _after_delivery(db_path, dataset, source)
     return run_id, result
+
+
+def _after_delivery(db_path, dataset, source):
+    """Count a saved delivery against rename transitions.
+
+    Only real deliveries count (manual, API, URL fetch);
+    scheduled re-checks of the same file do not spend the
+    transition. The delivery that spends the last count still
+    judged with both names; the old name drops for the next.
+    Never raises into the run path.
+    """
+    if source not in ("manual", "api", "url"):
+        return
+    try:
+        completed = store.record_group_rename_delivery(
+            db_path, dataset["id"]
+        )
+    except Exception as exc:
+        logger.warning(
+            "event=rename_transition_error error_type=%s",
+            type(exc).__name__,
+        )
+        return
+    dispatch_transition_completions(db_path, completed)
+
+
+def dispatch_transition_completions(db_path, completed):
+    """Alert once per finished rename transition. Messages carry
+    no group values, matching the audit log."""
+    created = []
+    for done in completed or []:
+        if done["blocked"]:
+            message = (
+                "A group rename transition finished, but the old "
+                "expected group name could not drop automatically "
+                "because the contract would no longer validate. "
+                "Edit the expected list on the dataset page."
+            )
+        elif done["dropped"]:
+            message = (
+                "A group rename transition finished: the old "
+                "expected group name was dropped, so deliveries "
+                "must use the new name from now on."
+            )
+        else:
+            continue
+        alert_id = store.create_alert(
+            db_path,
+            done["dataset_id"],
+            None,
+            "group_rename_transition_completed",
+            message,
+            dedupe_key=f"group-rename-transition:{done['id']}",
+        )
+        if alert_id is None:
+            continue
+        alert = {
+            "id": alert_id,
+            "dataset_id": done["dataset_id"],
+            "run_id": None,
+            "rule": "group_rename_transition_completed",
+            "message": message,
+            "acknowledged": 0,
+        }
+        created.append(alert)
+        dataset = {
+            "id": done["dataset_id"],
+            "name": done["dataset_name"],
+        }
+        dispatch_webhook(db_path, dataset, alert)
+        dispatch_email_alert(db_path, dataset, alert)
+    return created
+
+
+def evaluate_group_rename_transitions(db_path, now=None):
+    """Finish day-based rename transitions whose span ended."""
+    completed = store.expire_group_rename_transitions(db_path, now=now)
+    return dispatch_transition_completions(db_path, completed)
 
 
 def _purge_run_sources(db_path, user_id):
@@ -1003,6 +1086,10 @@ def start_scheduler(db_path, interval_seconds=60):
                 evaluate_acknowledgement_alerts(db_path)
             except Exception as exc:
                 logger.warning("event=ack_alert_tick_error error_type=%s", type(exc).__name__)
+            try:
+                evaluate_group_rename_transitions(db_path)
+            except Exception as exc:
+                logger.warning("event=rename_transition_tick_error error_type=%s", type(exc).__name__)
             try:
                 run_due_checks(db_path)
             except Exception as exc:

@@ -164,7 +164,18 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   a missing group beside a look-alike arrival (case, spacing, or
   punctuation folded, or a small edit distance) pairs as a likely
   rename in the violation and on the dataset page, where the
-  owner can accept it as a new version; nothing auto-accepts. Without a list, groups
+  owner can accept it as a new version, accept both names for a
+  chosen number of deliveries or days (either name satisfies
+  presence, then the old name drops automatically with an
+  audit entry and alert), or dismiss the suggestion until the
+  contract or list changes; nothing auto-accepts. The builder
+  can promote typed groups to a shared named list (other rules
+  with identical groups join it), fill a named list from the
+  last delivery, and dry run an edited contract against the
+  latest delivery in memory, showing the would-be score,
+  errors, warnings, and top violation groups beside the
+  actual result without saving, versioning, alerting, or
+  reactivating anything. Without a list, groups
   are judged as present in the file, and a rule that can judge
   no group fails visibly. Sum, balance, total band, and grouped
   rules can count only rows matching a filter (filter column
@@ -620,7 +631,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1248 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1261 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

@@ -214,9 +214,20 @@
 
 {% include "_recurring_settings.html" %}
 
+{% if group_rename_transitions %}
+<h2 id="group-rename-transitions">Group rename transitions</h2>
+<p class="muted">Both names are accepted while a transition runs: either one satisfies the expected-group check. When the span ends, the old name drops automatically, that saves a new contract version, and you get an alert.</p>
+<ul>
+  {% for item in group_rename_transitions %}
+  <li><strong>{{ item.group_by }}</strong>: &ldquo;{{ item.old_value }}&rdquo; to &ldquo;{{ item.new_value }}&rdquo;{% if item.list_name %} (list &ldquo;{{ item.list_name }}&rdquo;){% endif %}
+  <span class="muted small">{% if item.remaining_deliveries is not none %}Old name drops after {{ item.remaining_deliveries }} more deliver{{ 'y' if item.remaining_deliveries == 1 else 'ies' }}.{% elif item.expires_at %}Old name drops on {{ item.expires_at[:10] }}.{% endif %}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 {% if group_renames %}
 <h2 id="group-renames">Possible group renames</h2>
-<p class="muted">The latest run is missing an expected group, and a look-alike group arrived instead. If the sender renamed it, accept the rename: the expected list updates to the new name, that saves a new contract version, is recorded in the audit log, and reactivates any acknowledged warnings, because acknowledgements are bound to the contract version. Nothing changes until you accept.</p>
+<p class="muted">The latest run is missing an expected group, and a look-alike group arrived instead. If the sender renamed it, accept the rename: the expected list updates to the new name, that saves a new contract version, is recorded in the audit log, and reactivates any acknowledged warnings, because acknowledgements are bound to the contract version. Accept both keeps the old and new names for a chosen number of deliveries or days, either name satisfies the check, then the old name drops automatically with an alert. Dismiss hides this suggestion until the contract or list changes. Nothing changes until you choose.</p>
 <ul>
   {% for item in group_renames %}
   <li>
@@ -231,7 +242,18 @@
       <input type="hidden" name="arrived" value="{{ item.arrived }}">
       <input type="hidden" name="run_id" value="{{ item.run_id }}">
       <input type="hidden" name="contract_version_id" value="{{ item.contract_version_id or '' }}">
-      <button type="submit" class="btn btn-small">Accept rename</button>
+      <button type="submit" name="action" value="accept" class="btn btn-small">Accept rename</button>
+      <label>Both names for
+        <input type="number" name="transition_amount" min="1" max="365" value="3" aria-label="Transition length">
+      </label>
+      <label>
+        <select name="transition_unit" aria-label="Transition unit">
+          <option value="deliveries">deliveries</option>
+          <option value="days">days</option>
+        </select>
+      </label>
+      <button type="submit" name="action" value="accept_both" class="btn btn-small">Accept both</button>
+      <button type="submit" name="action" value="dismiss" class="btn btn-small">Dismiss suggestion</button>
     </form>
   </li>
   {% endfor %}

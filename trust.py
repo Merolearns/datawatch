@@ -19,6 +19,7 @@ import contract_diff
 import engine
 import mailer
 import recurring
+import redos
 import store
 
 SESSION_USER_KEYS = ("user_id", "username", "session_version", "user_created_at", "session_epoch")
@@ -125,7 +126,7 @@ def send_reset_email(db_path, user):
 def register_routes(
     app, db_path, login_required, parse_contract_form, render_dataset,
     confirm_limiter, rule_rows=None, builder_rule_prefill=None,
-    list_rows=None, builder_list_prefill=None
+    list_rows=None, builder_list_prefill=None, builder_prefill=None
 ):
     # confirm_limiter is an app.LoginRateLimiter keyed by user id: 5 wrong
     # current-password confirmations in 15 minutes lock both account forms.
@@ -139,7 +140,8 @@ def register_routes(
 
     def edit_page(
         dataset, error=None, status=200, prefill_rules=None,
-        prefill_lists=None,
+        prefill_lists=None, prefill_columns=None, dry_run=None,
+        submitted_name=None,
     ):
         columns = dataset["contract"]["columns"]
         rules = dataset["contract"].get("cross_rules")
@@ -155,7 +157,12 @@ def register_routes(
         return render_template(
             "dataset_new.html",
             error=error,
-            prefill=columns,
+            dry_run=dry_run,
+            prefill=(
+                prefill_columns
+                if prefill_columns is not None
+                else columns
+            ),
             prefill_rules=(
                 prefill_rules
                 if prefill_rules is not None
@@ -169,7 +176,7 @@ def register_routes(
             last_delivery_groups=store.latest_group_values(
                 db_path, dataset["id"], dataset["contract"]
             ),
-            dataset_name=dataset["name"],
+            dataset_name=submitted_name or dataset["name"],
             edit_dataset=dataset,
             active_acknowledgements=sum(
                 1
@@ -189,6 +196,7 @@ def register_routes(
         dataset = owned(dataset_id)
         if request.method == "GET":
             return edit_page(dataset)
+        action = request.form.get("action", "save")
         contract, error = parse_contract_form(request.form)
         submitted_rules = (
             builder_rule_prefill(request.form)
@@ -200,9 +208,24 @@ def register_routes(
             if builder_list_prefill
             else None
         )
+        submitted_columns = (
+            builder_prefill(request.form) if builder_prefill else None
+        )
+        submitted_name = (
+            request.form.get("dataset_name", "").strip() or None
+        )
+        if action not in ("save", "dry_run"):
+            return edit_page(
+                dataset, "Pick save or dry run.", 400,
+                submitted_rules, submitted_lists,
+                prefill_columns=submitted_columns,
+                submitted_name=submitted_name,
+            )
         if error:
             return edit_page(
-                dataset, error, 400, submitted_rules, submitted_lists
+                dataset, error, 400, submitted_rules, submitted_lists,
+                prefill_columns=submitted_columns,
+                submitted_name=submitted_name,
             )
         if not contract["columns"]:
             return edit_page(
@@ -211,6 +234,49 @@ def register_routes(
                 400,
                 submitted_rules,
                 submitted_lists,
+                prefill_columns=submitted_columns,
+                submitted_name=submitted_name,
+            )
+        if action == "dry_run":
+            # Preview only: validate the edited contract against
+            # the latest delivery in memory. Nothing is saved,
+            # versioned, alerted, or reactivated.
+            try:
+                dry_run = store.dry_run_latest(
+                    db_path, dataset_id, contract
+                )
+            except engine.ValidationBusy as exc:
+                return edit_page(
+                    dataset, str(exc), 429,
+                    submitted_rules, submitted_lists,
+                    prefill_columns=submitted_columns,
+                    submitted_name=submitted_name,
+                )
+            except redos.PatternUnsafeError as exc:
+                return edit_page(
+                    dataset,
+                    f"Dry run stopped: pattern for column "
+                    f"{exc.column!r} is unsafe: {exc}. Nothing "
+                    "was saved or blocked; simplify the pattern "
+                    "and dry run again.",
+                    400,
+                    submitted_rules, submitted_lists,
+                    prefill_columns=submitted_columns,
+                    submitted_name=submitted_name,
+                )
+            except ValueError as exc:
+                return edit_page(
+                    dataset, str(exc), 400,
+                    submitted_rules, submitted_lists,
+                    prefill_columns=submitted_columns,
+                    submitted_name=submitted_name,
+                )
+            return edit_page(
+                dataset, None, 200,
+                submitted_rules, submitted_lists,
+                prefill_columns=contract["columns"],
+                dry_run=dry_run,
+                submitted_name=contract["name"],
             )
         result = store.update_dataset_contract(
             db_path,

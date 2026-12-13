@@ -2227,6 +2227,11 @@ def create_app(db_path=None):
                 db_path, dataset["id"], dataset["contract"],
                 dataset.get("current_contract_version_id"),
             ),
+            group_rename_transitions=(
+                store.list_group_rename_transitions(
+                    db_path, dataset["id"]
+                )
+            ),
             warning_acknowledgements=(
                 store.list_warning_acknowledgements(
                     db_path, dataset["id"], dataset["user_id"]
@@ -2523,17 +2528,53 @@ def create_app(db_path=None):
             )
         except ValueError:
             contract_version_id = None
-        _version, error = store.accept_group_rename(
-            db_path,
-            dataset_id,
-            session["user_id"],
-            list_name=request.form.get("list_name", "") or None,
-            rule_index=rule_index,
-            expected=request.form.get("expected", ""),
-            arrived=request.form.get("arrived", ""),
-            run_id=run_id,
-            contract_version_id=contract_version_id,
-        )
+        action = request.form.get("action", "accept")
+        common = {
+            "list_name": request.form.get("list_name", "") or None,
+            "rule_index": rule_index,
+            "expected": request.form.get("expected", ""),
+            "arrived": request.form.get("arrived", ""),
+            "run_id": run_id,
+            "contract_version_id": contract_version_id,
+        }
+        if action == "dismiss":
+            _version, error = store.dismiss_group_rename(
+                db_path, dataset_id, session["user_id"], **common
+            )
+        elif action in ("accept", "accept_both"):
+            transition_deliveries = transition_days = None
+            if action == "accept_both":
+                try:
+                    amount = int(
+                        request.form.get("transition_amount", "")
+                    )
+                except ValueError:
+                    amount = None
+                unit = request.form.get("transition_unit", "")
+                if unit == "deliveries":
+                    transition_deliveries = amount
+                elif unit == "days":
+                    transition_days = amount
+                else:
+                    amount = None
+                if amount is None:
+                    return _render_dataset(
+                        dataset,
+                        "Pick how long both names stay: a number "
+                        "of deliveries or a number of days.",
+                    ), 400
+            _version, error = store.accept_group_rename(
+                db_path,
+                dataset_id,
+                session["user_id"],
+                transition_deliveries=transition_deliveries,
+                transition_days=transition_days,
+                **common,
+            )
+        else:
+            return _render_dataset(
+                dataset, "Pick accept, accept both, or dismiss."
+            ), 400
         if error:
             return _render_dataset(dataset, error), 400
         return redirect(
@@ -2780,7 +2821,8 @@ def create_app(db_path=None):
                           rule_rows=_rule_rows,
                           builder_rule_prefill=_builder_rule_prefill,
                           list_rows=_list_rows,
-                          builder_list_prefill=_builder_list_prefill)
+                          builder_list_prefill=_builder_list_prefill,
+                          builder_prefill=_builder_prefill)
 
     # Scheduled monitoring runs while the server is running. One thread per
     # app, started once; skipped entirely when DATAWATCH_NO_SCHEDULER=1

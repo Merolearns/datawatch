@@ -388,6 +388,10 @@ def _semantic_cross_rule(rule):
         return rule
     result = {}
     for key, value in rule.items():
+        if key.startswith("_"):
+            # Judging-only attachments (rename aliases) are not
+            # contract content and never change rule identity.
+            continue
         if key == "severity" and value == "error":
             continue
         if key in ("tolerance", "relative_tolerance") and (
@@ -2886,7 +2890,10 @@ def _expected_group_failures(
     counted rows is a violation naming the group. In strict mode
     each arrived group outside the list adds one check and one
     violation; present groups are still judged normally by the
-    rule itself either way.
+    rule itself either way. A rename-transition alias pair (old,
+    new) in rule["_group_aliases"] counts as one logical group:
+    either name present satisfies presence, neither present is
+    one failure naming both.
     """
     expected = rule.get("expected_groups") or []
     if not expected:
@@ -2894,13 +2901,52 @@ def _expected_group_failures(
     group_by = rule["group_by"]
     failures = []
     checks = 0
-    missing = [group for group in expected if group not in present]
+    aliases = {}
+    for pair in rule.get("_group_aliases") or []:
+        old, new = pair
+        if (
+            old in expected and new in expected and old != new
+            and old not in aliases and new not in aliases
+        ):
+            aliases[old] = new
+            aliases[new] = old
+    def satisfied(group):
+        return group in present or aliases.get(group) in present
+    missing = [group for group in expected if not satisfied(group)]
     unexpected = [group for group in present if group not in set(expected)]
     # A missing group beside a look-alike arrival reads as a rename
     # or typo, not two unrelated facts. Pair them in the message;
     # accepting the rename stays the owner's explicit action.
     renames = pair_group_renames(missing, unexpected)
+    counted_pairs = set()
     for group in expected:
+        partner = aliases.get(group)
+        if partner is not None:
+            pair = frozenset((group, partner))
+            if pair in counted_pairs:
+                continue
+            counted_pairs.add(pair)
+            checks += 1
+            if not satisfied(group):
+                message = (
+                    f"{group_by} {group!r} or {partner!r} is "
+                    "expected in every delivery but no rows for "
+                    "either name were counted in this file"
+                    f"{_filter_note(rule, filtered, matched)}"
+                )
+                if group in renames:
+                    message += (
+                        f"; {renames[group]!r} arrived instead and "
+                        "looks like a rename or typo of it"
+                    )
+                if ungroupable:
+                    rows_word = "row" if ungroupable == 1 else "rows"
+                    message += (
+                        f"; {ungroupable} {rows_word} had a blank or "
+                        f"invalid {group_by} and could not be checked"
+                    )
+                failures.append((message, group, group_by, group))
+            continue
         checks += 1
         if group not in present:
             message = (
@@ -3374,7 +3420,9 @@ def _evaluate_aggregate_rule(
     return 1, excluded + filter_skipped, filtered
 
 
-def _evaluate_cross_rules(rows, contract, resolved, violations):
+def _evaluate_cross_rules(
+    rows, contract, resolved, violations, group_aliases=None
+):
     """Run cross-field rules; returns (checks run, skipped operands).
 
     A row is judged only when every operand arrived, is non-blank,
@@ -3427,10 +3475,27 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     skipped = 0
     filtered = 0
     base_violations = violations
-    for rule in rules:
+    for index, rule in enumerate(rules):
         # Named expected lists resolve to values for judging; the
         # saved contract keeps the reference.
         rule = materialize_expected_list(contract, rule)
+        # Rename-transition aliases: either name satisfies the
+        # presence check for rules reading that list (or the one
+        # embedded rule). Attached to the judging copy only; the
+        # saved contract and its fingerprint never carry them.
+        aliases = [
+            (alias["old"], alias["new"])
+            for alias in group_aliases or []
+            if alias.get("group_by") == rule.get("group_by")
+            and (
+                alias.get("list_name") == rule.get("expected_list")
+                if alias.get("list_name")
+                else alias.get("rule_index") == index
+                and not rule.get("expected_list")
+            )
+        ]
+        if aliases:
+            rule = dict(rule, _group_aliases=aliases)
         violations = _RuleViolations(
             base_violations, cross_rule_fingerprint(rule)
         )
@@ -3634,7 +3699,7 @@ def _excess_detail(matcher):
 
 def validate(
     rows: list[dict[str, str]], contract: dict, *, counts=None,
-    acknowledged=None,
+    acknowledged=None, group_aliases=None,
 ) -> dict:
     """Validate rows against a contract.
 
@@ -3646,7 +3711,10 @@ def validate(
     matcher may carry an excess tally (matches past an
     acknowledgement growth ceiling); it is reported as
     acknowledgement_excess_warnings so the growth is disclosed
-    next to the counts it rejoined.
+    next to the counts it rejoined. group_aliases carries active
+    rename transitions ({list_name, rule_index, group_by, old,
+    new}): either name satisfies expected-group presence while
+    the transition runs.
     """
     validate_contract(contract)
     header = [key for key in rows[0] if key is not None] if rows else []
@@ -3903,7 +3971,8 @@ def validate(
     warnings_before_cross = violations.warnings
     acknowledged_before_cross = violations.acknowledged_warnings
     cross_checks, cross_skipped, cross_filtered = _evaluate_cross_rules(
-        rows, contract, resolved, violations
+        rows, contract, resolved, violations,
+        group_aliases=group_aliases,
     )
     checks_run += cross_checks
     for name, stats in column_stats.items():

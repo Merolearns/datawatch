@@ -11,6 +11,18 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Builder dry run and rename lifecycle: the contract "
+            "editor can dry run an edited contract against the "
+            "latest delivery and show the would-be score, "
+            "errors, and warnings beside the actual result, "
+            "without saving anything. Typed expected groups can "
+            "be promoted to a shared named list, and a named "
+            "list can be filled from the last delivery. Rename "
+            "suggestions can be dismissed until the contract "
+            "changes, or accepted as a both-names transition "
+            "for a chosen number of deliveries or days, after "
+            "which the old name drops automatically with an "
+            "alert.",
             "Per-group acknowledgement: a grouped rule's warnings "
             "can now be acknowledged for one named group only, so "
             "accepting one location's warnings never covers "

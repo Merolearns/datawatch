@@ -18,6 +18,39 @@
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}
 
+{% if dry_run %}
+<section class="panel" id="dry-run" aria-labelledby="dry-run-heading">
+  <h2 id="dry-run-heading">Dry run preview</h2>
+  {% if dry_run.state == 'no_run' %}
+  <p class="muted">No delivery has run yet, so there is nothing to dry run against. Nothing was saved.</p>
+  {% elif dry_run.state == 'source_missing' %}
+  <p class="muted">The latest run ({{ dry_run.actual.created_at[:16]|replace('T', ' ') }} UTC) kept no source file, so it cannot be rechecked. The source may have been purged by retention. Nothing was saved.</p>
+  {% else %}
+  <p class="muted">Preview only: the edited contract below was checked against the retained normalized copy of the latest delivery ({{ dry_run.actual.filename }}, {{ dry_run.actual.created_at[:16]|replace('T', ' ') }} UTC) in memory. Nothing was saved, versioned, alerted, or reactivated. Preview warnings count every warning, because saving a changed contract reactivates acknowledgements.</p>
+  <table>
+    <thead><tr><th></th><th>Current contract (actual)</th><th>Edited contract (preview)</th></tr></thead>
+    <tbody>
+      <tr><th>Score</th><td>{{ dry_run.actual.score }}</td><td>{{ dry_run.preview.score }}</td></tr>
+      <tr><th>Errors</th><td>{{ dry_run.actual.errors }}</td><td>{{ dry_run.preview.errors }}</td></tr>
+      <tr><th>Warnings</th><td>{{ dry_run.actual.warnings }}{% if dry_run.actual.acknowledged_warnings %} (+{{ dry_run.actual.acknowledged_warnings }} acknowledged){% endif %}</td><td>{{ dry_run.preview.warnings }}</td></tr>
+      <tr><th>Rows</th><td>{{ dry_run.actual.total_rows }}</td><td>{{ dry_run.preview.total_rows }}</td></tr>
+      <tr><th>Checks</th><td>{{ dry_run.actual.checks_run }}</td><td>{{ dry_run.preview.checks_run }}</td></tr>
+    </tbody>
+  </table>
+  {% if dry_run.preview.top_groups %}
+  <h3>Top preview violation groups</h3>
+  <ul>
+    {% for group in dry_run.preview.top_groups %}
+    <li>{{ group.column or 'Whole file' }} {{ group.rule }} ({{ group.severity }}): {{ group.count }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>No violations under the edited contract.</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
 {% if not edit_dataset %}
 <section class="panel onboarding-panel" id="from-template" aria-labelledby="from-template-heading">
   <h2 id="from-template-heading">Start from a vendor template</h2>
@@ -371,6 +404,17 @@
       <div class="field">
         <label>Groups (one per line){% if lst.name %} <span class="muted small">used by {{ (prefill_rules or [])|selectattr('expected_list', 'equalto', lst.name)|list|length }} rule(s); editing it changes all of them</span>{% endif %}</label>
         <textarea name="list_values" aria-label="Expected list groups" rows="2" placeholder="North&#10;South">{{ lst.groups or '' }}</textarea>
+        {% if edit_dataset and last_delivery_groups %}
+        <label>Fill from last delivery group column
+          <select class="list-fill-column" aria-label="Fill list from group column">
+            {% for group_by in last_delivery_groups.keys() %}
+            <option value="{{ group_by }}">{{ group_by }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="button" class="btn fill-list-groups">Fill list from last delivery</button>
+        <span class="muted small populate-note" aria-live="polite"></span>
+        {% endif %}
       </div>
     </div>
     {% endfor %}
@@ -463,6 +507,8 @@
       <div class="field">
         <label>Expected groups (one per line, grouped rules)</label>
         <textarea name="rule_expected_groups" aria-label="Expected groups" rows="2" placeholder="North&#10;South">{{ rule.expected_groups or '' }}</textarea>
+        <button type="button" class="btn promote-groups">Promote to named list</button>
+        <span class="muted small promote-note" aria-live="polite"></span>
         {% if edit_dataset and last_delivery_groups %}
         <button type="button" class="btn populate-groups">Fill from last delivery</button>
         <span class="muted small populate-note" aria-live="polite"></span>
@@ -513,7 +559,10 @@
   </div>
   {% endif %}
   <button type="button" id="add-col" class="btn">Add column</button>
-  <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
+  {% if edit_dataset %}
+  <button type="submit" name="action" value="dry_run" class="btn">Dry run against last delivery</button>
+  {% endif %}
+  <button type="submit" name="action" value="save" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
 </form>
 
 <p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Cross-field rules then check columns against each other on the same row. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means checks on that column are reported and counted as warnings instead of errors, unless a per-rule severity override says otherwise for one rule kind: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score. Cross-field rules have their own severity.</p>
@@ -657,7 +706,76 @@ document.getElementById('add-list').addEventListener('click', function () {
   var last = rows[rows.length - 1];
   var clone = last.cloneNode(true);
   clone.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
+  clone.querySelectorAll('.populate-note').forEach(function (n) { n.textContent = ''; });
   last.after(clone);
+});
+// Promote a rule's typed expected groups to a shared named list:
+// the values move into the list editor, this rule points at the
+// list, and every other rule with identical typed groups is
+// offered the same list so they cannot drift apart. Form only;
+// nothing saves until the owner submits.
+document.getElementById('cross-rules').addEventListener('click', function (event) {
+  if (!event.target.classList.contains('promote-groups')) return;
+  var row = event.target.closest('.rule-row');
+  var note = row.querySelector('.promote-note');
+  var box = row.querySelector('textarea[name="rule_expected_groups"]');
+  var values = box.value.split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
+  if (!values.length) {
+    note.textContent = 'Type the expected groups first, then promote them.';
+    return;
+  }
+  var name = window.prompt('Name for the shared expected list:', '');
+  if (name === null) return;
+  name = name.trim();
+  if (!name) {
+    note.textContent = 'The list needs a name.';
+    return;
+  }
+  var listRows = Array.prototype.slice.call(document.querySelectorAll('.list-row'));
+  var target = null;
+  var blank = null;
+  listRows.forEach(function (listRow) {
+    var listName = listRow.querySelector('input[name="list_name"]').value.trim();
+    var listValues = listRow.querySelector('textarea[name="list_values"]').value
+      .split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
+    if (listName === name) target = {row: listRow, values: listValues};
+    if (!listName && !listValues.length && !blank) blank = listRow;
+  });
+  var same = function (a, b) {
+    return a.length === b.length && a.every(function (v) { return b.indexOf(v) !== -1; });
+  };
+  if (target && !same(target.values, values)) {
+    note.textContent = 'A list named "' + name + '" already exists with different groups. Pick another name, or edit that list.';
+    return;
+  }
+  if (!target) {
+    var listRow = blank;
+    if (!listRow) {
+      var rows = document.querySelectorAll('.list-row');
+      var last = rows[rows.length - 1];
+      listRow = last.cloneNode(true);
+      listRow.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
+      listRow.querySelectorAll('.populate-note').forEach(function (n) { n.textContent = ''; });
+      last.after(listRow);
+    }
+    listRow.querySelector('input[name="list_name"]').value = name;
+    listRow.querySelector('textarea[name="list_values"]').value = values.join('\n');
+  }
+  refreshExpectedLists();
+  var applied = [];
+  document.querySelectorAll('.rule-row').forEach(function (ruleRow) {
+    var typed = ruleRow.querySelector('textarea[name="rule_expected_groups"]');
+    var typedValues = typed.value.split('\n').map(function (v) { return v.trim(); }).filter(Boolean);
+    if (same(typedValues, values)) {
+      ruleRow.querySelector('select[name="rule_expected_list"]').value = name;
+      typed.value = '';
+      applied.push(ruleRow.querySelector('select[name="rule_kind"]').value);
+    }
+  });
+  note.textContent = 'Promoted to the "' + name + '" list; ' + applied.length +
+    ' rule(s) now share it (' + applied.join(', ') +
+    '). Editing the list later changes all of them. Review before saving.';
+  refreshRulePreviews();
 });
 {% if edit_dataset and last_delivery_groups %}
 // Fill a rule's typed expected groups from the last delivery's
@@ -690,6 +808,27 @@ document.getElementById('cross-rules').addEventListener('click', function (event
     '; review before saving.';
   refreshRulePreviews();
 });
+document.getElementById('expected-lists').addEventListener('click', function (event) {
+  if (!event.target.classList.contains('fill-list-groups')) return;
+  var row = event.target.closest('.list-row');
+  var groupBy = row.querySelector('select.list-fill-column').value;
+  var note = row.querySelector('.populate-note');
+  var entry = lastDeliveryGroups[groupBy];
+  if (!entry || !entry.values.length) {
+    note.textContent = 'The last delivery has no ' + groupBy + ' groups to fill from.';
+    return;
+  }
+  var box = row.querySelector('textarea[name="list_values"]');
+  if (box.value.trim() && !window.confirm(
+    'Replace the list groups with the last delivery values?'
+  )) return;
+  box.value = entry.values.join('\n');
+  note.textContent = 'Filled ' + entry.values.length + ' of ' + entry.total +
+    ' distinct ' + groupBy + ' groups from the delivery of ' +
+    (entry.run_created_at || '').slice(0, 16).replace('T', ' ') + ' UTC' +
+    (entry.total > entry.values.length ? ' (incomplete: list cap reached, the rest would flag)' : '') +
+    ', counting every row; review before saving.';
+});
 {% endif %}
 document.getElementById('cross-rules').addEventListener('change', refreshRulePreviews);
 document.getElementById('cross-rules').addEventListener('input', refreshRulePreviews);
@@ -699,6 +838,7 @@ document.getElementById('add-rule').addEventListener('click', function () {
   var last = rows[rows.length - 1];
   var clone = last.cloneNode(true);
   clone.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
+  clone.querySelectorAll('.populate-note, .promote-note').forEach(function (n) { n.textContent = ''; });
   clone.querySelector('select[name="rule_kind"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_severity"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_strict_groups"]').selectedIndex = 0;
