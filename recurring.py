@@ -36,10 +36,12 @@ from flask import (
 
 import regex
 
+import checker
 import engine
 import mailer
 import monitor
 import netguard
+import print_identity
 import store
 
 bp = Blueprint("recurring", __name__)
@@ -808,6 +810,24 @@ def webhook_test(dataset_id):
 # --- Share links ---
 
 
+
+def _share_origin():
+    """Origin for share URLs, never from an untrusted Host header.
+
+    A spoofed Host would otherwise put an attacker domain into
+    the printed share link and QR code, leaking the bearer token
+    to whoever scans it. Loopback stays local for development;
+    everything else goes through the allowlisted public base.
+    """
+    origin = monitor.public_origin()
+    if origin:
+        return origin
+    local = urlsplit(request.host_url).hostname in {
+        "localhost", "127.0.0.1", "::1"}
+    if local:
+        return request.scheme + "://" + request.host
+    return checker.public_base()
+
 @bp.route("/runs/<int:run_id>/share", methods=["POST"])
 @_login_required
 def create_share(run_id):
@@ -819,10 +839,7 @@ def create_share(run_id):
     if days not in SHARE_EXPIRY_DAYS:
         g.share_error = "Pick an expiry of 1, 7, 30, or 90 days."
         return current_app.view_functions["run_detail"](run_id=run_id), 400
-    origin = monitor.public_origin()
-    if not origin:
-        local = urlsplit(request.host_url).hostname in {"localhost", "127.0.0.1", "::1"}
-        origin = (request.scheme if local else "https") + "://" + request.host
+    origin = _share_origin()
     token = secrets.token_urlsafe(32)
     expires_at = (_now() + datetime.timedelta(days=days)).isoformat()
     store.create_share_link(_db(), run_id, token, expires_at)
@@ -897,6 +914,13 @@ def share_page(token):
         if group.get("severity") == "warning"
         and group.get("acknowledged")
     ]
+    share_url = _share_origin() + url_for(
+        "recurring.share_page", token=token)
+    try:
+        qr_svg = print_identity.qr_svg(
+            share_url, "QR code for this share link")
+    except ValueError:
+        qr_svg = None
     share_violations = run["violations"][:SHARE_VIOLATION_LIMIT]
     previous = store.previous_run_summary(_db(), run["dataset_id"], run["id"])
     return _public(
@@ -907,6 +931,10 @@ def share_page(token):
             run=run,
             diff=engine.run_diff(run, previous),
             dataset_name=dataset["name"] if dataset else "Dataset",
+            verification_code=print_identity.verification_code(
+                run["id"], run["score"]),
+            share_url=share_url,
+            qr_svg=qr_svg,
             grouped_errors=grouped_errors,
             grouped_warnings=grouped_warnings,
             grouped_acknowledged=grouped_acknowledged,

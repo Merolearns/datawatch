@@ -521,7 +521,8 @@ def test_micro_interactions_polish_layer():
     assert busy and busy[0]["decls"]["cursor"] == "progress"
     app_js = Path("static/app.js").read_text()
     assert 'setAttribute("aria-busy", "true")' in app_js
-    assert "print-date" in app_js
+    # Print date is server-rendered now, no script fills it.
+    assert "print-date" not in app_js
     assert '"Downloaded"' in TEMPLATES["check_result.html"]
     # Every transition lives in the no-preference gate (or the
     # reduce override) and durations stay at or under 300ms.
@@ -578,6 +579,7 @@ def test_print_margin_boxes_carry_report_identity():
     for name in ("base.html", "share.html"):
         text = TEMPLATES[name]
         assert 'class="print-date sr-only"' in text, name
+        assert "{{ print_date }}" in text, name
         assert 'aria-hidden="true"' in text, name
         # External script, no per-response nonce in the body:
         # identical requests stay byte-identical.

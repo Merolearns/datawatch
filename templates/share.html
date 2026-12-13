@@ -10,7 +10,7 @@
 </head>
 <body class="share-body">
   <a class="skip-link" href="#main">Skip to content</a>
-  <span class="print-date sr-only" aria-hidden="true"></span>
+  <span class="print-date sr-only" aria-hidden="true">{{ print_date }}</span>
   <main class="share-wrap" id="main" tabindex="-1">
     <p class="share-brand">DataWatch report</p>
     <h1>{{ dataset_name }}</h1>
@@ -28,6 +28,8 @@
       {% if run.acknowledged_warnings %}<div><dt>Acknowledged warnings</dt><dd>{{ run.acknowledged_warnings }}</dd></div>{% endif %}
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
+
+    {% include "_print_identity.html" %}
 
     {% if run.acknowledgement_excess_warnings %}
     <p class="note" role="status">

@@ -958,6 +958,76 @@ a.card:hover {
   font-weight: bold;
 }
 
+/* Report identity block: dataset, run, contract version,
+   score, and the verification code a printout is matched by.
+   Visible on screen so the code can be checked, and kept
+   together on paper. */
+.print-identity {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1.5rem;
+}
+
+.identity-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+.identity-stats dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.identity-stats dd {
+  color: var(--ink);
+  margin: 0;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.share-body .print-identity {
+  background: var(--share-surface);
+  border-color: var(--share-border);
+}
+
+.share-body .identity-stats dt {
+  color: var(--share-muted);
+}
+
+.share-body .identity-stats dd {
+  color: var(--share-ink);
+}
+
+.share-identity-url {
+  overflow-wrap: anywhere;
+}
+
+/* The QR code is for paper: on screen the link itself is
+   already clickable, so the figure only prints. Module and
+   background colors are tokens, so forced-colors and print
+   remaps keep the code readable in both modes. */
+.share-qr {
+  display: none;
+  margin: 0;
+}
+
+.qr-code {
+  width: 35mm;
+  height: 35mm;
+}
+
+.qr-bg {
+  fill: var(--share-bg);
+}
+
+.qr-modules {
+  fill: var(--share-ink);
+}
+
 .share-downloads {
   display: flex;
   flex-wrap: wrap;
@@ -1162,6 +1232,7 @@ a.tag-chip:hover {
   .new-secret,
   .share-result,
   .share-stats div,
+  .print-identity,
   .tag-chip,
   pre,
   .settings-form fieldset {
@@ -1252,8 +1323,8 @@ a.tag-chip:hover {
   }
 
   /* Report identity in the page margins: the h1 names the report
-     (dataset, run, or page), the print-date span is filled by a
-     nonce script at view time, and every sheet carries the
+     (dataset, run, or page), the print-date span is rendered
+     by the server with its timezone, and every sheet carries the
      product name and its page number. Margin boxes live inside
      the 1.5cm page margin, clear of the content. Engines without
      margin-box support simply omit them. */
@@ -1374,6 +1445,15 @@ a.tag-chip:hover {
   .share-foot a[href]::after {
     content: " (" attr(href) ")";
     overflow-wrap: anywhere;
+  }
+
+  .print-identity {
+    break-inside: avoid;
+  }
+
+  .share-qr {
+    display: block;
+    break-inside: avoid;
   }
 
   .panel,

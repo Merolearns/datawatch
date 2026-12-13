@@ -1,0 +1,36 @@
+    <section class="print-identity" aria-label="Report identity">
+      <dl class="identity-stats">
+        <div><dt>Dataset</dt><dd>{{ dataset_name }}</dd></div>
+        <div><dt>Run</dt><dd>#{{ run.id }} &middot; {{ run.created_at[:16]|replace('T', ' ') }} UTC</dd></div>
+        {% if run.contract_version_no %}<div><dt>Contract</dt><dd>v{{ run.contract_version_no }}</dd></div>{% endif %}
+        <div><dt>Score</dt><dd>{{ "%.1f"|format(run.score) }}/100</dd></div>
+        <div><dt>Result</dt><dd>{% if run.errors > 0 %}Failed{% elif run.warnings > 0 %}Passed with warnings{% else %}Passed{% endif %}</dd></div>
+        <div><dt>Verification code</dt><dd><code>{{ verification_code }}</code></dd></div>
+      </dl>
+      <p class="muted small">
+        Printed copies carry this identity block. To check a
+        printout, open this run in DataWatch and compare the
+        verification code: a match means the printout names this
+        run, a mismatch means it belongs to a different run or
+        score. The code is a matching aid, not a signature, and
+        does not prove the page was not altered.
+      </p>
+      {% if share_url %}
+      <p class="muted small share-identity-url">
+        Share link: <a href="{{ share_url }}">{{ share_url }}</a>
+        &middot; expires {{ link.expires_at[:16]|replace('T', ' ') }} UTC.
+        Anyone holding this printed page can open the link until
+        it expires; it shows this read-only report and its
+        downloads, so file it like the data itself.
+      </p>
+      {% if qr_svg %}
+      <figure class="share-qr">
+        {{ qr_svg|safe }}
+        <figcaption class="muted small">
+          Scan to open this share link. It expires
+          {{ link.expires_at[:16]|replace('T', ' ') }} UTC.
+        </figcaption>
+      </figure>
+      {% endif %}
+      {% endif %}
+    </section>

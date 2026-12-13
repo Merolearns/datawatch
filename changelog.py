@@ -33,6 +33,18 @@ ENTRIES = [
             "and run pages now disclose every guard that "
             "fired on excess warnings, not only the one "
             "that counted them.",
+        "title": "Printed report identity",
+        "items": [
+            "Printed run and share reports now carry an identity "
+            "block: dataset, run number and date, contract "
+            "version, score, and a short verification code you "
+            "can match against the run page. The print date in "
+            "the page footer is rendered by the server with its "
+            "timezone, so it appears even with JavaScript off.",
+            "Printed share pages also show the share link with "
+            "its expiry beside it and a QR code that opens the "
+            "link when scanned, generated on the server with no "
+            "external service.",
         ],
     },
     {

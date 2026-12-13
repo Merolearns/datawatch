@@ -1,4 +1,5 @@
 import csv
+import datetime
 import functools
 import hashlib
 import io
@@ -38,6 +39,7 @@ import health
 import mailer
 import monitor
 import onboarding
+import print_identity
 import recurring
 import store
 import suggestions
@@ -1434,9 +1436,14 @@ def create_app(db_path=None):
 
     @app.context_processor
     def _static_context():
+        # Server-rendered so the print margin date works without
+        # JavaScript. It changes once a day, so identical requests
+        # on the same day still return identical bodies.
+        today = datetime.datetime.now(datetime.timezone.utc)
         return {
             "static_url": static_url,
             "describe_cross_rule": engine.describe_cross_rule,
+            "print_date": today.strftime("Printed %Y-%m-%d UTC"),
         }
 
     # Edge behavior first, so the HTTPS redirect runs before CSRF body
@@ -3019,6 +3026,8 @@ def create_app(db_path=None):
             show_truncated=(run["violations_total"] > 200),
             new_share_url=new_share_url,
             diff=engine.run_diff(run, previous),
+            verification_code=print_identity.verification_code(
+                run["id"], run["score"]),
             is_sample=bool(dataset.get("is_sample")),
         )
 

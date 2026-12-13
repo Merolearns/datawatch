@@ -12,6 +12,8 @@
     {% if run.source_info %}&middot; {{ run.source_info }}{% endif %}
   </p>
 
+  {% include "_print_identity.html" %}
+
   {% if is_sample %}
   <section class="note onboarding-note" aria-labelledby="sample-run-heading">
     <h2 id="sample-run-heading">Sample report</h2>
