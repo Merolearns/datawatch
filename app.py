@@ -1492,13 +1492,18 @@ def create_app(db_path=None):
     @app.before_request
     def _load_unread_alerts():
         g.unread_alerts = 0
+        g.guard_notice = False
         if request.endpoint in ("static", "healthz", "favicon"):
             return
         if session.get("user_id"):
             try:
                 g.unread_alerts = store.unread_alert_count(db_path, session["user_id"])
+                g.guard_notice = store.guard_notice_pending(
+                    db_path, session["user_id"]
+                )
             except Exception:
                 g.unread_alerts = 0
+                g.guard_notice = False
 
     @app.route("/healthz")
     def healthz():

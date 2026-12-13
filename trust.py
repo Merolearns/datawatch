@@ -415,6 +415,20 @@ def register_routes(
             message="Password changed. Other signed-in sessions have been signed out."
         )
 
+    @app.route("/account/guard-notice/dismiss", methods=["POST"])
+    @login_required
+    def guard_notice_dismiss():
+        store.dismiss_guard_notice(db_path, session["user_id"])
+        target = "/"
+        referrer = request.referrer or ""
+        if referrer:
+            from urllib.parse import urlsplit
+
+            parts = urlsplit(referrer)
+            if parts.netloc == request.host and parts.path:
+                target = parts.path
+        return redirect(target)
+
     @app.route("/account/export")
     @login_required
     def account_export():

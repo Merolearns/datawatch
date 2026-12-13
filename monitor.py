@@ -242,6 +242,9 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
                     acknowledgements,
                 )
             ),
+            slot_queue_times=store.ack_refill_slot_times(
+                db_path, dataset["id"]
+            ),
         )
         if acknowledgements
         else None

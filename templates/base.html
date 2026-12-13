@@ -35,6 +35,24 @@
   </header>
 
   <main class="wrap" id="main" tabindex="-1">
+    {% if g.guard_notice %}
+    <section class="note guard-notice" aria-label="What changed">
+      <p><strong>How we count acknowledged warnings changed
+      on December 13, 2026.</strong> Counts may read higher
+      than before because we now count every acknowledgement
+      limit a warning passed, not only the first one. Older
+      weekly summaries show "at least" totals where the exact
+      breakdown was not saved. Your files and past results
+      did not change, and you do not need to do anything.
+      <a href="/changelog">See what changed</a>.</p>
+      <form method="post"
+            action="{{ url_for('guard_notice_dismiss') }}">
+        <input type="hidden" name="csrf_token"
+               value="{{ csrf_token() }}">
+        <button type="submit" class="btn">Got it</button>
+      </form>
+    </section>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 

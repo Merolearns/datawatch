@@ -41,6 +41,10 @@ EXPORT_MAX_MEASUREMENT_EVENTS = 10_000
 # datasets cannot produce an unbounded in-memory export.
 EXPORT_MAX_RUNS_TOTAL = 10_000
 EXPORT_MAX_VERSIONS_TOTAL = 2_000
+EXPORT_MAX_ACKS_PER_DATASET = 100
+EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET = 500
+EXPORT_MAX_AUDIT_EVENTS = 1_000
+EXPORT_MAX_REFILL_SLOTS_PER_DATASET = 500
 
 
 class QuotaExceeded(ValueError):
@@ -318,6 +322,26 @@ def _migrate_trust(conn) -> None:
         "UPDATE users SET session_epoch = lower(hex(randomblob(32)))"
         " WHERE session_epoch = ''"
     )
+    user_cols = [
+        row["name"] for row in conn.execute("PRAGMA table_info(users)")
+    ]
+    if "guard_notice_pending" not in user_cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN guard_notice_pending"
+            " INTEGER NOT NULL DEFAULT 0"
+        )
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN"
+            " guard_notice_dismissed_at TEXT"
+        )
+        # Existing owners only: accounts that already had a
+        # dataset when this column arrived saw guard and digest
+        # numbers change under them, so they get the one-time
+        # notice. New accounts never do.
+        conn.execute(
+            "UPDATE users SET guard_notice_pending = 1"
+            " WHERE id IN (SELECT user_id FROM datasets)"
+        )
     for column in (
         "workspace_id",
         "current_contract_version_id",
@@ -3379,6 +3403,33 @@ def _init_warning_acknowledgements(conn) -> None:
                 conn, row["id"], kind, event, basis, None,
                 basis.get("set_at") or _utc_now(),
             )
+    # Persisted refill queue time per rule identity, so the
+    # slot clock is monotonic: removing, expiring, or revoking
+    # the newest member cannot restore an older queue time,
+    # and a reactivated member rejoins at the slot stamp.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ack_refill_slots (
+            dataset_id INTEGER NOT NULL,
+            column_name TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            queue_time TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (dataset_id, column_name, rule)
+        );
+        """)
+    conn.execute(
+        "INSERT INTO ack_refill_slots"
+        " (dataset_id, column_name, rule, queue_time, updated_at)"
+        " SELECT dataset_id, column_name, rule,"
+        " MAX(last_refill_at), MAX(last_refill_at)"
+        " FROM warning_acknowledgements"
+        " WHERE last_refill_at IS NOT NULL"
+        " GROUP BY dataset_id, column_name, rule"
+        " ON CONFLICT (dataset_id, column_name, rule) DO UPDATE"
+        " SET queue_time = max(queue_time, excluded.queue_time),"
+        " updated_at = max(updated_at, excluded.updated_at)"
+    )
 
 
 def _ack_status(row, current_version_id, now_iso):
@@ -4114,7 +4165,7 @@ def active_warning_acknowledgements(
 
 def warning_acknowledgement_matcher(
     acknowledgements, aggregate_cap=None,
-    aggregate_deviation_cap=None,
+    aggregate_deviation_cap=None, slot_queue_times=None,
 ):
     """Engine matcher (column, rule, value, group, group_by) ->
     bool. A value-specific acknowledgement matches only that exact
@@ -4207,11 +4258,8 @@ def warning_acknowledgement_matcher(
             ),
             "backfill_deviations": {},
             "provisional": bool(ack.get("provisional")),
-            "refill_priority_at": (
-                ack.get("last_refill_at")
-                or ack.get("created_at")
-                or ""
-            ),
+            "refill_credited_at": ack.get("last_refill_at") or "",
+            "ack_created_at": ack.get("created_at") or "",
             "matched": 0,
             "excess_reasons": {},
             # Every guard that demonstrably fired on an excess
@@ -4607,22 +4655,60 @@ def warning_acknowledgement_matcher(
                 )
                 headroom = aggregate_cap - credited_final
                 if headroom > 0:
+                    # Sleeper floor: a never-credited
+                    # acknowledgement queues by creation time,
+                    # but not ahead of the current credit
+                    # cycle, so an old sleeper cannot jump
+                    # past everyone credited since it was made.
+                    credited_stamps = [
+                        info["refill_credited_at"]
+                        for info in ack_info.values()
+                        if info.get("refill_credited_at")
+                    ]
+                    sleeper_floor = (
+                        min(credited_stamps)
+                        if credited_stamps else ""
+                    )
                     slot_times = {}
                     for info in ack_info.values():
                         slot = (info["column"], info["rule"])
                         stamp = (
-                            info.get("refill_priority_at") or ""
+                            info.get("refill_credited_at")
+                            or max(
+                                info.get("ack_created_at") or "",
+                                sleeper_floor,
+                            )
                         )
                         if stamp > slot_times.get(slot, ""):
                             slot_times[slot] = stamp
+                    # Persisted slot clock: monotonic across
+                    # member removal and reactivation.
+                    for slot, stamp in (
+                        slot_queue_times or {}
+                    ).items():
+                        if stamp > slot_times.get(slot, ""):
+                            slot_times[slot] = stamp
+
+                    slot_credited = {}
+                    for info in ack_info.values():
+                        slot = (info["column"], info["rule"])
+                        if info.get("refill_credited_at"):
+                            slot_credited[slot] = True
+                    for slot in (slot_queue_times or {}):
+                        slot_credited[slot] = True
 
                     def refill_priority(ack_id):
                         info = ack_info[ack_id]
+                        slot = (info["column"], info["rule"])
                         return (
-                            slot_times.get(
-                                (info["column"], info["rule"]),
-                                "",
-                            ),
+                            slot_times.get(slot, ""),
+                            # At equal queue time a slot that
+                            # has never taken credit goes
+                            # before one credited at that
+                            # moment: the sleeper floor caps
+                            # aging at the cycle start, it
+                            # does not erase the wait.
+                            1 if slot_credited.get(slot) else 0,
                             ack_id,
                         )
 
@@ -5100,6 +5186,52 @@ def mark_acknowledgement_alerted(db_path, ack, kind, now=None):
         return True
 
 
+def ack_refill_slot_times(db_path, dataset_id):
+    """Persisted refill queue time per rule identity, keyed the
+    way the matcher keys slots: (column or None, rule)."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT column_name, rule, queue_time"
+            " FROM ack_refill_slots WHERE dataset_id = ?",
+            (dataset_id,),
+        ).fetchall()
+    return {
+        (row["column_name"] or None, row["rule"]): row["queue_time"]
+        for row in rows
+    }
+
+
+def guard_notice_pending(db_path, user_id):
+    """True while the one-time guard/digest numbers notice is
+    still owed to this existing owner."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT guard_notice_pending FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return bool(row and row["guard_notice_pending"])
+
+
+def dismiss_guard_notice(db_path, user_id):
+    """Dismiss the one-time notice; audited, idempotent."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "UPDATE users SET guard_notice_pending = 0,"
+            " guard_notice_dismissed_at = ?"
+            " WHERE id = ? AND guard_notice_pending = 1",
+            (_utc_now(), user_id),
+        )
+        if cursor.rowcount:
+            _audit(
+                conn,
+                "guard_numbers_notice_dismissed",
+                "Guard numbers notice dismissed",
+                user_id,
+            )
+        return bool(cursor.rowcount)
+
+
 def record_ack_matched_counts(
     db_path, matcher, run_id, delivery=True
 ):
@@ -5142,29 +5274,64 @@ def record_ack_matched_counts(
                 (ack_id, ack_id, ACK_MATCHED_HISTORY_KEEP),
             )
         if delivery:
-            credited_slots = {
-                (
-                    ack_info[ack_id].get("column"),
-                    ack_info[ack_id].get("rule"),
-                )
+            credited_ids = [
+                ack_id
                 for ack_id in getattr(
                     matcher, "refill_credited", []
                 )
                 if ack_id in ack_info
-            }
+            ]
+            credited_slots = set()
+            for ack_id in credited_ids:
+                row = conn.execute(
+                    "SELECT dataset_id, column_name, rule"
+                    " FROM warning_acknowledgements"
+                    " WHERE id = ?",
+                    (ack_id,),
+                ).fetchone()
+                if row is not None:
+                    credited_slots.add((
+                        row["dataset_id"],
+                        row["column_name"],
+                        row["rule"],
+                    ))
             # Credit lands on the whole rule-identity slot,
             # not only the member that took the refill, so
-            # the slot rotates as one queue position.
-            for ack_id, info in ack_info.items():
-                if (
-                    info.get("column"), info.get("rule")
-                ) in credited_slots:
-                    conn.execute(
-                        "UPDATE warning_acknowledgements"
-                        " SET last_refill_at = ?"
-                        " WHERE id = ?",
-                        (_utc_now(), ack_id),
-                    )
+            # the slot rotates as one queue position. Every
+            # member in the dataset is stamped, active or
+            # not, so a reactivated member rejoins at the
+            # slot stamp instead of its old one, and the
+            # persisted slot clock only moves forward.
+            now_iso = _utc_now()
+            for dataset_id, stored_column, rule in credited_slots:
+                conn.execute(
+                    "UPDATE warning_acknowledgements"
+                    " SET last_refill_at = ?"
+                    " WHERE dataset_id = ?"
+                    " AND column_name = ? AND rule = ?"
+                    " AND (last_refill_at IS NULL"
+                    "      OR last_refill_at < ?)",
+                    (
+                        now_iso, dataset_id, stored_column,
+                        rule, now_iso,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO ack_refill_slots"
+                    " (dataset_id, column_name, rule,"
+                    "  queue_time, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?)"
+                    " ON CONFLICT (dataset_id, column_name, rule)"
+                    " DO UPDATE SET"
+                    " queue_time = max(queue_time,"
+                    "                  excluded.queue_time),"
+                    " updated_at = max(updated_at,"
+                    "                  excluded.updated_at)",
+                    (
+                        dataset_id, stored_column, rule,
+                        now_iso, now_iso,
+                    ),
+                )
 
 
 def set_acknowledgement_materiality(
@@ -6334,6 +6501,10 @@ def _delete_dataset_rows(conn, dataset_id):
         "  WHERE dataset_id = ?)",
         (dataset_id,),
     )
+    conn.execute(
+        "DELETE FROM ack_refill_slots WHERE dataset_id = ?",
+        (dataset_id,),
+    )
     conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
     conn.execute(f"DELETE FROM share_links WHERE run_id IN ({run_ids})", (dataset_id,))
     for table in (
@@ -6823,6 +6994,10 @@ def export_account(db_path, user_id):
                     " r.acknowledged_warnings,"
                     " r.total_rows, r.checks_run, r.source, r.created_at,"
                     " r.duplicate_of_run_id,"
+                    " r.violation_metadata_json,"
+                    " (SELECT COUNT(*) FROM violations"
+                    "  WHERE run_id = r.id)"
+                    "  AS violations_included,"
                     " v.version_no AS contract_version_no"
                     " FROM runs r"
                     " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"
@@ -6832,6 +7007,44 @@ def export_account(db_path, user_id):
                 )
             ][::-1]
             runs_budget -= len(runs)
+            for run in runs:
+                metadata = json.loads(
+                    run.pop("violation_metadata_json") or "{}"
+                )
+                run["violations_total"] = metadata.get(
+                    "violations_total",
+                    run["violations_included"],
+                )
+                run["violations_truncated"] = bool(
+                    metadata.get("violations_truncated")
+                ) or (
+                    run["violations_total"]
+                    > run["violations_included"]
+                )
+            # Every capped list carries included vs total, so
+            # a capped export never looks complete.
+            webhook_total = conn.execute(
+                "SELECT COUNT(*) FROM webhook_deliveries"
+                " WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0]
+            acks_total = conn.execute(
+                "SELECT COUNT(*) FROM warning_acknowledgements"
+                " WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0]
+            slots_total = conn.execute(
+                "SELECT COUNT(*) FROM ack_refill_slots"
+                " WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0]
+            history_total = conn.execute(
+                "SELECT COUNT(*) FROM ack_snapshot_history h"
+                " JOIN warning_acknowledgements a"
+                "  ON a.id = h.acknowledgement_id"
+                " WHERE a.dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()[0]
             datasets.append(
                 {
                     "id": dataset_id,
@@ -6844,6 +7057,7 @@ def export_account(db_path, user_id):
                     "contract": json.loads(d["contract_json"]),
                     "contract_versions": versions,
                     "contract_versions_total": versions_total,
+                    "contract_versions_included": len(versions),
                     "contract_versions_truncated": versions_total > len(versions),
                     "retention": {
                         "max_runs": d["retention_max_runs"],
@@ -6891,8 +7105,11 @@ def export_account(db_path, user_id):
                             " last_refill_at"
                             " FROM warning_acknowledgements"
                             " WHERE dataset_id = ? ORDER BY id DESC"
-                            " LIMIT 100",
-                            (dataset_id,),
+                            " LIMIT ?",
+                            (
+                                dataset_id,
+                                EXPORT_MAX_ACKS_PER_DATASET,
+                            ),
                         )
                     ],
                     # Append-only cadence snapshot history:
@@ -6909,13 +7126,72 @@ def export_account(db_path, user_id):
                             " JOIN warning_acknowledgements a"
                             "  ON a.id = h.acknowledgement_id"
                             " WHERE a.dataset_id = ?"
-                            " ORDER BY h.id DESC LIMIT 500",
-                            (dataset_id,),
+                            " ORDER BY h.id DESC LIMIT ?",
+                            (
+                                dataset_id,
+                                EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
+                            ),
                         )
                     ],
                     "runs": runs,
                     "runs_total": runs_total,
+                    "runs_included": len(runs),
                     "runs_truncated": runs_total > len(runs),
+                    "webhook_deliveries_total": webhook_total,
+                    "webhook_deliveries_included": min(
+                        webhook_total,
+                        WEBHOOK_LOG_KEEP_PER_DATASET,
+                    ),
+                    "webhook_deliveries_truncated": (
+                        webhook_total
+                        > WEBHOOK_LOG_KEEP_PER_DATASET
+                    ),
+                    "warning_acknowledgements_total": acks_total,
+                    "warning_acknowledgements_included": min(
+                        acks_total,
+                        EXPORT_MAX_ACKS_PER_DATASET,
+                    ),
+                    "warning_acknowledgements_truncated": (
+                        acks_total
+                        > EXPORT_MAX_ACKS_PER_DATASET
+                    ),
+                    "acknowledgement_snapshot_history_total": (
+                        history_total
+                    ),
+                    "acknowledgement_snapshot_history_included": min(
+                        history_total,
+                        EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
+                    ),
+                    "acknowledgement_snapshot_history_truncated": (
+                        history_total
+                        > EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET
+                    ),
+                    "acknowledgement_refill_slots": [
+                        dict(row)
+                        for row in conn.execute(
+                            "SELECT column_name, rule,"
+                            " queue_time, updated_at"
+                            " FROM ack_refill_slots"
+                            " WHERE dataset_id = ?"
+                            " ORDER BY updated_at DESC,"
+                            " column_name, rule LIMIT ?",
+                            (
+                                dataset_id,
+                                EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
+                            ),
+                        )
+                    ],
+                    "acknowledgement_refill_slots_total": (
+                        slots_total
+                    ),
+                    "acknowledgement_refill_slots_included": min(
+                        slots_total,
+                        EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
+                    ),
+                    "acknowledgement_refill_slots_truncated": (
+                        slots_total
+                        > EXPORT_MAX_REFILL_SLOTS_PER_DATASET
+                    ),
                 }
             )
         # Key metadata only: hashes never leave the database.
@@ -6930,10 +7206,45 @@ def export_account(db_path, user_id):
         measurement_events, pilot_record, events_total = events.export(
             conn, user_id, limit=EXPORT_MAX_MEASUREMENT_EVENTS
         )
+        audit_total = conn.execute(
+            "SELECT COUNT(*) FROM audit_log"
+            " WHERE actor_user_id = ?",
+            (user_id,),
+        ).fetchone()[0]
+        audit_log = []
+        for row in conn.execute(
+            "SELECT id, workspace_id, dataset_id, event_type,"
+            " summary, metadata_json, created_at"
+            " FROM audit_log WHERE actor_user_id = ?"
+            " ORDER BY id DESC LIMIT ?",
+            (user_id, EXPORT_MAX_AUDIT_EVENTS),
+        ):
+            entry = dict(row)
+            metadata = json.loads(entry.pop("metadata_json"))
+            entry["metadata"] = {
+                key: value
+                for key, value in metadata.items()
+                if isinstance(value, (int, float, bool))
+                or value is None
+            }
+            audit_log.append(entry)
     return {
+        "export_schema_version": 2,
         "measurement_events": measurement_events,
         "measurement_events_total": events_total,
+        "measurement_events_included": len(measurement_events),
         "measurement_events_truncated": events_total > len(measurement_events),
+        "audit_log": audit_log,
+        "audit_log_total": audit_total,
+        "audit_log_included": len(audit_log),
+        "audit_log_truncated": audit_total > len(audit_log),
+        "audit_log_included_range": (
+            {
+                "oldest_included_at": audit_log[-1]["created_at"],
+                "newest_included_at": audit_log[0]["created_at"],
+            }
+            if audit_log else None
+        ),
         "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),
@@ -6941,6 +7252,7 @@ def export_account(db_path, user_id):
         "api_keys": api_keys,
         "datasets": datasets,
         "datasets_total": datasets_total,
+        "datasets_included": len(datasets),
         "datasets_truncated": datasets_total > len(datasets),
     }
 

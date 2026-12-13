@@ -1478,6 +1478,7 @@ a.tag-chip:hover {
   button,
   input[type="file"],
   .share-downloads,
+  .guard-notice,
   .tag-remove {
     display: none;
   }

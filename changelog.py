@@ -97,6 +97,17 @@ ENTRIES = [
             "include a derived minimum from the stored "
             "detail, labeled derived, instead of silently "
             "counting those deliveries as zero.",
+            "Account exports now say when a list was capped: "
+            "acknowledgements, snapshot history, webhook "
+            "deliveries, the audit log, and each run's "
+            "violations carry included and total counts "
+            "with a truncation flag, so a capped export "
+            "never looks complete.",
+            "The refill queue clock now persists per rule, "
+            "so removing or reactivating acknowledgements "
+            "cannot restore an older queue position, and "
+            "an old never-credited acknowledgement cannot "
+            "jump ahead of the current rotation.",
         ],
     },
     {

@@ -122,6 +122,8 @@ def register_edge(app):
         # unread_alerts with the real count.
         if not hasattr(g, "unread_alerts"):
             g.unread_alerts = 0
+        if not hasattr(g, "guard_notice"):
+            g.guard_notice = False
         csp_nonce()
         if request.path == "/healthz":
             return None
