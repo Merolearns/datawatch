@@ -839,7 +839,18 @@ def share_page(token):
         and not group.get("acknowledged")
     ]
     grouped_acknowledged = [
-        ((group["column"] or "", group["rule"]), group["count"])
+        (
+            (
+                group["column"] or "",
+                group["rule"],
+                (
+                    f"{group['group_by']} {group['group']!r}"
+                    if group.get("group") is not None
+                    else "whole rule"
+                ),
+            ),
+            group["count"],
+        )
         for group in run["violations_summary"]
         if group.get("severity") == "warning"
         and group.get("acknowledged")

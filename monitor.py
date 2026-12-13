@@ -230,15 +230,16 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             if ack["scope"] != "next_delivery"
             or ack["id"] in claimed_ack_ids
         ]
+    ack_matcher = (
+        store.warning_acknowledgement_matcher(acknowledgements)
+        if acknowledgements
+        else None
+    )
     try:
         result = engine.validate(
             rows,
             dataset["contract"],
-            acknowledged=store.warning_acknowledgement_matcher(
-                acknowledgements
-            )
-            if acknowledgements
-            else None,
+            acknowledged=ack_matcher,
         )
     except redos.PatternUnsafeError as exc:
         # Block only when this snapshot is still the current contract.
@@ -300,6 +301,8 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         duplicate_of_run_id=duplicate_of_run_id,
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
+    if ack_matcher is not None:
+        store.record_ack_matched_counts(db_path, ack_matcher, run_id)
     if claimed_ack_ids:
         store.consume_next_delivery_acknowledgements(
             db_path, claimed_ack_ids, run_id

@@ -122,7 +122,15 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   contract-change-reactivated acknowledgements alert once through
   the usual alert channels, the digest lists upcoming expiries, and
   saving an unchanged contract creates no new version, so it never
-  reactivates acknowledgements by accident.
+  reactivates acknowledgements by accident. Grouped rules can be
+  acknowledged for one named group only, so accepting one
+  location's warnings never covers another location under the same
+  rule; whole-rule acknowledgement stays available and overlaps
+  are rejected. The dataset page and digest flag acknowledgements
+  whose latest matched volume reached at least 80 percent of their
+  ceiling, with the numbers shown, and cosmetic contract saves
+  (allowed-list order, explicit-versus-omitted defaults) count as
+  unchanged.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -601,7 +609,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1201 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1216 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

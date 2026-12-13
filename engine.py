@@ -10,7 +10,7 @@ import time
 import zipfile
 from collections import Counter
 from contextlib import contextmanager
-from decimal import Decimal, localcontext
+from decimal import Decimal, InvalidOperation, localcontext
 from functools import wraps
 
 import redos
@@ -308,6 +308,127 @@ def validate_contract(contract, *, name=None, check_patterns=False):
                 except redos.PatternUnsafeError as exc:
                     raise ValueError(f"Pattern for {label!r} is not allowed: {exc}") from exc
     _validate_cross_rules(contract, columns)
+
+
+def _semantic_number(value):
+    """Canonical form for a numeric contract value, so 0, 0.0, and
+    "0" compare equal. Non-numeric values pass through unchanged."""
+    if isinstance(value, bool) or value is None:
+        return value
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return value
+    if not number.is_finite():
+        return value
+    return ("number", format(number.normalize(), "f"))
+
+
+def _semantic_column(column):
+    """One column with explicit defaults dropped and unordered
+    lists sorted, so two spellings of the same checks compare
+    equal. Column order itself stays significant."""
+    if not isinstance(column, dict):
+        return column
+    result = {}
+    for key, value in column.items():
+        if key == "type" and value == "string":
+            continue
+        if key in ("required", "unique") and value is False:
+            continue
+        if key in (
+            "min", "max", "pattern", "allowed", "aliases",
+            "date_format",
+        ) and value is None:
+            continue
+        if key == "severity" and value == "error":
+            continue
+        if key in ("allowed", "aliases") and isinstance(value, list):
+            value = sorted(set(value))
+            if not value:
+                continue
+        if key in ("min", "max"):
+            value = _semantic_number(value)
+        result[key] = value
+    overrides = result.get("severity_rules")
+    if isinstance(overrides, dict):
+        base = column.get("severity")
+        base = base if base in SEVERITIES else "error"
+        overrides = {
+            kind: severity
+            for kind, severity in overrides.items()
+            if severity != base
+        }
+        if overrides:
+            result["severity_rules"] = overrides
+        else:
+            result.pop("severity_rules", None)
+    return result
+
+
+def _semantic_cross_rule(rule):
+    """One cross-field rule with explicit defaults dropped and
+    unordered lists sorted."""
+    if not isinstance(rule, dict):
+        return rule
+    result = {}
+    for key, value in rule.items():
+        if key == "severity" and value == "error":
+            continue
+        if key in ("tolerance", "relative_tolerance") and (
+            value is None or value == 0
+        ):
+            continue
+        if key == "strict_groups" and value is not True:
+            continue
+        if key in (
+            "expected", "expected_column", "filter_column",
+            "filter_values", "expected_groups", "min", "max",
+            "min_rows", "max_rows",
+        ) and value is None:
+            continue
+        if key in ("filter_values", "expected_groups") and isinstance(
+            value, list
+        ):
+            value = sorted(set(value))
+        if key in (
+            "expected", "min", "max", "tolerance",
+            "relative_tolerance",
+        ):
+            value = _semantic_number(value)
+        result[key] = value
+    return result
+
+
+def contracts_semantically_equal(first, second):
+    """True when two contracts check exactly the same things,
+    even if spelled differently: allowed-list order, alias order,
+    filter and expected-group order, and explicit-versus-omitted
+    defaults do not count as changes. Used by the no-op save
+    guard so a cosmetic edit creates no version and reactivates
+    no warning acknowledgements."""
+    def normalized(contract):
+        if not isinstance(contract, dict):
+            return contract
+        result = {}
+        for key, value in contract.items():
+            if key == "columns":
+                value = [
+                    _semantic_column(column)
+                    for column in (value or [])
+                ]
+            elif key == "cross_rules":
+                value = [
+                    _semantic_cross_rule(rule)
+                    for rule in (value or [])
+                ]
+                if not value:
+                    continue
+            result[key] = value
+        result.setdefault("columns", [])
+        return result
+
+    return normalized(first) == normalized(second)
 
 
 def cross_rule_columns(rule):
@@ -1890,7 +2011,8 @@ class ViolationCounts:
     """
 
     def __init__(self, acknowledged=None):
-        # Optional matcher (column, rule, value) -> bool marking
+        # Optional matcher (column, rule, value, group, group_by)
+        # -> bool marking
         # warning violations the owner has acknowledged.
         self._acknowledged_matcher = acknowledged
         self._retained_errors = []
@@ -1919,7 +2041,9 @@ class ViolationCounts:
             or (
                 self._acknowledged_matcher is not None
                 and self._acknowledged_matcher(
-                    column, rule, violation.get("value")
+                    column, rule, violation.get("value"),
+                    violation.get("group"),
+                    violation.get("group_by"),
                 )
             )
         )
@@ -1928,7 +2052,10 @@ class ViolationCounts:
         else:
             violation.pop("acknowledged", None)
         self.total += 1
-        self.groups[column, rule, severity, acknowledged] += 1
+        self.groups[
+            column, rule, severity, acknowledged,
+            violation.get("group"), violation.get("group_by"),
+        ] += 1
         self.columns[column] += 1
         if acknowledged:
             self.acknowledged_warnings += 1
@@ -1984,9 +2111,15 @@ class ViolationCounts:
                     "severity": severity,
                     "count": count,
                     **({"acknowledged": True} if acknowledged else {}),
+                    **(
+                        {"group": group, "group_by": group_by}
+                        if group is not None else {}
+                    ),
                 }
-                for (column, rule, severity, acknowledged), count
-                in self.groups.most_common()
+                for (
+                    column, rule, severity, acknowledged,
+                    group, group_by,
+                ), count in self.groups.most_common()
             ],
             "bad_rows": sorted(self.bad_rows),
             "warning_rows": sorted(self.warning_rows),
@@ -2156,8 +2289,11 @@ def value_satisfies_column(column, value):
     return True
 
 
-def _violation(row, column, rule, message, value, severity="error"):
-    return {
+def _violation(
+    row, column, rule, message, value, severity="error",
+    group=None, group_by=None,
+):
+    violation = {
         "row": row,
         "column": column,
         "rule": rule,
@@ -2165,6 +2301,13 @@ def _violation(row, column, rule, message, value, severity="error"):
         "message": message,
         "value": value,
     }
+    if group is not None:
+        # Grouped-rule violations name their group so the owner
+        # can acknowledge one group's warnings without covering
+        # every group the rule judges.
+        violation["group"] = group
+        violation["group_by"] = group_by
+    return violation
 
 
 def _decimal(value):
@@ -2329,17 +2472,24 @@ def _group_rows(rows, header, group_column):
     return groups, skipped
 
 
-def _report_group_failures(failures, violations, kind, severity):
+def _report_group_failures(
+    failures, violations, kind, severity, group_by=None
+):
     """Append one violation per failing group.
 
-    Each failure is (message, value, attributed column). Counts
+    Each failure is (message, value, attributed column, group).
+    Counts
     stay exact against the per-group check count; the retained
     violation cap bounds the listed rows, with truncation
     disclosed on the result.
     """
-    for message, value, attributed in failures:
+    for message, value, attributed, group in failures:
         violations.append(
-            _violation(None, attributed, kind, message, value, severity)
+            _violation(
+                None, attributed, kind, message, value, severity,
+                group=group,
+                group_by=group_by if group is not None else None,
+            )
         )
 
 
@@ -2401,7 +2551,7 @@ def _expected_group_failures(
                     f"; {ungroupable} {rows_word} had a blank or "
                     f"invalid {group_by} and could not be checked"
                 )
-            failures.append((message, group, group_by))
+            failures.append((message, group, group_by, group))
     if rule.get("strict_groups"):
         listed = set(expected)
         for group in sorted(present):
@@ -2412,6 +2562,7 @@ def _expected_group_failures(
                     "the expected group list",
                     group,
                     group_by,
+                    group,
                 ))
     return failures, checks
 
@@ -2448,7 +2599,9 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             rule, set(), filtered, 0
         )
         if failures:
-            _report_group_failures(failures, violations, kind, severity)
+            _report_group_failures(
+                failures, violations, kind, severity, group_by
+            )
             return checks, filter_skipped, filtered
         _zero_filter_failure(rule, kind, attributed, violations, severity)
         return 1, filter_skipped, filtered
@@ -2464,7 +2617,9 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             rule, set(), filtered, len(rows), ungroupable
         )
         if failures:
-            _report_group_failures(failures, violations, kind, severity)
+            _report_group_failures(
+                failures, violations, kind, severity, group_by
+            )
             return checks, skipped, filtered
         violations.append(
             _violation(
@@ -2491,6 +2646,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
                     f"expected minimum of {low} rows per group",
                     str(count),
                     group_by,
+                    group,
                 ))
             elif high is not None and count > high:
                 failures.append((
@@ -2498,12 +2654,15 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
                     f"the expected maximum of {high} rows per group",
                     str(count),
                     group_by,
+                    group,
                 ))
         presence, presence_checks = _expected_group_failures(
             rule, set(groups), filtered, len(rows), ungroupable
         )
         failures += presence
-        _report_group_failures(failures, violations, kind, severity)
+        _report_group_failures(
+                failures, violations, kind, severity, group_by
+            )
         return len(groups) + presence_checks, skipped, filtered
 
     column = rule["column"]
@@ -2539,6 +2698,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
                     f"group's {column} subtotal could not be checked",
                     None,
                     expected_column,
+                    group,
                 ))
                 continue
             if len(totals) > 1:
@@ -2552,6 +2712,7 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
                     f"{len(totals)} different values ({shown})",
                     None,
                     expected_column,
+                    group,
                 ))
                 continue
             expected = totals.pop()
@@ -2573,12 +2734,16 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
             if tolerance:
                 message += f" (tolerance {_show_decimal(tolerance)})"
             message += _excluded_note(excluded, column)
-            failures.append((message, _show_decimal(total), column))
+            failures.append(
+                (message, _show_decimal(total), column, group)
+            )
     presence, presence_checks = _expected_group_failures(
         rule, set(groups), filtered, len(rows), ungroupable
     )
     failures += presence
-    _report_group_failures(failures, violations, kind, severity)
+    _report_group_failures(
+                failures, violations, kind, severity, group_by
+            )
     return len(groups) + presence_checks, skipped, filtered
 
 
@@ -2626,7 +2791,7 @@ def _evaluate_aggregate_rule(
             )
             if failures:
                 _report_group_failures(
-                    failures, violations, kind, severity
+                    failures, violations, kind, severity, group_by
                 )
                 return checks, filter_skipped, filtered
             _zero_filter_failure(
@@ -2667,6 +2832,8 @@ def _evaluate_aggregate_rule(
                         f"row {seen[key]}",
                         value,
                         severity,
+                        group=group,
+                        group_by=group_by,
                     )
                 )
             else:
@@ -2674,7 +2841,9 @@ def _evaluate_aggregate_rule(
         presence, presence_checks = _expected_group_failures(
             rule, present, filtered, len(matched), ungroupable
         )
-        _report_group_failures(presence, violations, kind, severity)
+        _report_group_failures(
+            presence, violations, kind, severity, group_by
+        )
         return checks + presence_checks, filter_skipped, filtered
 
     if kind in ("group_sum_equals", "group_count_band"):
@@ -2912,7 +3081,8 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                     rule, set(), 0, 0
                 )
                 _report_group_failures(
-                    failures, violations, rule["kind"], severity
+                    failures, violations, rule["kind"], severity,
+                    rule.get("group_by"),
                 )
                 checks += presence
             continue
@@ -3076,6 +3246,8 @@ def _excess_detail(matcher):
                 "column": info.get("column"),
                 "rule": info.get("rule"),
                 "value": info.get("value"),
+                "group": info.get("group"),
+                "group_by": info.get("group_by"),
                 "ceiling": info.get("ceiling"),
                 "matched": info.get("matched"),
                 "excess": excess,

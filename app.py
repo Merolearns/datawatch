@@ -2127,10 +2127,11 @@ def create_app(db_path=None):
         notice = None
         if request.args.get("notice") == "unchanged":
             notice = (
-                "Nothing changed: the contract is identical to the "
-                "current version, so no new version was saved. "
-                "This save does not reactivate warning "
-                "acknowledgements."
+                "Nothing changed: the contract checks exactly "
+                "what the current version checks, so no new "
+                "version was saved and explicit defaults were "
+                "not pinned. This save does not reactivate "
+                "warning acknowledgements."
             )
         return _render_dataset(
             dataset, alert_prefill=alert_prefill, notice=notice
@@ -2382,18 +2383,29 @@ def create_app(db_path=None):
             run_id = None
         # value_scope=all acknowledges every value for the column
         # and rule; value_scope=value only the exact value shown.
-        value = (
-            None
-            if request.form.get("value_scope") == "all"
-            else request.form.get("value", "")
-        )
+        # group_scope=group acknowledges one named group's
+        # warnings under a grouped rule (column carries the
+        # group-by column); group_scope=all is the whole rule.
+        group = None
+        column_name = request.form.get("column", "")
+        if request.form.get("group_scope") == "group":
+            group = request.form.get("group", "")
+            column_name = request.form.get("group_by", "")
+            value = None
+        else:
+            value = (
+                None
+                if request.form.get("value_scope") == "all"
+                else request.form.get("value", "")
+            )
         _ack_id, error = store.create_warning_acknowledgement(
             db_path,
             dataset_id,
             session["user_id"],
-            request.form.get("column", ""),
+            column_name,
             request.form.get("rule", ""),
             value=value,
+            group=group,
             note=request.form.get("note", ""),
             scope=request.form.get("scope", ""),
             run_id=run_id,

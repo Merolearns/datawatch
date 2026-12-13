@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Per-group acknowledgement: a grouped rule's warnings "
+            "can now be acknowledged for one named group only, so "
+            "accepting one location's warnings never covers "
+            "another location under the same rule. The dataset "
+            "page and digest also flag acknowledgements whose "
+            "latest matched volume is near their growth ceiling, "
+            "with the numbers shown, and cosmetic contract saves "
+            "such as reordering an allowed list no longer create "
+            "a version or reactivate acknowledgements.",
             "Expected groups: grouped rules can now list the "
             "groups that must arrive in every delivery, so a "
             "missing location or account is flagged by name "

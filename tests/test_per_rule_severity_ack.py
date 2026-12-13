@@ -237,7 +237,7 @@ def test_acknowledged_matcher_zero_weight_and_disclosed():
     plain = engine.validate(rows, CONTRACT)
     acked = engine.validate(
         rows, CONTRACT,
-        acknowledged=lambda col, rule, value: value == "partner",
+        acknowledged=lambda col, rule, value, *rest: value == "partner",
     )
     assert plain["summary"] == {"errors": 0, "warnings": 2}
     assert acked["summary"] == {"errors": 0, "warnings": 1}

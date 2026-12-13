@@ -180,6 +180,11 @@ def init_db(db_path) -> None:
             conn, "violations", "acknowledged",
             "INTEGER NOT NULL DEFAULT 0",
         )
+        # Grouped-rule violations name their group, so the owner
+        # can acknowledge one group's warnings and the dataset
+        # page can offer that scope from the latest run.
+        _add_column_if_missing(conn, "violations", "group_value", "TEXT")
+        _add_column_if_missing(conn, "violations", "group_by", "TEXT")
         # Warnings that matched an acknowledgement group but grew
         # past its ceiling: counted in runs.warnings, disclosed in
         # their own column so the growth is visible in the digest.
@@ -921,8 +926,8 @@ def save_run(
             conn.execute(
                 """
                 INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value, acknowledged)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -933,6 +938,8 @@ def save_run(
                     engine.shorten(v["message"]),
                     engine.shorten(v.get("value")),
                     1 if v.get("acknowledged") else 0,
+                    engine.shorten(v.get("group")),
+                    v.get("group_by"),
                 ),
             )
 
@@ -994,7 +1001,7 @@ def get_run(db_path, run_id):
 
         vrows = conn.execute(
             """
-            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged
+            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged, group_value, group_by
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
@@ -1007,6 +1014,11 @@ def get_run(db_path, run_id):
             violation = dict(v)
             if violation.pop("acknowledged", 0):
                 violation["acknowledged"] = True
+            group_value = violation.pop("group_value", None)
+            group_by = violation.pop("group_by", None)
+            if group_value is not None:
+                violation["group"] = group_value
+                violation["group_by"] = group_by
             result["violations"].append(violation)
         metadata = result.pop("violation_metadata_json")
         if metadata:
@@ -1437,10 +1449,12 @@ def update_dataset_contract(
     Returns the new version number, or None when the user does not own it.
     With return_changed, returns (version_number, changed) instead.
 
-    A save whose contract is identical to the current version
-    creates no version: acknowledgements are bound to the version,
-    and a no-op edit must not reactivate them. A rename alone
-    updates the dataset name without a version for the same reason.
+    A save whose contract checks exactly what the current version
+    checks creates no version: acknowledgements are bound to the
+    version, and a no-op edit must not reactivate them. Cosmetic
+    differences (allowed-list order, explicit-versus-omitted
+    defaults) are no-ops too. A rename alone updates the dataset
+    name without a version for the same reason.
     """
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1449,9 +1463,7 @@ def update_dataset_contract(
             return None
         engine.validate_contract(contract, name=name)
         old_contract = json.loads(row["contract_json"])
-        if json.dumps(contract, sort_keys=True) == json.dumps(
-            old_contract, sort_keys=True
-        ):
+        if engine.contracts_semantically_equal(contract, old_contract):
             if name != row["name"]:
                 conn.execute(
                     "UPDATE datasets SET name = ? WHERE id = ?",
@@ -1697,6 +1709,20 @@ MAX_ACK_CEILING = 1_000_000
 # window, so pre-existing acknowledgements never flood on deploy.
 ACK_EXPIRY_WARNING_DAYS = 3
 ACK_ALERT_RECENT_DAYS = 7
+# Near-ceiling indicator: flag an acknowledgement when the latest
+# delivery matched at least this share of its ceiling, so the
+# owner can raise it before growth starts counting again.
+ACK_NEAR_CEILING_SHARE = 0.8
+
+
+def ack_near_ceiling(ack):
+    ceiling = ack.get("ceiling")
+    matched = ack.get("last_matched_count")
+    return bool(
+        ceiling
+        and matched is not None
+        and matched >= ACK_NEAR_CEILING_SHARE * ceiling
+    )
 
 
 def ack_ceiling_for(observed_count):
@@ -1757,6 +1783,21 @@ def _init_warning_acknowledgements(conn) -> None:
     _add_column_if_missing(
         conn, "warning_acknowledgements", "reactivated_alerted_at",
         "TEXT",
+    )
+    # Per-group scope for grouped rules: group_value names the one
+    # group covered (column_name holds the group-by column); NULL
+    # covers the whole rule as before. Latest matched volume
+    # drives the near-ceiling indicator.
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "group_value", "TEXT"
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "last_matched_count",
+        "INTEGER",
+    )
+    _add_column_if_missing(
+        conn, "warning_acknowledgements", "last_matched_run_id",
+        "INTEGER",
     )
 
 
@@ -1835,10 +1876,14 @@ def _warning_group_is_acknowledgeable(contract, column_name, rule):
 def create_warning_acknowledgement(
     db_path, dataset_id, user_id, column_name, rule, value=None,
     note=None, scope="until_contract_change", run_id=None, now=None,
+    group=None,
 ):
     """Acknowledge one warning group. value None acknowledges every
     value for the column and rule; a string acknowledges only that
-    exact value. Returns (ack_id, None) or (None, plain_error)."""
+    exact value. For grouped rules, group names one group whose
+    warnings under the rule are covered (column_name is then the
+    group-by column); group None covers the whole rule. Returns
+    (ack_id, None) or (None, plain_error)."""
     if scope not in ACK_SCOPES:
         return None, "Pick how long the acknowledgement lasts."
     if not isinstance(column_name, str) or (
@@ -1849,6 +1894,15 @@ def create_warning_acknowledgement(
         not isinstance(value, str) or len(value) > 1000
     ):
         return None, "That warning value cannot be acknowledged."
+    if group is not None and (
+        not isinstance(group, str) or not group or len(group) > 1000
+    ):
+        return None, "That warning group cannot be acknowledged."
+    if group is not None and rule not in engine.GROUP_KINDS:
+        return None, (
+            "Only grouped rules can be acknowledged for one "
+            "group; this rule is acknowledged as a whole."
+        )
     note = (note or "").strip() or None
     if note is not None and len(note) > MAX_ACK_NOTE:
         return None, f"Notes can have up to {MAX_ACK_NOTE} characters."
@@ -1868,7 +1922,19 @@ def create_warning_acknowledgement(
         if row is None:
             return None, "Dataset not found."
         contract = json.loads(row["contract_json"])
-        if not _warning_group_is_acknowledgeable(contract, column_name, rule):
+        if group is not None:
+            acknowledgeable = any(
+                isinstance(cross, dict)
+                and cross.get("kind") == rule
+                and cross.get("severity") == "warning"
+                and cross.get("group_by") == column_name
+                for cross in contract.get("cross_rules") or []
+            )
+        else:
+            acknowledgeable = _warning_group_is_acknowledgeable(
+                contract, column_name, rule
+            )
+        if not acknowledgeable:
             return None, (
                 "Only warnings can be acknowledged. That column and "
                 "rule do not produce warnings under the current "
@@ -1877,10 +1943,12 @@ def create_warning_acknowledgement(
         if rule in engine.CROSS_RULE_KINDS and value is not None:
             # A cross-field failure is a combination of columns; the
             # attributed column value alone does not identify it, so
-            # cross-field acknowledgements cover the whole rule.
+            # cross-field acknowledgements cover the whole rule, or
+            # one named group for grouped rules.
             return None, (
                 "Cross-field warnings are acknowledged for the whole "
-                "rule, not one value."
+                "rule, or one group for grouped rules, not one "
+                "value."
             )
         # The group must have been observed on the latest run:
         # pre-acknowledging unseen warnings would let a contract
@@ -1896,18 +1964,26 @@ def create_warning_acknowledgement(
                 "A newer run has arrived since this warning list. "
                 "Review the latest run before acknowledging."
             )
-        observed_count = conn.execute(
-            "SELECT COUNT(*) FROM violations WHERE run_id = ?"
-            " AND (column_name = ?"
-            "      OR (? = '' AND column_name IS NULL))"
-            " AND rule = ?"
-            " AND severity = 'warning'"
-            " AND (? IS NULL OR value = ?)",
-            (
-                latest["id"], column_name, column_name, rule,
-                value, value,
-            ),
-        ).fetchone()[0]
+        if group is not None:
+            observed_count = conn.execute(
+                "SELECT COUNT(*) FROM violations WHERE run_id = ?"
+                " AND rule = ? AND severity = 'warning'"
+                " AND group_by = ? AND group_value = ?",
+                (latest["id"], rule, column_name, group),
+            ).fetchone()[0]
+        else:
+            observed_count = conn.execute(
+                "SELECT COUNT(*) FROM violations WHERE run_id = ?"
+                " AND (column_name = ?"
+                "      OR (? = '' AND column_name IS NULL))"
+                " AND rule = ?"
+                " AND severity = 'warning'"
+                " AND (? IS NULL OR value = ?)",
+                (
+                    latest["id"], column_name, column_name, rule,
+                    value, value,
+                ),
+            ).fetchone()[0]
         if not observed_count:
             return None, (
                 "That warning was not on the latest run, so it "
@@ -1919,7 +1995,10 @@ def create_warning_acknowledgement(
         # summary when it is larger; a value-specific count can
         # still understate a truncated group, which the ceiling
         # headroom and the raise control cover.
-        if value is None and latest["violation_metadata_json"]:
+        if (
+            value is None and group is None
+            and latest["violation_metadata_json"]
+        ):
             try:
                 summary = json.loads(
                     latest["violation_metadata_json"]
@@ -1952,7 +2031,37 @@ def create_warning_acknowledgement(
                 "acknowledgements. Revoke one first."
             )
         for ack in active:
-            if ack["column_name"] != column_name or ack["rule"] != rule:
+            if ack["rule"] != rule:
+                continue
+            ack_group = ack["group_value"]
+            if group is not None or ack_group is not None:
+                # A per-group acknowledgement covers that group's
+                # warnings under the rule however they are
+                # attributed, so it overlaps a whole-rule
+                # acknowledgement for the same rule and a
+                # per-group one for the same group. Different
+                # groups never overlap.
+                if group is not None and ack_group == group:
+                    return None, (
+                        "That group's warnings are already "
+                        "acknowledged."
+                    )
+                if group is None or ack_group is None:
+                    existing_scope = (
+                        f"group {ack['column_name']} "
+                        f"{ack_group!r} only"
+                        if ack_group is not None
+                        else "the whole rule"
+                    )
+                    return None, (
+                        "An overlapping acknowledgement already "
+                        f"covers part of that warning group "
+                        f"({ack['column_name']} {rule}, "
+                        f"{existing_scope}). Revoke it in the "
+                        "acknowledgements list below first."
+                    )
+                continue
+            if ack["column_name"] != column_name:
                 continue
             if ack["value"] == value:
                 return None, "That warning is already acknowledged."
@@ -1965,8 +2074,8 @@ def create_warning_acknowledgement(
             "INSERT INTO warning_acknowledgements"
             " (dataset_id, contract_version_id, column_name, rule,"
             "  value, note, scope, expires_at, created_by_user_id,"
-            "  created_at, observed_count, ceiling)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  created_at, observed_count, ceiling, group_value)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 dataset_id,
                 row["current_contract_version_id"],
@@ -1980,6 +2089,7 @@ def create_warning_acknowledgement(
                 now_iso,
                 observed_count,
                 ceiling,
+                group,
             ),
         ).lastrowid
         _audit(
@@ -1992,6 +2102,7 @@ def create_warning_acknowledgement(
             acknowledgement_id=ack_id,
             scope=scope,
             value_specific=value is not None,
+            group_specific=group is not None,
             has_note=note is not None,
             observed_count=observed_count,
             ceiling=ceiling,
@@ -2019,6 +2130,9 @@ def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
             ack, row["current_contract_version_id"], now_iso
         )
         entry["active"] = entry["status"] == "active"
+        entry["near_ceiling"] = bool(
+            entry["active"] and ack_near_ceiling(entry)
+        )
         result.append(entry)
     return result
 
@@ -2073,9 +2187,12 @@ def active_warning_acknowledgements(
 
 
 def warning_acknowledgement_matcher(acknowledgements):
-    """Engine matcher (column, rule, value) -> bool. A value-specific
-    acknowledgement matches only that exact value; a value-free one
-    matches every value for the column and rule.
+    """Engine matcher (column, rule, value, group, group_by) ->
+    bool. A value-specific acknowledgement matches only that exact
+    value; a value-free one matches every value for the column and
+    rule. A per-group acknowledgement matches that named group's
+    warnings under the grouped rule however they are attributed,
+    and no other group's.
 
     Growth guard: each acknowledgement covers up to its ceiling of
     matching warnings in one delivery, in the order validation
@@ -2086,6 +2203,7 @@ def warning_acknowledgement_matcher(acknowledgements):
     matcher serves one validation; counts never carry across runs.
     """
     groups = {}
+    group_entries = {}
     ack_info = {}
     for ack in acknowledgements:
         # Whole-file acknowledgements store an empty column; their
@@ -2096,14 +2214,27 @@ def warning_acknowledgement_matcher(acknowledgements):
             "column": column,
             "rule": ack["rule"],
             "value": ack["value"],
+            "group": ack.get("group_value"),
+            "group_by": (
+                ack["column_name"]
+                if ack.get("group_value") is not None else None
+            ),
             "ceiling": ack.get("ceiling"),
             "matched": 0,
         }
-        groups.setdefault((column, ack["rule"]), []).append(entry)
+        if entry["group"] is not None:
+            group_entries.setdefault(
+                (entry["group_by"], ack["rule"], entry["group"]), []
+            ).append(entry)
+        else:
+            groups.setdefault((column, ack["rule"]), []).append(entry)
         ack_info[ack["id"]] = entry
 
-    def matches(column, rule, value):
-        for entry in groups.get((column, rule), ()):
+    def matches(column, rule, value, group=None, group_by=None):
+        candidates = list(groups.get((column, rule), ()))
+        if group is not None:
+            candidates += group_entries.get((group_by, rule, group), ())
+        for entry in candidates:
             if entry["value"] is not None and entry["value"] != value:
                 continue
             entry["matched"] += 1
@@ -2360,6 +2491,54 @@ def mark_acknowledgement_alerted(db_path, ack, kind, now=None):
         return True
 
 
+def record_ack_matched_counts(db_path, matcher, run_id):
+    """Persist each acknowledgement's matched volume on the run
+    just saved, for the near-ceiling indicator. Matched includes
+    warnings past the ceiling: that volume is exactly what the
+    indicator must not hide."""
+    ack_info = getattr(matcher, "ack_info", None)
+    if not ack_info:
+        return
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for ack_id, info in ack_info.items():
+            conn.execute(
+                "UPDATE warning_acknowledgements"
+                " SET last_matched_count = ?,"
+                "     last_matched_run_id = ?"
+                " WHERE id = ?",
+                (info.get("matched", 0), run_id, ack_id),
+            )
+
+
+def near_ceiling_acknowledgements(db_path, user_id, now=None):
+    """Active acknowledgements whose latest matched volume is
+    within the near-ceiling share of their ceiling, per dataset,
+    for the digest. Returns {dataset_id: [entry, ...]} with the
+    numbers shown; sample datasets are excluded by the caller."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT a.* FROM warning_acknowledgements a"
+            " JOIN datasets d ON d.id = a.dataset_id"
+            " WHERE d.user_id = ? AND a.revoked_at IS NULL"
+            " AND a.consumed_at IS NULL"
+            " AND a.contract_version_id"
+            "     = d.current_contract_version_id"
+            " AND a.ceiling IS NOT NULL"
+            " AND a.last_matched_count IS NOT NULL"
+            " AND (a.expires_at IS NULL OR a.expires_at > ?)"
+            " ORDER BY a.dataset_id, a.id",
+            (user_id, now_iso),
+        ).fetchall()
+    result = {}
+    for row in rows:
+        entry = dict(row)
+        if ack_near_ceiling(entry):
+            result.setdefault(entry["dataset_id"], []).append(entry)
+    return result
+
+
 def upcoming_ack_expiries(db_path, user_id, now=None, days=7):
     """Active acknowledgements expiring within the next days,
     per dataset, for the digest. Returns {dataset_id: count}."""
@@ -2386,8 +2565,9 @@ def upcoming_ack_expiries(db_path, user_id, now=None, days=7):
 def latest_warning_groups(db_path, dataset_id, limit=50):
     """Warning groups on the latest run, for acknowledge forms.
 
-    Grouped by column, rule, exact value, and acknowledged mark from
-    the retained violation list. When the run's list was truncated
+    Grouped by column, rule, exact value, group identity, and
+    acknowledged mark from the retained violation list. When the
+    run's list was truncated
     the groups may be partial; the run row says so and the page
     discloses it. Returns (run_id, groups, truncated)."""
     with _connect(db_path) as conn:
@@ -2402,10 +2582,11 @@ def latest_warning_groups(db_path, dataset_id, limit=50):
         rows = conn.execute(
             """
             SELECT column_name AS column, rule, value, acknowledged,
-                   COUNT(*) AS count
+                   group_value, group_by, COUNT(*) AS count
             FROM violations
             WHERE run_id = ? AND severity = 'warning'
-            GROUP BY column_name, rule, value, acknowledged
+            GROUP BY column_name, rule, value, acknowledged,
+                     group_value, group_by
             ORDER BY acknowledged, count DESC, column_name, rule, value
             LIMIT ?
             """,

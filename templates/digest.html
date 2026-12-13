@@ -38,6 +38,7 @@
     <li><strong>{{ digest.totals.alerts_fired }}</strong> alerts fired</li>
     <li><strong>{{ digest.totals.warnings }}</strong> warnings across deliveries (warnings never fail a delivery){% if digest.totals.acknowledged_warnings %}; {{ digest.totals.acknowledged_warnings }} acknowledged warning{{ 's' if digest.totals.acknowledged_warnings != 1 }} excluded{% endif %}{% if digest.totals.acknowledgement_excess_warnings %}; {{ digest.totals.acknowledgement_excess_warnings }} of the warnings grew past an acknowledgement ceiling and counted again{% endif %}</li>
     {% if digest.totals.upcoming_ack_expiries %}<li><strong>{{ digest.totals.upcoming_ack_expiries }}</strong> warning acknowledgement{{ 's' if digest.totals.upcoming_ack_expiries != 1 }} expiring in the next {{ digest.window_days }} days</li>{% endif %}
+    {% if digest.totals.near_ceiling_acknowledgements %}<li><strong>{{ digest.totals.near_ceiling_acknowledgements }}</strong> warning acknowledgement{{ 's' if digest.totals.near_ceiling_acknowledgements != 1 }} near {{ 'their' if digest.totals.near_ceiling_acknowledgements != 1 else 'its' }} growth ceiling (latest matched volume at least 80 percent of the ceiling)</li>{% endif %}
     <li><strong>{{ digest.totals.share_links_opened }}</strong> active share links</li>
   </ul>
 </section>
@@ -68,7 +69,7 @@
         {% else %}{{ row.trend }}{% endif %}
       </td>
       <td>{{ row.alerts_fired }}</td>
-      <td>{{ row.warnings_total or 0 }}{% if row.acknowledged_warnings_total %} <span class="muted small">(+{{ row.acknowledged_warnings_total }} acknowledged)</span>{% endif %}{% if row.acknowledgement_excess_total %} <span class="muted small">({{ row.acknowledgement_excess_total }} past ceiling)</span>{% endif %}{% if row.upcoming_ack_expiries %} <span class="muted small">({{ row.upcoming_ack_expiries }} acknowledgement{{ 's' if row.upcoming_ack_expiries != 1 }} expiring soon)</span>{% endif %}</td>
+      <td>{{ row.warnings_total or 0 }}{% if row.acknowledged_warnings_total %} <span class="muted small">(+{{ row.acknowledged_warnings_total }} acknowledged)</span>{% endif %}{% if row.acknowledgement_excess_total %} <span class="muted small">({{ row.acknowledgement_excess_total }} past ceiling)</span>{% endif %}{% if row.upcoming_ack_expiries %} <span class="muted small">({{ row.upcoming_ack_expiries }} acknowledgement{{ 's' if row.upcoming_ack_expiries != 1 }} expiring soon)</span>{% endif %}{% for ack in row.near_ceiling_acknowledgements %} <span class="muted small">(near ceiling: {{ ack.column_name or "Whole file" }} {{ ack.rule }}{% if ack.group_value is not none %} group &ldquo;{{ ack.group_value }}&rdquo;{% endif %} latest delivery matched {{ ack.last_matched_count }} of {{ ack.ceiling }}; <a href="/datasets/{{ row.id }}#warning-acknowledgements">review</a>)</span>{% endfor %}</td>
       <td>{{ row.share_links_opened }}</td>
     </tr>
     {% endfor %}

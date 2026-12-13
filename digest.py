@@ -22,6 +22,9 @@ Definitions, stated on the page so the numbers are checkable:
   warnings count and also reported separately as excess.
 - Acknowledgement expiries: active warning acknowledgements
   expiring within the next seven days, per dataset.
+- Near-ceiling acknowledgements: active acknowledgements whose
+  latest matched volume reached at least 80 percent of their
+  growth ceiling, with the matched and ceiling numbers shown.
 - Active share links: distinct share links whose most recent open
   falls in the window. Open counts are cumulative per link, so this
   counts links, not individual opens.
@@ -44,6 +47,9 @@ def weekly_digest(db_path, user_id, now=None):
     upcoming_expiries = store.upcoming_ack_expiries(
         db_path, user_id, now=now, days=WINDOW_DAYS
     )
+    near_ceiling = store.near_ceiling_acknowledgements(
+        db_path, user_id, now=now
+    )
     health_rows = {
         row["id"]: row
         for row in health.sort_health(store.dataset_health(db_path, user_id), now)
@@ -61,6 +67,9 @@ def weekly_digest(db_path, user_id, now=None):
                 **row,
                 "upcoming_ack_expiries": upcoming_expiries.get(
                     row["id"], 0
+                ),
+                "near_ceiling_acknowledgements": near_ceiling.get(
+                    row["id"], []
                 ),
                 "status": health_row.get("status", "No data yet"),
                 "trend": trend,
@@ -93,6 +102,9 @@ def weekly_digest(db_path, user_id, now=None):
         ),
         "upcoming_ack_expiries": sum(
             r["upcoming_ack_expiries"] for r in datasets
+        ),
+        "near_ceiling_acknowledgements": sum(
+            len(r["near_ceiling_acknowledgements"]) for r in datasets
         ),
         "share_links_opened": sum(r["share_links_opened"] for r in datasets),
         "late": sum(1 for r in datasets if r["status"] == "Late"),

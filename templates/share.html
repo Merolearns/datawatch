@@ -148,15 +148,15 @@
     </table>
     {% if grouped_acknowledged %}
     <h3>Acknowledged warnings</h3>
-    <p class="muted">The owner has acknowledged these warnings for now. They are listed for visibility, excluded from the warnings count above, and no resend is needed for them.</p>
+    <p class="muted">The owner has acknowledged these warnings for now. They are not corrected in the source file; they are listed for visibility, excluded from the warnings count above, and no resend is needed for them.</p>
     <table class="table">
       <caption class="sr-only">Acknowledged warning counts by column and rule</caption>
       <thead>
-        <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Count</th><th scope="col">Status</th></tr>
+        <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Group</th><th scope="col">Count</th><th scope="col">Status</th></tr>
       </thead>
       <tbody>
-        {% for (column, rule), count in grouped_acknowledged %}
-        <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ count }}</td><td>acknowledged</td></tr>
+        {% for (column, rule, scope), count in grouped_acknowledged %}
+        <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ scope }}</td><td>{{ count }}</td><td>acknowledged</td></tr>
         {% endfor %}
       </tbody>
     </table>
