@@ -314,7 +314,7 @@ def test_score_and_summary_include_cross_violations():
     result = engine.validate(rows, INVOICE)
     assert result["summary"]["errors"] == 1
     assert result["violations_summary"] == [
-        {"column": "due_date", "rule": "date_order", "count": 1}
+        {"column": "due_date", "rule": "date_order", "severity": "error", "count": 1}
     ]
     assert 0 < result["score"] < 100
 
