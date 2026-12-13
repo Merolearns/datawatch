@@ -3027,7 +3027,8 @@ def create_app(db_path=None):
             new_share_url=new_share_url,
             diff=engine.run_diff(run, previous),
             verification_code=print_identity.verification_code(
-                run["id"], run["score"]),
+                run["id"], run["score"], dataset["name"],
+                run.get("contract_version_no"), run["created_at"]),
             is_sample=bool(dataset.get("is_sample")),
         )
 

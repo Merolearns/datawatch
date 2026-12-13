@@ -54,11 +54,21 @@ _VERSION_INFO = {7: 0x07C94, 8: 0x085BC, 9: 0x09A99, 10: 0x0A4D3}
 MAX_QR_BYTES = 213
 
 
-def verification_code(run_id, score):
-    """Short deterministic code matching a printout to its run."""
-    digest = hashlib.sha256(
-        f"datawatch-run:{int(run_id)}:{float(score):.1f}".encode()
-    ).digest()
+def verification_code(run_id, score, dataset_name="",
+                      contract_version=None, created_at=""):
+    """Short deterministic code matching a printout to its run.
+
+    Binds every identity field printed beside it, so altering
+    the dataset, contract version, date, or score on paper
+    breaks the match. It is still computable from public
+    fields: a matching aid, never a signature.
+    """
+    material = "|".join([
+        "datawatch-run", str(int(run_id)), f"{float(score):.1f}",
+        str(dataset_name), str(contract_version or ""),
+        str(created_at),
+    ])
+    digest = hashlib.sha256(material.encode()).digest()
     body = base64.b32encode(digest).decode("ascii")[:8]
     return f"DW-{body[:4]}-{body[4:]}"
 

@@ -932,7 +932,9 @@ def share_page(token):
             diff=engine.run_diff(run, previous),
             dataset_name=dataset["name"] if dataset else "Dataset",
             verification_code=print_identity.verification_code(
-                run["id"], run["score"]),
+                run["id"], run["score"], dataset["name"]
+                if dataset else "Dataset",
+                run.get("contract_version_no"), run["created_at"]),
             share_url=share_url,
             qr_svg=qr_svg,
             grouped_errors=grouped_errors,

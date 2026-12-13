@@ -78,6 +78,15 @@ def test_verification_code_deterministic_and_specific():
     assert code != print_identity.verification_code(42, 87.6)
     # Score formatting is canonical: 87.50 is the same run score.
     assert code == print_identity.verification_code(42, 87.50)
+    # Every printed identity field is bound into the code.
+    bound = print_identity.verification_code(
+        42, 87.5, "orders", 1, "2026-12-13T00:00:00")
+    assert bound != print_identity.verification_code(
+        42, 87.5, "payroll", 1, "2026-12-13T00:00:00")
+    assert bound != print_identity.verification_code(
+        42, 87.5, "orders", 2, "2026-12-13T00:00:00")
+    assert bound != print_identity.verification_code(
+        42, 87.5, "orders", 1, "2026-12-14T00:00:00")
 
 
 def _extract_payload(matrix):
@@ -198,7 +207,9 @@ def test_run_page_identity_block(client, db, shared):
     assert "<dt>Dataset</dt><dd>orders</dd>" in page
     assert f"<dt>Run</dt><dd>#{run_id}" in page
     assert "<dt>Contract</dt><dd>v1</dd>" in page
-    code = print_identity.verification_code(run_id, run["score"])
+    code = print_identity.verification_code(
+        run_id, run["score"], "orders",
+        run.get("contract_version_no"), run["created_at"])
     assert f"<code>{code}</code>" in page
     assert "matching aid" in page
 
@@ -210,7 +221,9 @@ def test_share_page_identity_qr_and_expiry(app, db, shared):
     page = app.test_client().get(path).get_data(as_text=True)
     assert 'class="print-identity"' in page
     assert "<dt>Dataset</dt><dd>orders</dd>" in page
-    code = print_identity.verification_code(run_id, run["score"])
+    code = print_identity.verification_code(
+        run_id, run["score"], "orders",
+        run.get("contract_version_no"), run["created_at"])
     assert f"<code>{code}</code>" in page
     # Share URL and expiry sit together in the identity block,
     # and the QR figure prints with its expiry caption.

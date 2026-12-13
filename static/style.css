@@ -1456,6 +1456,19 @@ a.tag-chip:hover {
     break-inside: avoid;
   }
 
+  .qr-code {
+    forced-color-adjust: none;
+    print-color-adjust: exact;
+  }
+
+  .qr-bg {
+    fill: white;
+  }
+
+  .qr-modules {
+    fill: black;
+  }
+
   .panel,
   .card,
   .note,

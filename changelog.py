@@ -33,6 +33,10 @@ ENTRIES = [
             "and run pages now disclose every guard that "
             "fired on excess warnings, not only the one "
             "that counted them.",
+        ],
+    },
+    {
+        "date": "2026-12-13",
         "title": "Printed report identity",
         "items": [
             "Printed run and share reports now carry an identity "
