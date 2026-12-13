@@ -66,7 +66,17 @@ def score_trend_svg(runs, width=640, height=180):
             )
 
     content = "\n  ".join(parts)
+    # Score and date labels are SVG text, so the data reads without
+    # hue in forced-colors mode and on paper. role img hides that
+    # text from assistive technology, so the label carries the
+    # latest score and the range itself.
+    label = (
+        f"Score trend chart, latest score {scores[-1]}, "
+        f"range {min(scores)} to {max(scores)}"
+    )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="{width}" height="{height}">\n  {content}\n</svg>'
+        f'width="{width}" height="{height}" role="img" '
+        f'aria-label="{label}">\n'
+        f"  <title>{label}</title>\n  {content}\n</svg>"
     )

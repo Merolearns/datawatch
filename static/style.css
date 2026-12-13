@@ -8,7 +8,11 @@
   --bg: #171e28;
   --bg-deep: #0f141b;
   --surface: #26303d;
-  --border: #66788c;
+  /* Decorative border raised from #66788c (2.94:1 on surface) to
+     clear 3:1 on surface and background; same hue family, palette
+     decision values for primary, button, info, amber, and red are
+     untouched. Proven in tests/test_forced_colors_print_aj.py. */
+  --border: #6d8095;
   --border-control: #72879c;
   --ink: #e8fffb;
   --ink-soft: #c9d4e0;
@@ -962,19 +966,316 @@ a.tag-chip:hover {
   padding: 0.625rem 0.25rem;
 }
 
-/* Weekly digest prints as a clean summary: no nav, no buttons. */
+/* Forced colors (Windows High Contrast and similar): tokens map
+   to system colors, every card and control keeps a visible border,
+   focus uses CanvasText so it stays
+   visible against the Highlight primary button, and status is carried by the text labels
+   already on the page (Passed, Failed, warnings), never hue alone.
+   The trend chart keeps its data labels; only its paint changes. */
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas;
+    --bg-deep: Canvas;
+    --surface: Canvas;
+    --border: CanvasText;
+    --border-control: ButtonBorder;
+    --ink: CanvasText;
+    --ink-soft: CanvasText;
+    --muted: CanvasText;
+    --placeholder: GrayText;
+    --primary: LinkText;
+    --button: ButtonFace;
+    --button-hover: ButtonFace;
+    --button-active: ButtonFace;
+    --button-ink: ButtonText;
+    --info: CanvasText;
+    --pass: CanvasText;
+    --warn: CanvasText;
+    --warn-ink: ButtonText;
+    --warn-surface: Canvas;
+    --fail: CanvasText;
+    --fail-text: CanvasText;
+    --share-bg: Canvas;
+    --share-surface: Canvas;
+    --share-ink: CanvasText;
+    --share-muted: CanvasText;
+    --share-border: CanvasText;
+    --share-border-strong: CanvasText;
+    --share-pass: CanvasText;
+    --share-fail: CanvasText;
+  }
+
+  ::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  a {
+    color: LinkText;
+    text-decoration: underline;
+  }
+
+  .brand,
+  .share-brand {
+    color: CanvasText;
+  }
+
+  .btn,
+  .btn-primary,
+  button,
+  input,
+  select,
+  textarea {
+    border: 1px solid ButtonBorder;
+  }
+
+  /* Editable fields use the field system colors so they do not
+     read as static text in themes where Field differs from Canvas. */
+  input,
+  select,
+  textarea {
+    background: Field;
+    color: FieldText;
+  }
+
+  .btn:disabled,
+  .btn-primary:disabled,
+  button:disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  hr {
+    border-color: CanvasText;
+  }
+
+  .btn-primary {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .badge {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+
+  .panel,
+  .card,
+  .stat,
+  .usage-card,
+  .col-row,
+  .note,
+  .empty-state,
+  .error,
+  .new-secret,
+  .share-result,
+  .share-stats div,
+  .tag-chip,
+  pre,
+  .settings-form fieldset {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .note {
+    border-left: 3px solid CanvasText;
+  }
+
+  .share-result.is-pass,
+  .share-result.is-fail {
+    border-left: 6px solid CanvasText;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  .btn:focus-visible,
+  a.card:focus-visible,
+  .tag-chip:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
+  /* Chart paint follows the system palette; score and date labels
+     are text in the SVG, so the data survives without hue. */
+  svg polyline {
+    stroke: Highlight;
+  }
+
+  svg circle {
+    fill: Highlight;
+  }
+
+  svg line {
+    stroke: CanvasText;
+  }
+
+  svg text {
+    fill: CanvasText;
+  }
+}
+
+/* Print follows forced-colors in the cascade on purpose: a
+   high-contrast user printing gets the paper values below.
+   Print: run, share, digest, and dataset pages print as clean
+   summaries. Tokens remap to paper values so every component
+   follows; status words carry meaning, dark status hues are a
+   courtesy on color printers. No nav, buttons, or form controls;
+   tables use the full page width and repeat their header row. */
 @media print {
-  .topbar, .foot, .btn, .skip-link {
+  :root {
+    --bg: white;
+    --bg-deep: white;
+    --surface: white;
+    --border: gray;
+    --border-control: gray;
+    --ink: black;
+    --ink-soft: black;
+    --muted: dimgray;
+    --placeholder: dimgray;
+    --primary: black;
+    --button: white;
+    --button-hover: white;
+    --button-active: white;
+    --button-ink: black;
+    --info: black;
+    --pass: darkgreen;
+    --warn: saddlebrown;
+    --warn-ink: black;
+    --warn-surface: white;
+    --fail: darkred;
+    --fail-text: darkred;
+  }
+
+  @page {
+    margin: 1.5cm;
+  }
+
+  body {
+    background: white;
+    color: black;
+  }
+
+  .topbar,
+  .foot,
+  .skip-link,
+  .btn,
+  button,
+  input[type="file"],
+  .share-downloads,
+  .tag-remove {
     display: none;
   }
 
-  .share-body {
-    background: var(--share-surface);
-    color: var(--share-ink);
+  /* Form controls carry state the printed numbers depend on
+     (thresholds, settings, chosen values), so their values print
+     as plain bordered text instead of vanishing. */
+  input,
+  select,
+  textarea {
+    background: white;
+    color: black;
+    border: 1px solid gray;
+    min-height: 0;
   }
 
-  .share-body a {
-    color: var(--share-ink);
+  .wrap,
+  .share-wrap {
+    max-width: none;
+    padding: 0;
+  }
+
+  a {
+    color: black;
     text-decoration: underline;
+  }
+
+  /* Share link URLs stay usable on paper. */
+  .share-panel a[href]::after,
+  .share-foot a[href]::after {
+    content: " (" attr(href) ")";
+    overflow-wrap: anywhere;
+  }
+
+  .panel,
+  .card,
+  .note,
+  .empty-state,
+  .error {
+    box-shadow: none;
+  }
+
+  .stat,
+  .usage-card,
+  .share-result,
+  .share-stats div {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+
+  details > * {
+    display: block;
+  }
+
+  h1,
+  h2 {
+    break-after: avoid;
+  }
+
+  .table {
+    display: table;
+    overflow: visible;
+    font-size: 0.8rem;
+  }
+
+  .table thead {
+    display: table-header-group;
+  }
+
+  .table tr {
+    break-inside: avoid;
+  }
+
+  pre {
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .badge,
+  .share-result {
+    print-color-adjust: exact;
+  }
+
+  .badge,
+  .tag-chip {
+    border: 1px solid gray;
+  }
+
+  svg {
+    max-width: 100%;
+  }
+
+  svg polyline {
+    stroke: black;
+  }
+
+  svg circle {
+    fill: black;
+  }
+
+  svg line {
+    stroke: gray;
+  }
+
+  svg text {
+    fill: black;
   }
 }

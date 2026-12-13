@@ -86,7 +86,8 @@ def test_text_pairs_meet_aa():
     # UI components and focus indicators: 3:1.
     ui = [
         ("--primary", "--bg"), ("--primary", "--surface"),
-        ("--border", "--bg"), ("--info", "--surface"),
+        ("--border", "--bg"), ("--border", "--surface"),
+        ("--info", "--surface"),
         ("--border-control", "--bg"), ("--border-control", "--surface"),
     ]
     for fg, bg in ui:

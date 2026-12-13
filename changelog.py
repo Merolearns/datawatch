@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Forced-colors and print support: in Windows High "
+            "Contrast and similar modes the interface follows your "
+            "system colors with visible borders and focus outlines, "
+            "and status always reads as words, never color alone. "
+            "Run, share, digest, and dataset pages now print as "
+            "clean summaries on white with no navigation or "
+            "buttons, whole tables, and share link addresses "
+            "shown.",
             "New aqua look: the interface now uses a Tropical "
             "Aqua primary accent with Glacier info highlights. "
             "Warning amber and failure red mean exactly what "
