@@ -73,9 +73,11 @@ def test_long_table_values_wrap():
 
 
 def test_score_bad_meets_aa_on_panel_and_body():
-    color = re.search(r"color: (#[0-9a-f]{6})", _rule(".score-bad")).group(1)
+    # Colors are palette tokens now; resolve --fail-text from :root.
+    assert "color: var(--fail-text)" in _rule(".score-bad")
+    color = re.search(r"--fail-text: (#[0-9a-f]{6});", CSS).group(1)
+    assert _contrast(color, "#26303d") >= 4.5
     assert _contrast(color, "#171e28") >= 4.5
-    assert _contrast(color, "#0f141b") >= 4.5
 
 
 def test_small_buttons_and_footer_links_are_tap_sized():

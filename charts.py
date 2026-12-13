@@ -35,34 +35,34 @@ def score_trend_svg(runs, width=640, height=180):
         gy = pad_top + plot_h * (1 - val / 100)
         parts.append(
             f'<line x1="{pad_left}" y1="{gy}" x2="{width - pad_right}" y2="{gy}" '
-            'stroke="#26303d" stroke-width="1"/>'
+            'stroke="var(--border)" stroke-width="1"/>'
         )
 
     if n > 1:
         pts = " ".join(f"{x},{y}" for x, y in points)
         parts.append(
-            f'<polyline points="{pts}" fill="none" stroke="#e8a33d" stroke-width="2"/>'
+            f'<polyline points="{pts}" fill="none" stroke="var(--primary)" stroke-width="2"/>'
         )
 
     for (x, y), run in zip(points, runs):
-        parts.append(f'<circle cx="{x}" cy="{y}" r="4" fill="#2dd4bf"/>')
+        parts.append(f'<circle cx="{x}" cy="{y}" r="4" fill="var(--pass)"/>')
         parts.append(
             f'<text x="{x}" y="{y - 8}" text-anchor="middle" font-size="11" '
-            f'font-family="sans-serif" fill="#e6edf3">{run["score"]}</text>'
+            f'font-family="sans-serif" fill="var(--ink)">{run["score"]}</text>'
         )
 
     if n == 1:
         x, _ = points[0]
         parts.append(
             f'<text x="{x}" y="{height - 8}" text-anchor="middle" font-size="11" '
-            f'font-family="sans-serif" fill="#93a1b3">{runs[0]["created_at"][:10]}</text>'
+            f'font-family="sans-serif" fill="var(--muted)">{runs[0]["created_at"][:10]}</text>'
         )
     else:
         for idx in (0, -1):
             x, _ = points[idx]
             parts.append(
                 f'<text x="{x}" y="{height - 8}" text-anchor="middle" font-size="11" '
-                f'font-family="sans-serif" fill="#93a1b3">{runs[idx]["created_at"][:10]}</text>'
+                f'font-family="sans-serif" fill="var(--muted)">{runs[idx]["created_at"][:10]}</text>'
             )
 
     content = "\n  ".join(parts)

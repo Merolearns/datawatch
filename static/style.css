@@ -1,15 +1,59 @@
-/* DataWatch palette: dark slate, amber, teal, danger */
+/* DataWatch palette: Tropical Aqua primary accent on dark slate.
+   Token authority: Venture Studio palette decision Dec 12, 2026
+   (tokens/datawatch.css). Amber warning and red fail semantics and
+   values are unchanged from the previous palette. Contrast pairs
+   are proven in tests/test_palette_ah.py. */
+
+:root {
+  --bg: #171e28;
+  --bg-deep: #0f141b;
+  --surface: #26303d;
+  --border: #66788c;
+  --ink: #e8fffb;
+  --ink-soft: #c9d4e0;
+  --muted: #93a1b3;
+  --placeholder: #8b949e;
+  --primary: #00b3a6;
+  --button: #007e7a;
+  --button-hover: #00665f;
+  --button-active: #00554f;
+  --button-ink: #ffffff;
+  --info: #5baff9;
+  --pass: #8fcf6a;
+  --warn: #e8a33d;
+  --warn-ink: #14100a;
+  --warn-surface: #1d1810;
+  --fail: #e5484d;
+  --fail-text: #ff7b72;
+  --share-bg: #e8fffb;
+  --share-surface: #ffffff;
+  --share-ink: #004d4d;
+  --share-muted: #5b6676;
+  --share-border: #dfe3e8;
+  --share-border-strong: #c9d0d8;
+  --share-pass: #2e5d2c;
+  --share-fail: #c2262d;
+}
+
+::selection {
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+* {
+  scrollbar-color: var(--border) var(--bg);
+}
 
 body {
   margin: 0;
-  background: #0f141b;
-  color: #e6edf3;
+  background: var(--bg);
+  color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   line-height: 1.5;
 }
 
 a {
-  color: #2dd4bf;
+  color: var(--primary);
   text-decoration: none;
 }
 
@@ -21,8 +65,8 @@ a:hover {
   position: absolute;
   left: -9999px;
   top: 0;
-  background: #e8a33d;
-  color: #14100a;
+  background: var(--warn);
+  color: var(--warn-ink);
   font-weight: bold;
   padding: 0.75rem 1rem;
   z-index: 10;
@@ -39,12 +83,12 @@ a:hover {
   align-items: center;
   gap: 0.25rem 1rem;
   padding: 0.75rem 1.5rem;
-  border-bottom: 1px solid #26303d;
-  background: #171e28;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .brand {
-  color: #e8a33d;
+  color: var(--primary);
   font-weight: bold;
   font-size: 1.5rem;
   text-decoration: none;
@@ -109,7 +153,7 @@ a:hover {
   background: none;
   border: 0;
   padding: 0.625rem 0.25rem;
-  color: #2dd4bf;
+  color: var(--primary);
   font: inherit;
   cursor: pointer;
 }
@@ -119,7 +163,7 @@ a:hover {
 }
 
 .tagline {
-  color: #93a1b3;
+  color: var(--muted);
 }
 
 .user {
@@ -153,10 +197,10 @@ a:hover {
 }
 
 .foot {
-  color: #93a1b3;
+  color: var(--muted);
   font-size: 0.875rem;
   text-align: center;
-  border-top: 1px solid #26303d;
+  border-top: 1px solid var(--border);
   padding: 1.5rem;
 }
 
@@ -170,15 +214,15 @@ h2 {
 }
 
 .muted {
-  color: #93a1b3;
+  color: var(--muted);
 }
 
 .error {
-  /* #ff7b72 on #171e28 is 6.65:1; the previous #e5484d was 4.28:1,
-     below WCAG AA for normal text. */
-  color: #ff7b72;
-  background: #171e28;
-  border: 1px solid #26303d;
+  /* --fail-text on --surface is 5.3:1; --fail itself is below
+     WCAG AA for normal text and stays a graphics value. */
+  color: var(--fail-text);
+  background: var(--surface);
+  border: 1px solid var(--border);
   padding: 1rem;
   border-radius: 0.5rem;
 }
@@ -187,17 +231,35 @@ h2 {
   display: inline-block;
   padding: 0.5rem 1rem;
   border-radius: 0.375rem;
-  border: 1px solid #26303d;
-  background: #171e28;
-  color: #e6edf3;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
   cursor: pointer;
 }
 
 .btn-primary {
-  background: #e8a33d;
-  color: #14100a;
+  background: var(--button);
+  color: var(--button-ink);
   font-weight: bold;
   border: none;
+}
+
+.btn-primary:hover {
+  background: var(--button-hover);
+}
+
+.btn-primary:active {
+  background: var(--button-active);
+}
+
+.btn:hover {
+  border-color: var(--primary);
+}
+
+.btn:disabled,
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .table {
@@ -209,14 +271,14 @@ h2 {
 .table th,
 .table td {
   padding: 0.625rem 0.75rem;
-  border-bottom: 1px solid #26303d;
+  border-bottom: 1px solid var(--border);
   text-align: left;
   /* Long unbroken values (URLs, ids) must not push the page sideways. */
   overflow-wrap: anywhere;
 }
 
 .table th {
-  color: #93a1b3;
+  color: var(--muted);
 }
 
 pre {
@@ -225,8 +287,8 @@ pre {
   overflow-x: auto;
   max-width: 100%;
   box-sizing: border-box;
-  background: #171e28;
-  border: 1px solid #26303d;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
   padding: 1rem;
 }
@@ -241,33 +303,33 @@ pre code {
 
 .stat {
   display: inline-block;
-  background: #171e28;
+  background: var(--surface);
   padding: 1rem;
   margin-right: 1rem;
   border-radius: 0.5rem;
 }
 
 .score-good {
-  color: #2dd4bf;
+  color: var(--pass);
   font-weight: bold;
 }
 
 .score-warn {
-  color: #e8a33d;
+  color: var(--warn);
   font-weight: bold;
 }
 
 .score-bad {
-  /* #ff7b72 is 6.65:1 on panel; #e5484d was 4.28:1, below AA for
-     the small dashboard status text. */
-  color: #ff7b72;
+  /* --fail-text is 5.3:1 on --surface, AA for the small
+     dashboard status text. */
+  color: var(--fail-text);
   font-weight: bold;
 }
 
 .badge {
   display: inline-block;
-  background: #e8a33d;
-  color: #14100a;
+  background: var(--warn);
+  color: var(--warn-ink);
   font-size: 0.75rem;
   font-weight: bold;
   padding: 0.125rem 0.5rem;
@@ -277,7 +339,7 @@ pre code {
 form label {
   display: block;
   font-size: 0.75rem;
-  color: #93a1b3;
+  color: var(--muted);
   margin-bottom: 0.25rem;
 }
 
@@ -289,9 +351,9 @@ input[type="file"],
 input[type="number"],
 select,
 textarea {
-  background: #171e28;
-  border: 1px solid #26303d;
-  color: #e6edf3;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  color: var(--ink);
   padding: 0.5rem;
   border-radius: 0.375rem;
   width: 100%;
@@ -307,9 +369,9 @@ textarea {
 }
 
 ::placeholder {
-  /* Muted theme color: 6.38:1 on the input background. The browser
+  /* Muted theme color: 5.45:1 on the input background. The browser
      default placeholder gray is too dim on the dark theme. */
-  color: #8b949e;
+  color: var(--placeholder);
   opacity: 1;
 }
 
@@ -324,7 +386,7 @@ input[type="radio"] {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.75rem;
-  background: #171e28;
+  background: var(--surface);
   padding: 0.75rem;
   border-radius: 0.5rem;
   margin-bottom: 0.75rem;
@@ -365,7 +427,7 @@ input[type="radio"] {
 
 .lede {
   font-size: 1.25rem;
-  color: #c9d4e0;
+  color: var(--ink-soft);
   max-width: 40rem;
   margin: 0 0 1rem;
 }
@@ -375,8 +437,8 @@ section {
 }
 
 .panel {
-  background: #171e28;
-  border: 1px solid #26303d;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 1.5rem;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
@@ -398,7 +460,7 @@ section {
 .check-form select {
   min-height: 44px;
   font-size: 1rem;
-  background: #0f141b;
+  background: var(--bg-deep);
 }
 
 .btn {
@@ -419,7 +481,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 .btn:focus-visible {
-  outline: 2px solid #e8a33d;
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -446,16 +508,16 @@ textarea:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  background: #171e28;
-  border: 1px solid #26303d;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 1.25rem;
-  color: #e6edf3;
+  color: var(--ink);
 }
 
 a.card:hover {
   text-decoration: none;
-  border-color: #e8a33d;
+  border-color: var(--primary);
 }
 
 .card-title {
@@ -481,8 +543,8 @@ a.card:hover {
 }
 
 .note {
-  background: #171e28;
-  border-left: 3px solid #e8a33d;
+  background: var(--surface);
+  border-left: 3px solid var(--info);
   padding: 0.75rem 1rem;
   border-radius: 0.375rem;
 }
@@ -507,8 +569,8 @@ a.card:hover {
 }
 
 .empty-state {
-  background: #171e28;
-  border: 1px dashed #26303d;
+  background: var(--surface);
+  border: 1px dashed var(--border);
   border-radius: 0.5rem;
   padding: 1rem;
   margin-bottom: 1.5rem;
@@ -579,19 +641,19 @@ a.card:hover {
   display: flex;
   flex-direction: column;
   padding: 1rem;
-  background: #171e28;
-  border: 1px solid #26303d;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
 }
 
 .usage-num {
   font-size: 1.75rem;
   font-weight: bold;
-  color: #e6edf3;
+  color: var(--ink);
 }
 
 .usage-label {
-  color: #93a1b3;
+  color: var(--muted);
   font-size: 0.9rem;
 }
 
@@ -611,15 +673,15 @@ a.card:hover {
   box-sizing: border-box;
   min-height: 44px;
   padding: 0.4rem 0.6rem;
-  background: #0f141b;
-  color: #e6edf3;
-  border: 1px solid #26303d;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   font: inherit;
 }
 
 .settings-form fieldset {
-  border: 1px solid #26303d;
+  border: 1px solid var(--border);
   border-radius: 0.5rem;
   padding: 0.75rem 1rem 1rem;
   margin: 0 0 1rem;
@@ -658,9 +720,9 @@ a.card:hover {
 .new-secret {
   margin: 1rem 0;
   padding: 1rem;
-  border: 1px solid #e8a33d;
+  border: 1px solid var(--warn);
   border-radius: 0.5rem;
-  background: #1d1810;
+  background: var(--warn-surface);
 }
 
 .new-secret input {
@@ -673,16 +735,16 @@ a.card:hover {
 }
 
 .share-body {
-  background: #f6f7f9;
-  color: #1c2430;
+  background: var(--share-bg);
+  color: var(--share-ink);
 }
 
 .share-body .muted {
-  color: #5b6676;
+  color: var(--share-muted);
 }
 
 .share-body a {
-  color: #0f766e;
+  color: var(--button);
 }
 
 .share-wrap {
@@ -695,7 +757,7 @@ a.card:hover {
   margin: 0 0 0.5rem;
   font-size: 0.85rem;
   font-weight: bold;
-  color: #8a5a12;
+  color: var(--button);
 }
 
 .share-wrap h1 {
@@ -710,17 +772,17 @@ a.card:hover {
   margin: 1.5rem 0 1rem;
   padding: 1rem 1.25rem;
   border-radius: 0.5rem;
-  background: #fff;
-  border: 1px solid #dfe3e8;
+  background: var(--share-surface);
+  border: 1px solid var(--share-border);
   border-left-width: 6px;
 }
 
 .share-result.is-pass {
-  border-left-color: #0f766e;
+  border-left-color: var(--share-pass);
 }
 
 .share-result.is-fail {
-  border-left-color: #c2262d;
+  border-left-color: var(--share-fail);
 }
 
 .share-score {
@@ -730,7 +792,7 @@ a.card:hover {
 
 .share-out-of {
   font-size: 1rem;
-  color: #5b6676;
+  color: var(--share-muted);
 }
 
 .share-verdict {
@@ -739,11 +801,11 @@ a.card:hover {
 }
 
 .is-pass .share-verdict {
-  color: #0f766e;
+  color: var(--share-pass);
 }
 
 .is-fail .share-verdict {
-  color: #c2262d;
+  color: var(--share-fail);
 }
 
 .share-stats {
@@ -754,14 +816,14 @@ a.card:hover {
 }
 
 .share-stats div {
-  background: #fff;
-  border: 1px solid #dfe3e8;
+  background: var(--share-surface);
+  border: 1px solid var(--share-border);
   border-radius: 0.5rem;
   padding: 0.75rem 1rem;
 }
 
 .share-stats dt {
-  color: #5b6676;
+  color: var(--share-muted);
   font-size: 0.85rem;
 }
 
@@ -780,18 +842,18 @@ a.card:hover {
 }
 
 .share-body .btn {
-  background: #fff;
-  color: #1c2430;
-  border-color: #c9d0d8;
+  background: var(--share-surface);
+  color: var(--share-ink);
+  border-color: var(--share-border-strong);
 }
 
 .share-body .table {
-  background: #fff;
+  background: var(--share-surface);
 }
 
 .share-body .table th,
 .share-body .table td {
-  border-color: #dfe3e8;
+  border-color: var(--share-border);
 }
 
 .share-foot {
@@ -812,7 +874,7 @@ a.card:hover {
 
 .tag-chip {
   display: inline-block;
-  border: 1px solid #3a4656;
+  border: 1px solid var(--border);
   border-radius: 1rem;
   padding: 0.375rem 0.625rem;
   font-size: 0.75rem;
@@ -826,7 +888,7 @@ a.tag-chip {
 }
 
 a.tag-chip:hover {
-  border-color: #93a1b3;
+  border-color: var(--muted);
 }
 
 .tag-remove {
@@ -836,7 +898,7 @@ a.tag-chip:hover {
 .tag-remove button {
   background: none;
   border: none;
-  color: #93a1b3;
+  color: var(--muted);
   cursor: pointer;
   font-size: 0.875rem;
   padding: 0.375rem 0.25rem 0.375rem 0.5rem;

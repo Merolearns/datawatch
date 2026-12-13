@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "New aqua look: the interface now uses a Tropical "
+            "Aqua primary accent with Glacier info highlights. "
+            "Warning amber and failure red mean exactly what "
+            "they meant before, and every text color pair is "
+            "checked against accessibility contrast standards.",
             "Builder dry run and rename lifecycle: the contract "
             "editor can dry run an edited contract against the "
             "latest delivery and show the would-be score, "
