@@ -20,6 +20,17 @@ ENTRIES = [
             "same filter as whole-file rules, and builder value "
             "lists go one per line so values containing commas "
             "work.",
+            "Acknowledgement growth guard: acknowledging a warning "
+            "now covers a volume, up to the greater of twice the "
+            "count you acknowledged or that count plus ten per "
+            "delivery. Warnings past that ceiling count again for "
+            "that run and are called out on the run page, share "
+            "page, and digest, and you can raise the ceiling from "
+            "the dataset page. Acknowledgements also alert once "
+            "before they expire, when they expire, and when a "
+            "contract change reactivates them, and saving an "
+            "unchanged contract no longer creates a version or "
+            "reactivates anything.",
             "Grouped and filtered aggregates: whole-file rules can "
             "now judge each group on its own, so lines must sum to "
             "each account's subtotal and every location must carry "

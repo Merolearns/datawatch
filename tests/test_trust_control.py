@@ -300,7 +300,10 @@ def test_passing_run_on_stale_version_does_not_unblock(db):
     dataset_id = store.create_dataset(db, user, "codes", CONTRACT)
     stale = store.get_dataset(db, dataset_id)
     store.set_pattern_blocked(db, dataset_id, True)
-    store.update_dataset_contract(db, dataset_id, user, "codes", CONTRACT)
+    # A real change, so a new version becomes current (an identical
+    # save is a no-op and creates no version).
+    changed = {"name": "codes", "columns": [dict(COL, pattern="a+")] }
+    store.update_dataset_contract(db, dataset_id, user, "codes", changed)
     monitor.execute_run(db, stale, SAFE_CSV, "ok.csv")
     assert store.is_pattern_blocked(db, dataset_id)
 
@@ -617,7 +620,9 @@ def test_export(app):
     client = register(app.test_client())
     dataset_id = make_orders_dataset(client)
     client.post(f"/datasets/{dataset_id}/run", data={"sample": "dirty"})
-    client.post(f"/datasets/{dataset_id}/edit", data=DATASET_FORM)
+    # A real change: an identical save is a no-op with no version.
+    edited_form = dict(DATASET_FORM, col_min=["", "1"])
+    client.post(f"/datasets/{dataset_id}/edit", data=edited_form)
     client.post(
         f"/datasets/{dataset_id}/schedule",
         data={"interval_minutes": "60", "enabled": "on"},

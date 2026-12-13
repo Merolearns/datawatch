@@ -113,7 +113,16 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   alerts; the excluded count is always shown separately. Any contract
   change reactivates acknowledged warnings, and the owner can revoke
   one at any time. Acknowledging and revoking are audit-logged with
-  metadata only, never the value or the note.
+  metadata only, never the value or the note. Each acknowledgement
+  covers a volume: up to the greater of twice the acknowledged count
+  or that count plus ten warnings per delivery. Warnings past that
+  ceiling count as unacknowledged for that run, disclosed on the run
+  and share pages and in the digest, and the owner can raise the
+  ceiling from the dataset page. Expiring, expired, and
+  contract-change-reactivated acknowledgements alert once through
+  the usual alert channels, the digest lists upcoming expiries, and
+  saving an unchanged contract creates no new version, so it never
+  reactivates acknowledgements by accident.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -592,7 +601,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1179 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1201 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
