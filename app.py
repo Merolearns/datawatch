@@ -2450,6 +2450,26 @@ def create_app(db_path=None):
             + "#warning-acknowledgements"
         )
 
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/renew",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_renew_acknowledgement(dataset_id, ack_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.renew_acknowledgement(
+            db_path, ack_id, dataset_id, session["user_id"]
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
     @app.route("/digest")
     @login_required
     def weekly_digest():

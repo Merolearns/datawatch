@@ -1886,7 +1886,8 @@ def create_warning_acknowledgement(
         # pre-acknowledging unseen warnings would let a contract
         # pass sight unseen.
         latest = conn.execute(
-            "SELECT id FROM runs WHERE dataset_id = ?"
+            "SELECT id, violation_metadata_json FROM runs"
+            " WHERE dataset_id = ?"
             " ORDER BY created_at DESC, id DESC LIMIT 1",
             (dataset_id,),
         ).fetchone()
@@ -1913,9 +1914,26 @@ def create_warning_acknowledgement(
                 "cannot be acknowledged yet."
             )
         # Growth guard volume: the count on the run the owner
-        # reviewed. When that run's violation list was truncated
-        # the count can understate the group; the ceiling headroom
-        # and the raise control cover that.
+        # reviewed. The retained violation list is capped, so for
+        # an all-values acknowledgement use the run's exact group
+        # summary when it is larger; a value-specific count can
+        # still understate a truncated group, which the ceiling
+        # headroom and the raise control cover.
+        if value is None and latest["violation_metadata_json"]:
+            try:
+                summary = json.loads(
+                    latest["violation_metadata_json"]
+                ).get("violations_summary", [])
+            except ValueError:
+                summary = []
+            exact = sum(
+                group.get("count", 0)
+                for group in summary
+                if group.get("rule") == rule
+                and group.get("severity") == "warning"
+                and (group.get("column") or "") == column_name
+            )
+            observed_count = max(observed_count, exact)
         ceiling = ack_ceiling_for(observed_count)
         existing = conn.execute(
             "SELECT * FROM warning_acknowledgements WHERE dataset_id = ?",
@@ -2219,6 +2237,55 @@ def consume_next_delivery_acknowledgements(db_path, ack_ids, run_id):
                 acknowledgement_id=ack_id,
                 run_id=run_id,
             )
+
+
+def renew_acknowledgement(
+    db_path, ack_id, dataset_id, user_id, now=None
+):
+    """Extend an active 30-day acknowledgement by 30 more days
+    from now, so an expiry alert is actionable before the warning
+    floods back. Clears the expiry alert markers so the new
+    expiry warns again. Owner only, audit-logged. Returns
+    (True, None) or (False, plain_error)."""
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False, "Dataset not found."
+        ack = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE id = ? AND dataset_id = ?",
+            (ack_id, dataset_id),
+        ).fetchone()
+        if ack is None or not _ack_is_active(
+            ack, row["current_contract_version_id"], now_iso
+        ):
+            return False, "That acknowledgement is no longer active."
+        if ack["scope"] != "days_30":
+            return False, (
+                "Only 30-day acknowledgements can be renewed. "
+                "Revoke and acknowledge again to change the scope."
+            )
+        expires_at = (now_dt + timedelta(days=30)).isoformat()
+        conn.execute(
+            "UPDATE warning_acknowledgements SET expires_at = ?,"
+            " expiry_alerted_at = NULL, expired_alerted_at = NULL"
+            " WHERE id = ?",
+            (expires_at, ack_id),
+        )
+        _audit(
+            conn,
+            "warning_acknowledgement_renewed",
+            "Warning acknowledgement renewed",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            scope=ack["scope"],
+        )
+        return True, None
 
 
 _ACK_ALERT_MARKERS = {

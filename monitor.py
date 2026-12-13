@@ -791,13 +791,21 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 continue
             if message is None:
                 continue
+            # Dedupe per event instance: a renewed acknowledgement
+            # expires on a new date and must warn again, and a
+            # reactivation is tied to the version that caused it.
+            discriminator = (
+                ack["current_contract_version_id"]
+                if kind == "reactivated"
+                else (ack["expires_at"] or "")[:10]
+            )
             alert_id = store.create_alert(
                 db_path,
                 ack["dataset_id"],
                 None,
                 f"ack_{kind}",
                 message,
-                dedupe_key=f"ack-{kind}:{ack['id']}",
+                dedupe_key=f"ack-{kind}:{ack['id']}:{discriminator}",
             )
             if alert_id is None:
                 continue

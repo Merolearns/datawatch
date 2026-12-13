@@ -286,6 +286,12 @@
     {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
     {% if ack.note %}&middot; {{ ack.note }}{% endif %}
     {% if ack.active %}
+    {% if ack.scope == 'days_30' %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/renew" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">Renew 30 days</button>
+    </form>
+    {% endif %}
     {% if ack.ceiling is not none %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/ceiling" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

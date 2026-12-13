@@ -382,6 +382,72 @@ def test_digest_lists_upcoming_expiries(db, client):
     assert b"expiring soon" in page.data
 
 
+def test_all_values_observed_uses_exact_summary_when_truncated(
+    db, client
+):
+    import json as json_module
+
+    dataset_id = make_dataset(db)
+    run_id, _result = run_file(db, dataset_id, partner_csv(3))
+    # Simulate a truncated retained list: the exact group summary
+    # says 9,000 matching warnings, retained rows say 3.
+    with sqlite3.connect(db) as conn:
+        metadata = json_module.loads(conn.execute(
+            "SELECT violation_metadata_json FROM runs WHERE id = ?",
+            (run_id,),
+        ).fetchone()[0])
+        for group in metadata["violations_summary"]:
+            if group["rule"] == "allowed":
+                group["count"] = 9000
+        conn.execute(
+            "UPDATE runs SET violation_metadata_json = ? WHERE id = ?",
+            (json_module.dumps(metadata), run_id),
+        )
+    acknowledge(db, dataset_id, value=None)
+    ack = ack_row(db, dataset_id)
+    assert ack["observed_count"] == 9000
+    assert ack["ceiling"] == 18000
+
+
+def test_renew_extends_and_rearms_expiry_alert(db, client, posts):
+    dataset_id = make_dataset(db)
+    run_file(db, dataset_id, partner_csv(1))
+    ack_id = ack_with_webhook(
+        db, dataset_id, scope="days_30",
+        now=datetime.now(timezone.utc) - timedelta(days=28),
+    )
+    assert len(monitor.evaluate_acknowledgement_alerts(db)) == 1
+    resp = client.post(
+        f"/datasets/{dataset_id}/warning-acknowledgements"
+        f"/{ack_id}/renew"
+    )
+    assert resp.status_code == 302
+    ack = ack_row(db, dataset_id)
+    assert ack["active"] is True
+    expires = datetime.fromisoformat(ack["expires_at"])
+    assert expires > datetime.now(timezone.utc) + timedelta(days=29)
+    audit = store.list_audit_log(
+        db, event_type="warning_acknowledgement_renewed"
+    )
+    assert len(audit) == 1
+    # No immediate re-alert; the new expiry warns when it nears.
+    assert monitor.evaluate_acknowledgement_alerts(db) == []
+    near = datetime.now(timezone.utc) + timedelta(days=28)
+    created = monitor.evaluate_acknowledgement_alerts(db, now=near)
+    assert [a["rule"] for a in created] == ["ack_expiring"]
+
+
+def test_renew_rejects_other_scopes(db, client):
+    dataset_id = make_dataset(db)
+    run_file(db, dataset_id, partner_csv(1))
+    ack_id = acknowledge(db, dataset_id)
+    resp = client.post(
+        f"/datasets/{dataset_id}/warning-acknowledgements"
+        f"/{ack_id}/renew"
+    )
+    assert resp.status_code == 400
+
+
 def test_consumption_is_audited(db, client):
     dataset_id = make_dataset(db)
     run_file(db, dataset_id, partner_csv(1))
