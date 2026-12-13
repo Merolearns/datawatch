@@ -11,6 +11,7 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
+  <span class="print-date sr-only" aria-hidden="true"></span>
   <header class="topbar">
     <div class="topbar-left">
       <a href="/" class="brand">DataWatch</a>
@@ -33,7 +34,7 @@
     </nav>
   </header>
 
-  <main class="wrap" id="main">
+  <main class="wrap" id="main" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 
@@ -44,5 +45,9 @@
     <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot;
     <a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">Contact</a>
   </footer>
+  <script nonce="{{ csp_nonce() }}">
+    document.querySelector(".print-date").textContent =
+      "Printed " + new Date().toISOString().slice(0, 10);
+  </script>
 </body>
 </html>

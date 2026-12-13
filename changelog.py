@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Printed reports now carry their identity on every "
+            "sheet: the report title and DataWatch at the top, "
+            "the print date and page numbers at the bottom. "
+            "Share pages also gained a skip link for keyboard "
+            "users, and an automated inventory now checks that "
+            "every colored component and control keeps working "
+            "in forced-colors mode, on paper, and by keyboard.",
             "Forced-colors and print support: in Windows High "
             "Contrast and similar modes the interface follows your "
             "system colors with visible borders and focus outlines, "

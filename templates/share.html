@@ -9,7 +9,9 @@
   <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body class="share-body">
-  <main class="share-wrap">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <span class="print-date sr-only" aria-hidden="true"></span>
+  <main class="share-wrap" id="main" tabindex="-1">
     <p class="share-brand">DataWatch report</p>
     <h1>{{ dataset_name }}</h1>
     <p class="muted">{{ run.filename }} &middot; checked {{ run.created_at[:16]|replace('T', ' ') }} UTC</p>
@@ -207,5 +209,9 @@
 
     <p class="share-foot muted small">Shared from DataWatch. This link is read-only and expires {{ link.expires_at[:16]|replace('T', ' ') }} UTC.</p>
   </main>
+  <script nonce="{{ csp_nonce() }}">
+    document.querySelector(".print-date").textContent =
+      "Printed " + new Date().toISOString().slice(0, 10);
+  </script>
 </body>
 </html>

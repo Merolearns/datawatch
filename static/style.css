@@ -1020,6 +1020,13 @@ a.tag-chip:hover {
     color: CanvasText;
   }
 
+  /* Share links take the button token on screen; in forced
+     colors that token is ButtonFace, invisible on Canvas, and
+     the share selector outranks the plain link rule above. */
+  .share-body a {
+    color: LinkText;
+  }
+
   .btn,
   .btn-primary,
   button,
@@ -1152,10 +1159,85 @@ a.tag-chip:hover {
     --warn-surface: white;
     --fail: darkred;
     --fail-text: darkred;
+    --share-bg: white;
+    --share-surface: white;
+    --share-ink: black;
+    --share-muted: dimgray;
+    --share-border: gray;
+    --share-border-strong: gray;
+    --share-pass: darkgreen;
+    --share-fail: darkred;
+  }
+
+  /* Report identity in the page margins: the h1 names the report
+     (dataset, run, or page), the print-date span is filled by a
+     nonce script at view time, and every sheet carries the
+     product name and its page number. Margin boxes live inside
+     the 1.5cm page margin, clear of the content. Engines without
+     margin-box support simply omit them. */
+  h1 {
+    string-set: doctitle content();
+  }
+
+  .print-date {
+    string-set: printdate content();
+    position: absolute;
+    visibility: hidden;
   }
 
   @page {
     margin: 1.5cm;
+
+    @top-left {
+      content: string(doctitle);
+      font-size: 9pt;
+      color: dimgray;
+      border-bottom: 1px solid gray;
+      padding-bottom: 4pt;
+      vertical-align: bottom;
+      /* A long dataset name truncates instead of colliding
+         with the product name in the opposite corner. */
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    @top-right {
+      content: "DataWatch";
+      font-size: 9pt;
+      font-weight: bold;
+      color: black;
+      border-bottom: 1px solid gray;
+      padding-bottom: 4pt;
+      vertical-align: bottom;
+    }
+
+    @bottom-left {
+      content: "DataWatch report";
+      font-size: 9pt;
+      color: dimgray;
+      border-top: 1px solid gray;
+      padding-top: 4pt;
+      vertical-align: top;
+    }
+
+    @bottom-center {
+      content: string(printdate);
+      font-size: 9pt;
+      color: dimgray;
+      border-top: 1px solid gray;
+      padding-top: 4pt;
+      vertical-align: top;
+    }
+
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-size: 9pt;
+      color: dimgray;
+      border-top: 1px solid gray;
+      padding-top: 4pt;
+      vertical-align: top;
+    }
   }
 
   body {
@@ -1197,6 +1279,13 @@ a.tag-chip:hover {
     text-decoration: underline;
   }
 
+  /* Share links and brand take the button token on screen,
+     which remaps to white on paper; outrank it back to black. */
+  .share-body a,
+  .share-brand {
+    color: black;
+  }
+
   /* Share link URLs stay usable on paper. */
   .share-panel a[href]::after,
   .share-foot a[href]::after {
@@ -1222,6 +1311,13 @@ a.tag-chip:hover {
 
   details > * {
     display: block;
+  }
+
+  /* The disclosure toggle prints as a plain heading; its content
+     is expanded above, so nothing hides behind a click on paper. */
+  summary {
+    font-weight: bold;
+    break-after: avoid;
   }
 
   h1,
