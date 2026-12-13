@@ -88,6 +88,15 @@
   </tbody>
 </table>
 
+{% if dataset.contract.cross_rules %}
+<h3>Cross-field rules</h3>
+<ul>
+  {% for rule in dataset.contract.cross_rules %}
+  <li>{{ describe_cross_rule(rule) }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h3>Version history</h3>
 {% if versions %}
 <table class="table">

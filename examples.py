@@ -8,8 +8,10 @@ no real client, company, or person appears in the samples.
 
 The shape mirrors checker.TEMPLATES (name, summary, description, must_have,
 columns) so the same gated checker, save-as-recurring flow, and contract
-builder serve both. Examples have no vendor source and no cross-row checks;
-the column rules are the whole contract, and the pages say so.
+builder serve both. Examples have no vendor source. Two of them also carry
+cross-field rules (contract "cross_rules": clicks not over impressions,
+due date on or after issue date) because those are the checks the column
+rules alone cannot express; the pages list them beside the columns.
 """
 
 
@@ -178,20 +180,23 @@ EXAMPLES = {
         ),
     },
     "ad-spend-export": {
-        "planted_errors": 5,
+        "planted_errors": 6,
         "name": "Ad spend export",
         "summary": "Example contract for a daily or weekly advertising export.",
         "description": (
             "One row per campaign per day, gross spend excluding platform "
             "credits and refunds: the date, campaign, channel, "
             "impressions, clicks, spend, and conversions. Counts and "
-            "spend cannot go below zero, and the channel must use the "
-            "agreed words, so a platform rename does not split one "
-            "channel into two in the client report."
+            "spend cannot go below zero, clicks cannot pass "
+            "impressions, and the channel must use the agreed words, "
+            "so a platform rename does not split one channel into two "
+            "in the client report."
         ),
         "breaks": (
             "A negative spend row, usually a credit pasted into the wrong "
-            "column, makes a campaign look profitable when it is not. A "
+            "column, makes a campaign look profitable when it is not. "
+            "More clicks than impressions means two exports were merged "
+            "wrong, and every click-through rate after it is fiction. A "
             "blank campaign name drops its spend from every total. A new "
             "channel spelling creates a phantom channel with one row, and "
             "the month-over-month comparison stops making sense."
@@ -211,6 +216,10 @@ EXAMPLES = {
             _col("spend", "number", required=True, min=0),
             _col("conversions", "integer", min=0),
         ],
+        "cross_rules": [
+            {"kind": "compare", "left": "clicks", "op": "lte",
+             "right": "impressions"},
+        ],
         "sample": (
             "date,campaign,channel,impressions,clicks,spend,conversions\n"
             "2026-11-01,Winter sale,search,18200,640,412.30,58\n"
@@ -220,6 +229,7 @@ EXAMPLES = {
             "2026-11-03,Clearance,display,9800,many,96.40,6\n"
             "2026-11-03,Clearance,Paid Social,11200,388,203.55,19\n"
             "11/04/2026,Winter sale,email,5300,210,0,44\n"
+            "2026-11-04,Winter sale,search,9000,12000,150.00,10\n"
         ),
     },
     "bank-transactions": {
@@ -274,19 +284,22 @@ EXAMPLES = {
         ),
     },
     "invoice-register": {
-        "planted_errors": 5,
+        "planted_errors": 6,
         "name": "Invoice register",
         "summary": "Example contract for the list of invoices a client sends monthly.",
         "description": (
             "One row per invoice, excluding credit notes: a unique invoice "
             "number, the customer, "
             "issue and due dates, the amount and tax, the status, and the "
-            "currency. Amounts cannot go below zero, and status must use "
+            "currency. The due date cannot fall before the issue date. "
+            "Amounts cannot go below zero, and status must use "
             "the agreed words, so paid, overdue, and void invoices are "
             "never mixed together by a spelling variant."
         ),
         "breaks": (
             "A duplicated invoice number overstates what customers owe. A "
+            "due date before the issue date makes the invoice overdue "
+            "before it exists, and the aging report cries wolf. A "
             "blank due date hides an invoice from the overdue report, so "
             "nobody chases it. A status typed as Paid with a capital "
             "letter falls out of the paid total and the aging report "
@@ -315,6 +328,10 @@ EXAMPLES = {
             ),
             _col("currency", allowed=["USD", "EUR", "GBP"]),
         ],
+        "cross_rules": [
+            {"kind": "date_order", "left": "issue_date",
+             "right": "due_date"},
+        ],
         "sample": (
             "invoice_number,customer,issue_date,due_date,amount,tax_amount,status,currency\n"
             "INV-2001,Acme Studio,2026-11-01,2026-12-01,1200.00,96.00,paid,USD\n"
@@ -324,6 +341,7 @@ EXAMPLES = {
             "INV-2004,Acme Studio,2026-11-08,2026-12-08,-210.00,0,void,USD\n"
             "INV-2005,Blue Door Cafe,2026-11-10,2026-12-10,612.25,48.98,Paid,USD\n"
             "INV-2006,Harbor Books,2026-11-12,2026-12-12,980.00,78.40,sent,US dollars\n"
+            "INV-2007,Acme Studio,2026-11-15,2026-11-10,300.00,24.00,sent,USD\n"
         ),
     },
 }

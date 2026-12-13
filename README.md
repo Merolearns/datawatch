@@ -100,6 +100,20 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   one-click add to the allowed values, saved as a new contract version
   with an audit entry. Template and example contracts start at error
   severity; duplicate-delivery flags stay warning-only and score-free.
+- **Cross-field rules** - contracts can also check columns against each
+  other on the same row, from a small fixed set with no expression
+  language: date on or before another date (due date after issue date),
+  numeric compare with optional tolerance (clicks not over impressions),
+  product equals a total within absolute or relative tolerance (quantity
+  x price equals line total, exact decimal arithmetic), and required
+  when another column holds a value (paid_at when status is paid). Up to
+  20 rules per contract, edited in the builder with column pickers. A row
+  whose operand is blank or type-invalid is judged by the column rules
+  only, never double-flagged; a rule whose column is missing from the
+  file is skipped whole because the missing-column error already covers
+  it. Rules ride in contract JSON export/import, version diffs, clones,
+  and checker save-as-recurring; rule-free contracts keep their exact
+  shape. The invoice register and ad spend examples carry one each.
 - **Dashboard health overview** - every dataset shows one status word
   (Late, Failing, No data yet, Healthy), last score and delivery,
   freshness state, open alerts, and schedule state, problems first.
@@ -527,7 +541,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 989 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1032 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

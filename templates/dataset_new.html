@@ -293,6 +293,84 @@
     {% endfor %}
   </div>
 
+  <h2>Cross-field rules</h2>
+  <p class="muted small">
+    Optional checks between columns of the same row: a date on or before
+    another date (due date after issue date), one number against another
+    (clicks not over impressions), a product that must equal a total
+    (quantity x price), or a column required when another holds a value
+    (paid_at when status is paid). A row with a blank or invalid operand
+    is judged by the column rules only, never double-flagged. Tolerance
+    is how far a compare or product may be off before it flags, for
+    rounding: 0.01 allows one cent. Relative tolerance is a fraction of
+    the expected total, so 0.01 means 1 percent; when both are set they
+    add together. Money math is exact decimal, so 3 x 0.10 is checked
+    as 0.30 with no floating-point rounding. Leave the kind blank to
+    skip a row. Up to 20 rules.
+  </p>
+  <div id="cross-rules">
+    {% for rule in (prefill_rules or []) + [{}] %}
+    <div class="col-row rule-row">
+      <div class="field">
+        <label>Rule</label>
+        <select name="rule_kind" aria-label="Cross-field rule kind">
+          <option value="" {% if not rule.kind %}selected{% endif %}>none</option>
+          <option value="date_order" {% if rule.kind == 'date_order' %}selected{% endif %}>date on or before</option>
+          <option value="compare" {% if rule.kind == 'compare' %}selected{% endif %}>number compare</option>
+          <option value="product" {% if rule.kind == 'product' %}selected{% endif %}>product equals</option>
+          <option value="required_if" {% if rule.kind == 'required_if' %}selected{% endif %}>required when</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>First column</label>
+        <select name="rule_left" aria-label="First column" class="rule-column">
+          {% for name in prefill|map(attribute='name')|select|unique %}
+          <option value="{{ name }}" {% if rule.left == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Compare</label>
+        <select name="rule_op" aria-label="Compare operator">
+          <option value="lte" {% if rule.op == 'lte' %}selected{% endif %}>at most</option>
+          <option value="gte" {% if rule.op == 'gte' %}selected{% endif %}>at least</option>
+          <option value="eq" {% if rule.op == 'eq' %}selected{% endif %}>equal to</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Second column</label>
+        <select name="rule_right" aria-label="Second column" class="rule-column">
+          {% for name in prefill|map(attribute='name')|select|unique %}
+          <option value="{{ name }}" {% if rule.right == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Equals column (product)</label>
+        <select name="rule_result" aria-label="Equals column" class="rule-column">
+          {% for name in prefill|map(attribute='name')|select|unique %}
+          <option value="{{ name }}" {% if rule.result == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Tolerance</label>
+        <input type="text" name="rule_tolerance" aria-label="Tolerance" placeholder="0.01, optional" value="{{ rule.tolerance if rule.tolerance is defined and rule.tolerance != '' else '' }}">
+      </div>
+      <div class="field">
+        <label>Relative tolerance</label>
+        <input type="text" name="rule_relative_tolerance" aria-label="Relative tolerance" placeholder="0.001, product only" value="{{ rule.relative_tolerance if rule.relative_tolerance is defined and rule.relative_tolerance != '' else '' }}">
+      </div>
+      <div class="field">
+        <label>When first column is</label>
+        <input type="text" name="rule_when_value" aria-label="Trigger value" placeholder="paid, required-when only" value="{{ rule.when_value or '' }}">
+      </div>
+      <p class="muted small rule-preview" aria-live="polite"></p>
+    </div>
+    {% endfor %}
+  </div>
+  <button type="button" id="add-rule" class="btn">Add cross-field rule</button>
+
   {% if edit_dataset %}
   <div class="field">
     <label for="change_summary">Change summary (optional)</label>
@@ -303,7 +381,7 @@
   <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
 </form>
 
-<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means every check on that column (required, type, range, pattern, allowed values, uniqueness, and the column being present at all) is reported and counted as a warning instead of an error: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score.</p>
+<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Cross-field rules then check columns against each other on the same row. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means every check on that column (required, type, range, pattern, allowed values, uniqueness, and the column being present at all) is reported and counted as a warning instead of an error: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score.</p>
 
 <script nonce="{{ csp_nonce() }}">
 document.getElementById('add-col').addEventListener('click', function () {
@@ -317,6 +395,73 @@ document.getElementById('add-col').addEventListener('click', function () {
     s.selectedIndex = (s.name === 'col_required' || s.name === 'col_unique') ? 1 : 0;
   });
   last.after(clone);
+});
+
+// Keep rule column pickers in step with the column names above, so a
+// rule can reference a column renamed or added in this same form.
+function refreshRuleColumns() {
+  var names = [];
+  document.querySelectorAll('input[name="col_name"]').forEach(function (i) {
+    var name = i.value.trim();
+    if (name && names.indexOf(name) === -1) names.push(name);
+  });
+  document.querySelectorAll('select.rule-column').forEach(function (s) {
+    var current = s.value;
+    s.innerHTML = '';
+    names.forEach(function (name) {
+      var option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      s.appendChild(option);
+    });
+    if (names.indexOf(current) !== -1) {
+      s.value = current;
+    } else if (current) {
+      var missing = document.createElement('option');
+      missing.value = current;
+      missing.textContent = current + ' (missing column)';
+      s.appendChild(missing);
+      s.value = current;
+    }
+  });
+}
+document.getElementById('columns').addEventListener('change', refreshRuleColumns);
+
+// Plain-English preview so direction mistakes (at most vs at least,
+// which date comes first) are visible before saving.
+function describeRule(row) {
+  var kind = row.querySelector('select[name="rule_kind"]').value;
+  var left = row.querySelector('select[name="rule_left"]').value;
+  var right = row.querySelector('select[name="rule_right"]').value;
+  var result = row.querySelector('select[name="rule_result"]').value;
+  var op = row.querySelector('select[name="rule_op"]').value;
+  var when = row.querySelector('input[name="rule_when_value"]').value;
+  if (kind === 'date_order') return 'Every row: ' + left + ' on or before ' + right + '.';
+  if (kind === 'compare') {
+    var words = {lte: 'at most', gte: 'at least', eq: 'equal to'}[op];
+    return 'Every row: ' + left + ' ' + words + ' ' + right + '.';
+  }
+  if (kind === 'product') return 'Every row: ' + left + ' x ' + right + ' equals ' + result + '.';
+  if (kind === 'required_if') return 'Every row: ' + right + ' required when ' + left + ' is "' + when + '".';
+  return '';
+}
+function refreshRulePreviews() {
+  document.querySelectorAll('.rule-row').forEach(function (row) {
+    row.querySelector('.rule-preview').textContent = describeRule(row);
+  });
+}
+document.getElementById('cross-rules').addEventListener('change', refreshRulePreviews);
+document.getElementById('cross-rules').addEventListener('input', refreshRulePreviews);
+refreshRulePreviews();
+document.getElementById('add-rule').addEventListener('click', function () {
+  var rows = document.querySelectorAll('.rule-row');
+  var last = rows[rows.length - 1];
+  var clone = last.cloneNode(true);
+  clone.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+  clone.querySelector('select[name="rule_kind"]').selectedIndex = 0;
+  last.after(clone);
+  refreshRuleColumns();
+  refreshRulePreviews();
 });
 </script>
 {% endblock %}

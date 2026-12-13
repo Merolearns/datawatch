@@ -227,6 +227,7 @@ def test_diff_no_change_and_defaults():
                          "required": False, "unique": False}]}
     assert contract_diff.contract_diff(contract, same) == {
         "added": [], "removed": [], "changed": [],
+        "cross_rules_added": [], "cross_rules_removed": [],
     }
 
 

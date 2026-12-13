@@ -123,7 +123,8 @@ def send_reset_email(db_path, user):
 
 
 def register_routes(
-    app, db_path, login_required, parse_contract_form, render_dataset, confirm_limiter
+    app, db_path, login_required, parse_contract_form, render_dataset,
+    confirm_limiter, rule_rows=None, builder_rule_prefill=None
 ):
     # confirm_limiter is an app.LoginRateLimiter keyed by user id: 5 wrong
     # current-password confirmations in 15 minutes lock both account forms.
@@ -135,18 +136,25 @@ def register_routes(
             abort(404)
         return dataset
 
-    def edit_page(dataset, error=None, status=200):
+    def edit_page(dataset, error=None, status=200, prefill_rules=None):
         columns = dataset["contract"]["columns"]
+        rules = dataset["contract"].get("cross_rules")
         try:
             engine.validate_contract(dataset["contract"])
         except ValueError as exc:
             error = error or f"Replace the legacy contract to edit this dataset. {exc}"
             columns = []
+            rules = []
             status = 400
         return render_template(
             "dataset_new.html",
             error=error,
             prefill=columns,
+            prefill_rules=(
+                prefill_rules
+                if prefill_rules is not None
+                else (rule_rows(rules) if rule_rows else [])
+            ),
             dataset_name=dataset["name"],
             edit_dataset=dataset,
         ), status
@@ -158,10 +166,20 @@ def register_routes(
         if request.method == "GET":
             return edit_page(dataset)
         contract, error = parse_contract_form(request.form)
+        submitted_rules = (
+            builder_rule_prefill(request.form)
+            if builder_rule_prefill
+            else None
+        )
         if error:
-            return edit_page(dataset, error, 400)
+            return edit_page(dataset, error, 400, submitted_rules)
         if not contract["columns"]:
-            return edit_page(dataset, "A dataset needs at least one column.", 400)
+            return edit_page(
+                dataset,
+                "A dataset needs at least one column.",
+                400,
+                submitted_rules,
+            )
         new_no = store.update_dataset_contract(
             db_path,
             dataset_id,

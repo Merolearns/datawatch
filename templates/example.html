@@ -55,6 +55,15 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if ex.cross_rules %}
+    <h3>Cross-field rules</h3>
+    <p class="muted small">Checks between columns of the same row, which the column rules alone cannot express:</p>
+    <ul>
+      {% for rule in ex.cross_rules %}
+      <li>{{ describe_cross_rule(rule) }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </section>
 
   <section aria-labelledby="breaks">

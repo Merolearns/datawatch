@@ -1385,10 +1385,13 @@ def example_contract(slug):
         return None
     # The saved dataset keeps the example label so nobody later
     # mistakes the invented rules for an agreed standard.
-    return {
+    contract = {
         "name": ex["name"] + " (example)",
         "columns": [dict(c) for c in ex["columns"]],
     }
+    if ex.get("cross_rules"):
+        contract["cross_rules"] = [dict(r) for r in ex["cross_rules"]]
+    return contract
 
 
 def _entry(slug):
@@ -1839,7 +1842,10 @@ def apply_suggestions(contract, suggestions, indexes):
             col["min"] = 0
         elif s["rule"] == "unique":
             col["unique"] = True
-    return {"name": contract["name"], "columns": columns}, [s["label"] for s in picked]
+    updated = {"name": contract["name"], "columns": columns}
+    if contract.get("cross_rules"):
+        updated["cross_rules"] = [dict(r) for r in contract["cross_rules"]]
+    return updated, [s["label"] for s in picked]
 
 
 def run_check(template_slug, filename, header, rows, contract=None):
@@ -1861,6 +1867,21 @@ def run_check(template_slug, filename, header, rows, contract=None):
                 if c["name"] in present or c["name"] in tpl["must_have"]
             ],
         }
+        # Cross-field rules ride along only when every column they
+        # reference is being checked; a rule about an absent optional
+        # column cannot be judged and the absent column is already
+        # disclosed above.
+        checked = {c["name"] for c in contract["columns"]}
+        rules = [
+            dict(rule)
+            for rule in tpl.get("cross_rules") or []
+            if all(
+                name in checked
+                for name in engine.cross_rule_columns(rule)
+            )
+        ]
+        if rules:
+            contract["cross_rules"] = rules
         keyed = [{mapping[i]: v for i, v in enumerate(r) if i in mapping} for r in rows]
         absent = [c["name"] for c in tpl["columns"] if c["name"] not in present]
         extra = [h for i, h in enumerate(header) if i not in mapping]
@@ -1903,13 +1924,16 @@ def _compact(contract):
     # Keep only set keys so the save form's hidden field stays small.
     # Identity checks, not `in`: a minimum of 0 is a real rule and
     # 0 == False would silently drop it.
-    return {
+    compact = {
         "name": contract["name"],
         "columns": [
             {k: v for k, v in c.items() if v is not None and v is not False}
             for c in contract["columns"]
         ],
     }
+    if contract.get("cross_rules"):
+        compact["cross_rules"] = [dict(r) for r in contract["cross_rules"]]
+    return compact
 
 
 def _limit(value, col_type):
@@ -1924,6 +1948,44 @@ def _limit(value, col_type):
             return None
         return value
     return None
+
+
+_CROSS_RULE_KEYS = {
+    "date_order": ("kind", "left", "right"),
+    "compare": ("kind", "left", "op", "right", "tolerance"),
+    "product": (
+        "kind", "left", "right", "result",
+        "tolerance", "relative_tolerance",
+    ),
+    "required_if": ("kind", "when_column", "when_value", "column"),
+}
+
+
+def sanitize_cross_rules(raw_rules, column_names):
+    """Whitelisted cross-field rules referencing kept columns only.
+
+    Rules with an unknown kind, unknown columns, or nonsense values
+    are dropped, matching how untrusted columns are handled; the
+    surviving rules still go through engine.validate_contract with
+    the rest of the contract.
+    """
+    if not isinstance(raw_rules, list):
+        return []
+    rules = []
+    for raw in raw_rules[:engine.MAX_CROSS_RULES]:
+        if not isinstance(raw, dict):
+            continue
+        keys = _CROSS_RULE_KEYS.get(raw.get("kind"))
+        if keys is None:
+            continue
+        rule = {key: raw.get(key) for key in keys if raw.get(key) is not None}
+        if any(
+            name not in column_names
+            for name in engine.cross_rule_columns(rule)
+        ):
+            continue
+        rules.append(rule)
+    return rules
 
 
 def sanitize_contract(raw):
@@ -1975,6 +2037,9 @@ def sanitize_contract(raw):
         "name": str(raw.get("name") or "").strip()[:engine.MAX_NAME] or "Checked file",
         "columns": columns,
     }
+    rules = sanitize_cross_rules(raw.get("cross_rules"), seen)
+    if rules:
+        contract["cross_rules"] = rules
     try:
         engine.validate_contract(contract, name=contract["name"], check_patterns=True)
     except ValueError:
@@ -2419,7 +2484,10 @@ def public_base():
 
 @bp.app_context_processor
 def _public_base_context():
-    return {"public_base": public_base}
+    return {
+        "public_base": public_base,
+        "describe_cross_rule": engine.describe_cross_rule,
+    }
 
 
 def _public_urls():

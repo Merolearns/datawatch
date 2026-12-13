@@ -1,11 +1,14 @@
 """Plain-language diff between two contract versions.
 
-Compares column rules only: columns added or removed, and per-column
-rule changes (type, required, unique, min, max, pattern, allowed
-values, header aliases, date format, severity). No cell data is
-involved; contracts never
-contain any.
+Compares columns added or removed, per-column rule changes (type,
+required, unique, min, max, pattern, allowed values, header
+aliases, date format, severity), and cross-field rules added or
+removed. No cell data is involved; contracts never contain any.
 """
+
+import json
+
+import engine
 
 _RULE_LABELS = (
     ("type", "Type"),
@@ -58,8 +61,11 @@ def contract_diff(previous, current):
 
     Returns {"added": [names], "removed": [names],
     "changed": [{"column": name, "changes": ["Type: string to integer",
-    ...]}]}. A column rename reads as one removal plus one addition,
-    which is exactly how validation treats it.
+    ...]}], "cross_rules_added": [plain descriptions],
+    "cross_rules_removed": [...]}. A column rename reads as one
+    removal plus one addition, which is exactly how validation
+    treats it. A changed cross-field rule reads as one removal plus
+    one addition.
     """
     before = _columns(previous)
     after = _columns(current)
@@ -77,4 +83,28 @@ def contract_diff(previous, current):
                 changes.append(f"{label}: {_show(old)} to {_show(new)}")
         if changes:
             changed.append({"column": name, "changes": changes})
-    return {"added": added, "removed": removed, "changed": changed}
+    def rule_set(contract):
+        rules = {}
+        for rule in (contract or {}).get("cross_rules") or []:
+            if isinstance(rule, dict):
+                marker = json.dumps(rule, sort_keys=True, default=str)
+                rules[marker] = engine.describe_cross_rule(rule)
+        return rules
+
+    before_rules = rule_set(previous)
+    after_rules = rule_set(current)
+    return {
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "cross_rules_added": [
+            after_rules[marker]
+            for marker in after_rules
+            if marker not in before_rules
+        ],
+        "cross_rules_removed": [
+            before_rules[marker]
+            for marker in before_rules
+            if marker not in after_rules
+        ],
+    }

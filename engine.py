@@ -10,7 +10,7 @@ import time
 import zipfile
 from collections import Counter
 from contextlib import contextmanager
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from functools import wraps
 
 import redos
@@ -80,6 +80,17 @@ DATE_FORMATS = frozenset(("iso", "mdy", "dmy"))
 # ambiguous (alias conflicts) stay errors regardless of column severity.
 SEVERITIES = frozenset(("error", "warning"))
 WARNING_SCORE_WEIGHT = 0.25
+
+# Cross-field rules: contract-level checks between columns of one row
+# (due date on or after issue date, clicks not over impressions,
+# quantity times price equals line total, a column required when
+# another holds a value). A small fixed set, no expression language.
+# They live under the contract's "cross_rules" key, omitted when empty
+# so rule-free contracts keep their exact shape.
+MAX_CROSS_RULES = 20
+CROSS_RULE_KINDS = frozenset(("date_order", "compare", "product", "required_if"))
+COMPARE_OPS = frozenset(("lte", "gte", "eq"))
+MAX_TOLERANCE = 1_000_000_000
 
 # Shared by authenticated runs and the checker. Never wait while holding a
 # request or scheduler thread. Two admitted jobs fit the single worker budget.
@@ -224,6 +235,183 @@ def validate_contract(contract, *, name=None, check_patterns=False):
                     redos.validate_pattern(pattern)
                 except redos.PatternUnsafeError as exc:
                     raise ValueError(f"Pattern for {label!r} is not allowed: {exc}") from exc
+    _validate_cross_rules(contract, columns)
+
+
+def cross_rule_columns(rule):
+    """Column names a cross-field rule references, in reading order."""
+    kind = rule.get("kind") if isinstance(rule, dict) else None
+    if kind in ("date_order", "compare"):
+        return [rule.get("left"), rule.get("right")]
+    if kind == "product":
+        return [rule.get("left"), rule.get("right"), rule.get("result")]
+    if kind == "required_if":
+        return [rule.get("when_column"), rule.get("column")]
+    return []
+
+
+def _validate_tolerance(rule, key, maximum):
+    value = rule.get(key)
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+        or value > maximum
+    ):
+        raise ValueError(
+            f"Cross-field rule {key} must be a number from 0 to {maximum:g}."
+        )
+
+
+def _validate_cross_rules(contract, columns):
+    rules = contract.get("cross_rules")
+    if rules is None:
+        return
+    if not isinstance(rules, list) or len(rules) > MAX_CROSS_RULES:
+        raise ValueError(
+            f"A contract can have up to {MAX_CROSS_RULES} cross-field rules."
+        )
+    types = {
+        column["name"]: column.get("type", "string")
+        for column in columns
+        if isinstance(column, dict) and isinstance(column.get("name"), str)
+    }
+    seen = set()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("Invalid cross-field rule.")
+        kind = rule.get("kind")
+        if kind not in CROSS_RULE_KINDS:
+            raise ValueError(
+                "Cross-field rule kind must be date_order, compare, "
+                "product, or required_if."
+            )
+        names = cross_rule_columns(rule)
+        for name in names:
+            if not isinstance(name, str) or name not in types:
+                raise ValueError(
+                    f"Cross-field rule references unknown column {name!r}."
+                )
+        if kind == "date_order":
+            left, right = names
+            if left == right:
+                raise ValueError(
+                    "A date order rule needs two different columns."
+                )
+            for name in names:
+                if types[name] != "date":
+                    raise ValueError(
+                        f"Date order rule needs date columns; "
+                        f"{name!r} is {types[name]}."
+                    )
+        elif kind == "compare":
+            left, right = names
+            if left == right:
+                raise ValueError(
+                    "A compare rule needs two different columns."
+                )
+            if rule.get("op") not in COMPARE_OPS:
+                raise ValueError(
+                    "Compare rule op must be lte, gte, or eq."
+                )
+            for name in names:
+                if types[name] not in ("integer", "number"):
+                    raise ValueError(
+                        f"Compare rule needs numeric columns; "
+                        f"{name!r} is {types[name]}."
+                    )
+            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
+        elif kind == "product":
+            left, right, result = names
+            if result in (left, right):
+                raise ValueError(
+                    "A product rule result must be a different column "
+                    "from its two factors."
+                )
+            for name in names:
+                if types[name] not in ("integer", "number"):
+                    raise ValueError(
+                        f"Product rule needs numeric columns; "
+                        f"{name!r} is {types[name]}."
+                    )
+            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
+            _validate_tolerance(rule, "relative_tolerance", 1)
+        elif kind == "required_if":
+            when_column, column = names
+            if when_column == column:
+                raise ValueError(
+                    "A required-if rule needs two different columns."
+                )
+            value = rule.get("when_value")
+            if (
+                not isinstance(value, str)
+                or not value
+                or len(value) > MAX_ALLOWED_VALUE
+            ):
+                raise ValueError(
+                    "Required-if rule needs a trigger value of 1 to "
+                    f"{MAX_ALLOWED_VALUE} characters."
+                )
+            allowed = next(
+                (
+                    column.get("allowed")
+                    for column in columns
+                    if isinstance(column, dict)
+                    and column.get("name") == when_column
+                ),
+                None,
+            )
+            if allowed and value not in allowed:
+                raise ValueError(
+                    f"Required-if trigger {value!r} is not one of "
+                    f"{when_column!r}'s allowed values, so the rule "
+                    "could never fire on a clean row."
+                )
+        marker = json.dumps(rule, sort_keys=True, default=str)
+        if marker in seen:
+            raise ValueError("The same cross-field rule is listed twice.")
+        seen.add(marker)
+
+
+def describe_cross_rule(rule):
+    """One cross-field rule in plain words, for pages and diffs."""
+    kind = rule.get("kind")
+    if kind == "date_order":
+        return f"{rule.get('left')} on or before {rule.get('right')}"
+    if kind == "compare":
+        words = {
+            "lte": "at most",
+            "gte": "at least",
+            "eq": "equal to",
+        }.get(rule.get("op"), rule.get("op"))
+        text = f"{rule.get('left')} {words} {rule.get('right')}"
+        if rule.get("tolerance"):
+            text += f" (tolerance {rule['tolerance']:g})"
+        return text
+    if kind == "product":
+        text = (
+            f"{rule.get('left')} x {rule.get('right')} "
+            f"equals {rule.get('result')}"
+        )
+        parts = []
+        if rule.get("tolerance"):
+            parts.append(f"tolerance {rule['tolerance']:g}")
+        if rule.get("relative_tolerance"):
+            parts.append(
+                f"relative tolerance {rule['relative_tolerance']:g}"
+            )
+        if parts:
+            text += f" ({', '.join(parts)})"
+        return text
+    if kind == "required_if":
+        return (
+            f"{rule.get('column')} required when "
+            f"{rule.get('when_column')} is {rule.get('when_value')!r}"
+        )
+    return "cross-field rule"
 
 
 def csv_records(text, delimiter=","):
@@ -1371,6 +1559,192 @@ def _violation(row, column, rule, message, value, severity="error"):
     }
 
 
+def _decimal(value):
+    """Exact decimal for a type-valid numeric cell, or None.
+
+    Decimal arithmetic keeps money products exact (3 x 0.10 is 0.30,
+    not a float approximation), so tolerance means what it says.
+    """
+    try:
+        number = Decimal(value)
+    except (ValueError, ArithmeticError):
+        return None
+    return number if number.is_finite() else None
+
+
+@contextmanager
+def _exact_decimal(*numbers):
+    """Decimal arithmetic at full operand precision.
+
+    The default context rounds at 28 significant digits, which would
+    make a product of large integers quietly inexact. Precision here
+    covers every digit the operands carry (cell caps bound the size).
+    """
+    digits = sum(len(number.as_tuple().digits) for number in numbers)
+    with localcontext() as context:
+        context.prec = max(50, digits + 10)
+        yield
+
+
+def _show_decimal(number):
+    text = format(number.normalize(), "f") if number else "0"
+    return text
+
+
+def _evaluate_cross_rules(rows, contract, resolved, violations):
+    """Run cross-field rules row by row; returns checks actually run.
+
+    A row is judged only when every operand arrived, is non-blank,
+    and passes its own type check. Blank and type-invalid operands
+    already carry their column violation (required or type), so the
+    cross-field rule stays silent instead of double-flagging the same
+    cell; an optional blank simply cannot be judged. Operands that
+    fail range, pattern, or allowed rules are still judged: their
+    values are usable, and the relationship is a separate fact.
+    Required-if is the one exception to the blank rule: a blank
+    target is exactly what it flags, judged whenever the trigger
+    cell is non-blank, by exact string match. A rule whose column
+    is missing from the file is skipped whole: the missing-column
+    violation already says what to fix. Cross-field violations are
+    errors like column violations: they count in the score, the
+    attributed column's stats, and the bad-row split.
+    """
+    rules = contract.get("cross_rules") or []
+    if not rules or not rows:
+        return 0
+    columns = {
+        column["name"]: column
+        for column in contract.get("columns", [])
+        if isinstance(column, dict) and column.get("name")
+    }
+    checks = 0
+    for rule in rules:
+        names = cross_rule_columns(rule)
+        arrived = [resolved.get(name) for name in names]
+        if any(header is None for header in arrived):
+            continue
+        kind = rule["kind"]
+        for row_idx, row in enumerate(rows):
+            row_num = row_idx + 1
+            values = [row.get(header, "") for header in arrived]
+            if kind == "required_if":
+                when_value, target = values
+                if when_value == "":
+                    continue
+                checks += 1
+                if when_value == rule["when_value"] and target == "":
+                    violations.append(
+                        _violation(
+                            row_num,
+                            names[1],
+                            "required_if",
+                            f"{names[1]} is required when "
+                            f"{names[0]} is {rule['when_value']!r}",
+                            target,
+                        )
+                    )
+                continue
+            if any(value == "" for value in values):
+                continue
+            if any(
+                not _type_is_valid(
+                    value,
+                    columns[name].get("type", "string"),
+                    columns[name].get("date_format"),
+                )
+                for name, value in zip(names, values)
+            ):
+                continue
+            checks += 1
+            if kind == "date_order":
+                left, right = (
+                    parse_date(
+                        value, columns[name].get("date_format")
+                    )[0]
+                    for name, value in zip(names, values)
+                )
+                if left > right:
+                    violations.append(
+                        _violation(
+                            row_num,
+                            names[1],
+                            "date_order",
+                            f"{names[1]} {values[1]} is before "
+                            f"{names[0]} {values[0]}",
+                            values[1],
+                        )
+                    )
+            elif kind == "compare":
+                left, right = (_decimal(value) for value in values)
+                if left is None or right is None:
+                    checks -= 1
+                    continue
+                tolerance = Decimal(str(rule.get("tolerance") or 0))
+                op = rule["op"]
+                with _exact_decimal(left, right, tolerance):
+                    failed = (
+                        (op == "lte" and left > right + tolerance)
+                        or (op == "gte" and left < right - tolerance)
+                        or (op == "eq" and abs(left - right) > tolerance)
+                    )
+                if failed:
+                    words = {
+                        "lte": "more than",
+                        "gte": "less than",
+                        "eq": "not equal to",
+                    }[op]
+                    message = (
+                        f"{names[0]} {values[0]} is {words} "
+                        f"{names[1]} {values[1]}"
+                    )
+                    if tolerance:
+                        message += (
+                            f" (tolerance {_show_decimal(tolerance)})"
+                        )
+                    violations.append(
+                        _violation(
+                            row_num, names[0], "compare", message, values[0]
+                        )
+                    )
+            elif kind == "product":
+                left, right, result = (
+                    _decimal(value) for value in values
+                )
+                if left is None or right is None or result is None:
+                    checks -= 1
+                    continue
+                tolerance = Decimal(str(rule.get("tolerance") or 0))
+                relative = Decimal(
+                    str(rule.get("relative_tolerance") or 0)
+                )
+                with _exact_decimal(
+                    left, right, result, tolerance, relative
+                ):
+                    expected = left * right
+                    allowed = tolerance + relative * abs(expected)
+                    failed = abs(result - expected) > allowed
+                if failed:
+                    message = (
+                        f"{names[0]} {values[0]} x {names[1]} "
+                        f"{values[1]} is {_show_decimal(expected)}, "
+                        f"not {names[2]} {values[2]}"
+                    )
+                    if allowed:
+                        message += (
+                            f" (tolerance {_show_decimal(allowed)})"
+                        )
+                    violations.append(
+                        _violation(
+                            row_num,
+                            names[2],
+                            "product",
+                            message,
+                            values[2],
+                        )
+                    )
+    return checks
+
+
 def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict:
     validate_contract(contract)
     header = [key for key in rows[0] if key is not None] if rows else []
@@ -1600,6 +1974,15 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
             "warnings": violations.column_warnings[name],
         }
 
+    errors_before_cross = violations.errors
+    cross_checks = _evaluate_cross_rules(
+        rows, contract, resolved, violations
+    )
+    checks_run += cross_checks
+    for name, stats in column_stats.items():
+        stats["violations"] = violations.columns[name]
+        stats["warnings"] = violations.column_warnings[name]
+
     errors = violations.errors
     warnings = violations.warnings
     total_rows = len(rows)
@@ -1622,6 +2005,10 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         "passed_with_warnings": errors == 0 and warnings > 0,
         "total_rows": total_rows,
         "checks_run": checks_run,
+        # Cross-field share of the denominator, so a score change
+        # after adding rules can be read honestly.
+        "cross_checks_run": cross_checks,
+        "cross_errors": errors - errors_before_cross,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

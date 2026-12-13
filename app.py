@@ -184,11 +184,179 @@ def _parse_contract_form(form):
         "name": form.get("dataset_name", "").strip() or "Untitled dataset",
         "columns": columns,
     }
+    rules, error = _parse_cross_rules_form(form)
+    if error:
+        return None, error
+    if rules:
+        contract["cross_rules"] = rules
     try:
         engine.validate_contract(contract, name=contract["name"], check_patterns=True)
     except ValueError as exc:
         return None, str(exc)
     return contract, None
+
+
+def _parse_cross_rules_form(form):
+    """Cross-field rules from the builder form. Returns (rules, error).
+
+    One form row per rule; blank-kind rows are the spare row and are
+    skipped. Column references and type fit are judged by
+    engine.validate_contract with the rest of the contract, so a rule
+    pointing at a renamed column fails with a plain message.
+    """
+    kinds = form.getlist("rule_kind")
+    if len(kinds) > engine.MAX_CROSS_RULES + 1:
+        return None, (
+            f"A contract can have up to {engine.MAX_CROSS_RULES} "
+            "cross-field rules."
+        )
+    lefts = form.getlist("rule_left")
+    ops = form.getlist("rule_op")
+    rights = form.getlist("rule_right")
+    results = form.getlist("rule_result")
+    tolerances = form.getlist("rule_tolerance")
+    relatives = form.getlist("rule_relative_tolerance")
+    when_values = form.getlist("rule_when_value")
+
+    def field(values, i):
+        return values[i].strip() if i < len(values) else ""
+
+    def tolerance(values, i, label):
+        raw = field(values, i)
+        if not raw:
+            return None, None
+        try:
+            number = float(raw)
+        except ValueError:
+            return None, f"Cross-field rule {label} must be a number."
+        if not math.isfinite(number):
+            return None, f"Cross-field rule {label} must be a finite number."
+        return number, None
+
+    rules = []
+    for i, raw_kind in enumerate(kinds):
+        kind = raw_kind.strip()
+        if not kind:
+            # The spare row has column pickers prefilled, so typed
+            # fields are the signal a rule was started and abandoned.
+            # Never drop it quietly: the owner would believe a rule
+            # exists that does not.
+            if field(tolerances, i) or field(relatives, i) or field(
+                when_values, i
+            ):
+                return None, (
+                    "One cross-field rule row is unfinished: pick its "
+                    "kind, or clear its tolerance and trigger value."
+                )
+            continue
+        if kind not in engine.CROSS_RULE_KINDS:
+            return None, "Pick a cross-field rule kind from the list."
+        left = field(lefts, i)
+        right = field(rights, i)
+        if kind == "date_order":
+            rule = {"kind": kind, "left": left, "right": right}
+        elif kind == "compare":
+            rule = {
+                "kind": kind,
+                "left": left,
+                "op": field(ops, i),
+                "right": right,
+            }
+            value, error = tolerance(tolerances, i, "tolerance")
+            if error:
+                return None, error
+            if value is not None:
+                rule["tolerance"] = value
+        elif kind == "product":
+            rule = {
+                "kind": kind,
+                "left": left,
+                "right": right,
+                "result": field(results, i),
+            }
+            value, error = tolerance(tolerances, i, "tolerance")
+            if error:
+                return None, error
+            if value is not None:
+                rule["tolerance"] = value
+            value, error = tolerance(
+                relatives, i, "relative tolerance"
+            )
+            if error:
+                return None, error
+            if value is not None:
+                rule["relative_tolerance"] = value
+        else:  # required_if
+            rule = {
+                "kind": kind,
+                "when_column": left,
+                "when_value": field(when_values, i),
+                "column": right,
+            }
+        rules.append(rule)
+    return rules, None
+
+
+def _rule_rows(rules):
+    """Normalize contract cross-field rules to builder row shape."""
+    rows = []
+    for rule in rules or []:
+        if not isinstance(rule, dict):
+            continue
+        rows.append(
+            {
+                "kind": rule.get("kind") or "",
+                "left": rule.get("left") or rule.get("when_column") or "",
+                "op": rule.get("op") or "lte",
+                "right": rule.get("right") or rule.get("column") or "",
+                "result": rule.get("result") or "",
+                "tolerance": (
+                    rule["tolerance"]
+                    if rule.get("tolerance") is not None
+                    else ""
+                ),
+                "relative_tolerance": (
+                    rule["relative_tolerance"]
+                    if rule.get("relative_tolerance") is not None
+                    else ""
+                ),
+                "when_value": rule.get("when_value") or "",
+            }
+        )
+    return rows
+
+
+def _builder_rule_prefill(form):
+    """Rebuild cross-field rule rows from a rejected form."""
+    kinds = form.getlist("rule_kind")[:engine.MAX_CROSS_RULES + 1]
+    lefts = form.getlist("rule_left")
+    ops = form.getlist("rule_op")
+    rights = form.getlist("rule_right")
+    results = form.getlist("rule_result")
+    tolerances = form.getlist("rule_tolerance")
+    relatives = form.getlist("rule_relative_tolerance")
+    when_values = form.getlist("rule_when_value")
+
+    def field(values, i, limit=engine.MAX_COLUMN_NAME):
+        return values[i][:limit] if i < len(values) else ""
+
+    rows = []
+    for i, kind in enumerate(kinds):
+        if kind not in engine.CROSS_RULE_KINDS:
+            continue
+        rows.append(
+            {
+                "kind": kind,
+                "left": field(lefts, i),
+                "op": ops[i] if i < len(ops) and ops[i] in engine.COMPARE_OPS else "lte",
+                "right": field(rights, i),
+                "result": field(results, i),
+                "tolerance": field(tolerances, i, engine.MAX_LIMIT),
+                "relative_tolerance": field(relatives, i, engine.MAX_LIMIT),
+                "when_value": field(when_values, i, engine.MAX_ALLOWED_VALUE),
+            }
+        )
+    return rows
 
 
 
@@ -250,6 +418,21 @@ def _parse_contract_import(text):
         payload.get("name") or contract_in.get("name")
     ) or "Imported contract"
     contract = {"name": name, "columns": columns}
+    raw_rules = contract_in.get("cross_rules")
+    rules = checker.sanitize_cross_rules(
+        raw_rules,
+        {column["name"] for column in columns},
+    )
+    if raw_rules is not None and (
+        not isinstance(raw_rules, list) or len(rules) != len(raw_rules)
+    ):
+        return None, (
+            "Some cross-field rules could not be imported: check the "
+            f"rule kinds, columns, and the {engine.MAX_CROSS_RULES}-rule "
+            "limit."
+        )
+    if rules:
+        contract["cross_rules"] = rules
     try:
         engine.validate_contract(contract, name=name, check_patterns=True)
     except ValueError as exc:
@@ -799,7 +982,10 @@ def create_app(db_path=None):
 
     @app.context_processor
     def _static_context():
-        return {"static_url": static_url}
+        return {
+            "static_url": static_url,
+            "describe_cross_rule": engine.describe_cross_rule,
+        }
 
     # Edge behavior first, so the HTTPS redirect runs before CSRF body
     # parsing and security headers wrap every response. See edge.py.
@@ -1016,6 +1202,11 @@ def create_app(db_path=None):
                 if isinstance(column, dict)
             ],
         }
+        if dataset["contract"].get("cross_rules"):
+            contract["cross_rules"] = checker.sanitize_cross_rules(
+                dataset["contract"]["cross_rules"],
+                {column["name"] for column in contract["columns"]},
+            )
         payload = {
             "format": CONTRACT_EXPORT_FORMAT,
             "version": 1,
@@ -1236,6 +1427,7 @@ def create_app(db_path=None):
     def _render_dataset_new(
         error=None,
         prefill=None,
+        prefill_rules=None,
         dataset_name="orders",
         draft=None,
         contract_origin="manual",
@@ -1252,6 +1444,7 @@ def create_app(db_path=None):
             "dataset_new.html",
             error=error,
             prefill=prefill or ORDERS_CONTRACT["columns"],
+            prefill_rules=_rule_rows(prefill_rules),
             dataset_name=dataset_name,
             draft=draft,
             contract_origin=contract_origin,
@@ -1386,6 +1579,7 @@ def create_app(db_path=None):
                     )
                 return _render_dataset_new(
                     prefill=contract["columns"],
+                    prefill_rules=contract.get("cross_rules"),
                     dataset_name=contract["name"],
                     contract_origin="example",
                     example_slug=example_slug,
@@ -1475,6 +1669,7 @@ def create_app(db_path=None):
             return _render_dataset_new(
                 error=error,
                 prefill=_builder_prefill(request.form),
+                prefill_rules=_builder_rule_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -1486,6 +1681,7 @@ def create_app(db_path=None):
             return _render_dataset_new(
                 error="A dataset needs at least one column.",
                 prefill=_builder_prefill(request.form),
+                prefill_rules=_builder_rule_prefill(request.form),
                 dataset_name=dataset_name,
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -1501,6 +1697,7 @@ def create_app(db_path=None):
             return _render_dataset_new(
                 error=str(exc),
                 prefill=contract["columns"],
+                prefill_rules=contract.get("cross_rules"),
                 dataset_name=contract["name"],
                 contract_origin=contract_origin,
                 template_slug=template_slug,
@@ -1920,7 +2117,9 @@ def create_app(db_path=None):
         return jsonify(runs)
 
     trust.register_routes(app, db_path, login_required, _parse_contract_form,
-                          _render_dataset, LoginRateLimiter())
+                          _render_dataset, LoginRateLimiter(),
+                          rule_rows=_rule_rows,
+                          builder_rule_prefill=_builder_rule_prefill)
 
     # Scheduled monitoring runs while the server is running. One thread per
     # app, started once; skipped entirely when DATAWATCH_NO_SCHEDULER=1

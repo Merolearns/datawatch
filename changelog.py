@@ -19,6 +19,14 @@ ENTRIES = [
             "an error in the score. A new value that breaks a "
             "warning allowed list can be accepted from the dataset "
             "page in one click.",
+            "Cross-field rules: a contract can now check columns "
+            "against each other on the same row, such as due date on "
+            "or after issue date, clicks not over impressions, "
+            "quantity x price equals the line total, or a column "
+            "required when another holds a value. Rules are edited "
+            "in the contract builder and ride in contract export, "
+            "import, version diffs, and clones. The invoice register "
+            "and ad spend examples carry one each.",
             "Real-world client files just work: UTF-16 and "
             "Windows-1252 encodings, semicolon, tab, and pipe "
             "delimiters, and European decimal commas in semicolon "
