@@ -145,6 +145,9 @@
               {% if ds.last_warnings %}
                 <span class="badge" title="The latest run passed with warning-severity violations; warnings never fail a delivery">{{ ds.last_warnings }} warning{{ 's' if ds.last_warnings != 1 }}</span>
               {% endif %}
+              {% if ds.last_acknowledged_warnings %}
+                <span class="badge" title="Acknowledged warnings on the latest run are excluded from the warning count and the score">{{ ds.last_acknowledged_warnings }} acknowledged</span>
+              {% endif %}
               {% if ds.last_duplicate_of_run_id %}
                 <span class="badge" title="The latest delivery has exactly the same content as the previous delivery">Duplicate delivery</span>
               {% endif %}

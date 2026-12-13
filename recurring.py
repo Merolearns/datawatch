@@ -526,6 +526,7 @@ def _ingest_response(dataset_id, run_id, result, previous=None):
         "passed": result["summary"]["errors"] == 0,
         "errors": result["summary"]["errors"],
         "warnings": result["summary"]["warnings"],
+        "acknowledged_warnings": result.get("acknowledged_warnings", 0),
         "total_rows": result["total_rows"],
         "checks_run": result["checks_run"],
         "violations_summary": result["violations_summary"],
@@ -832,6 +833,13 @@ def share_page(token):
         ((group["column"] or "", group["rule"]), group["count"])
         for group in run["violations_summary"]
         if group.get("severity") == "warning"
+        and not group.get("acknowledged")
+    ]
+    grouped_acknowledged = [
+        ((group["column"] or "", group["rule"]), group["count"])
+        for group in run["violations_summary"]
+        if group.get("severity") == "warning"
+        and group.get("acknowledged")
     ]
     share_violations = run["violations"][:SHARE_VIOLATION_LIMIT]
     previous = store.previous_run_summary(_db(), run["dataset_id"], run["id"])
@@ -845,11 +853,19 @@ def share_page(token):
             dataset_name=dataset["name"] if dataset else "Dataset",
             grouped_errors=grouped_errors,
             grouped_warnings=grouped_warnings,
+            grouped_acknowledged=grouped_acknowledged,
             violations=[
                 v for v in share_violations if v.get("severity") != "warning"
             ],
             warning_violations=[
-                v for v in share_violations if v.get("severity") == "warning"
+                v for v in share_violations
+                if v.get("severity") == "warning"
+                and not v.get("acknowledged")
+            ],
+            acknowledged_violations=[
+                v for v in share_violations
+                if v.get("severity") == "warning"
+                and v.get("acknowledged")
             ],
             limit=SHARE_VIOLATION_LIMIT,
             has_source=store.run_has_source_text(_db(), run["id"]),
@@ -897,7 +913,9 @@ def share_download(token, kind):
     if run is None:
         return _unavailable(invalid_token=True)
     if kind == "violations":
-        rows = [["row", "column", "rule", "severity", "value"]]
+        rows = [[
+            "row", "column", "rule", "severity", "value", "acknowledged",
+        ]]
         rows += [
             [
                 v["row"] if v["row"] is not None else "",
@@ -905,11 +923,15 @@ def share_download(token, kind):
                 v["rule"],
                 v["severity"],
                 v["value"] if v["value"] is not None else "",
+                "yes" if v.get("acknowledged") else "",
             ]
             for v in run["violations"]
         ]
         if run["violations_truncated"]:
-            rows.append(["", "", "truncated", "", engine.truncation_notice(run)])
+            rows.append([
+                "", "", "truncated", "",
+                engine.truncation_notice(run), "",
+            ])
         return _csv_download(rows, f"run-{run['id']}-violations.csv")
     text = store.get_run_source_text(_db(), run["id"])
     if text is None:

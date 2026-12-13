@@ -21,6 +21,15 @@ ENTRIES = [
             "SKU per location. Whole-file problems fail the delivery "
             "without blaming any single row, and sums say how many "
             "blank or invalid cells they skipped.",
+            "Per-rule severity and warning acknowledge: one rule on a "
+            "column can be warning while the rest stay error (or the "
+            "reverse), cross-field rules have their own severity, and "
+            "a known warning can be acknowledged from the dataset "
+            "page for the next delivery, 30 days, or until the "
+            "contract changes. Acknowledged warnings stay listed and "
+            "marked, weigh zero in the score, and stay out of warning "
+            "counts, badges, digest totals, and alerts, with the "
+            "excluded count always shown.",
             "Warning severity: set a contract column to warning and "
             "its rule breaks are reported and counted separately "
             "without failing the delivery or paging you. The verdict "

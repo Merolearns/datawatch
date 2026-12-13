@@ -201,8 +201,45 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             and previous["content_hash"] == content_hash
         ):
             duplicate_of_run_id = previous["id"]
+    # Warning acknowledgements in force for this contract version:
+    # acknowledged warnings stay listed, marked, but weigh zero and
+    # stay out of the warnings count alerts and badges read.
+    acknowledgements = store.active_warning_acknowledgements(
+        db_path, dataset["id"], version_id
+    )
+    claimed_ack_ids = []
+    if source in ("manual", "api", "url"):
+        # Claim next-delivery acknowledgements atomically before
+        # validating, so two concurrent deliveries cannot both
+        # spend the same one. Scheduled re-checks apply them
+        # without claiming. The snapshot is taken here, at
+        # validation time, under the pinned contract version;
+        # later creation, revocation, or expiry never rewrites
+        # this run.
+        claimed_ack_ids = store.claim_next_delivery_acknowledgements(
+            db_path,
+            [
+                ack["id"]
+                for ack in acknowledgements
+                if ack["scope"] == "next_delivery"
+            ],
+        )
+        acknowledgements = [
+            ack
+            for ack in acknowledgements
+            if ack["scope"] != "next_delivery"
+            or ack["id"] in claimed_ack_ids
+        ]
     try:
-        result = engine.validate(rows, dataset["contract"])
+        result = engine.validate(
+            rows,
+            dataset["contract"],
+            acknowledged=store.warning_acknowledgement_matcher(
+                acknowledgements
+            )
+            if acknowledgements
+            else None,
+        )
     except redos.PatternUnsafeError as exc:
         # Block only when this snapshot is still the current contract.
         store.set_pattern_blocked(
@@ -230,6 +267,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             ],
             "column_stats": {},
             "summary": {"errors": 1, "warnings": 0},
+            "acknowledged_warnings": 0,
         }
         result.update(engine.violation_metadata(result))
         result["column_sources"] = {}
@@ -243,6 +281,10 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
             duplicate_of_run_id=duplicate_of_run_id,
         )
         store.set_last_csv(db_path, dataset["id"], text, filename)
+        if claimed_ack_ids:
+            store.consume_next_delivery_acknowledgements(
+                db_path, claimed_ack_ids, run_id
+            )
         _purge_run_sources(db_path, dataset["user_id"])
         evaluate_alerts(db_path, dataset, result, run_id)
         return run_id, result
@@ -257,6 +299,10 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
         duplicate_of_run_id=duplicate_of_run_id,
     )
     store.set_last_csv(db_path, dataset["id"], text, filename)
+    if claimed_ack_ids:
+        store.consume_next_delivery_acknowledgements(
+            db_path, claimed_ack_ids, run_id
+        )
     if result["passed"]:
         # Unblock only when this snapshot is still the current contract:
         # a fresh passing run is the unblock path (Nov 15 EDIT decision).

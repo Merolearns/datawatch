@@ -169,6 +169,18 @@ def init_db(db_path) -> None:
         # Warning-severity alert threshold: NULL means warnings never
         # alert, which is the default for every existing dataset.
         _add_column_if_missing(conn, "alert_rules", "warnings_above", "INTEGER")
+        # Acknowledged warnings are excluded from runs.warnings (the
+        # count badges, alerts, and digest read) and disclosed in
+        # their own column; violations carry the per-row mark.
+        _add_column_if_missing(
+            conn, "runs", "acknowledged_warnings",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _add_column_if_missing(
+            conn, "violations", "acknowledged",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _init_warning_acknowledgements(conn)
         _add_column_if_missing(conn, "runs", "source", "TEXT NOT NULL DEFAULT 'manual'")
         _add_column_if_missing(conn, "datasets", "last_csv_text", "TEXT")
         _add_column_if_missing(conn, "datasets", "last_filename", "TEXT")
@@ -716,6 +728,10 @@ def dataset_health(db_path, user_id):
                 (SELECT r3w.warnings FROM runs r3w WHERE r3w.dataset_id = d.id
                  ORDER BY r3w.created_at DESC, r3w.id DESC LIMIT 1)
                     AS last_warnings,
+                (SELECT r3a.acknowledged_warnings FROM runs r3a
+                 WHERE r3a.dataset_id = d.id
+                 ORDER BY r3a.created_at DESC, r3a.id DESC LIMIT 1)
+                    AS last_acknowledged_warnings,
                 (SELECT MAX(r4.created_at) FROM runs r4
                  WHERE r4.dataset_id = d.id) AS last_run_at,
                 (SELECT MAX(r5.created_at) FROM runs r5
@@ -844,6 +860,7 @@ def save_run(
     summary = result.get("summary", {})
     errors = summary.get("errors", 0)
     warnings = summary.get("warnings", 0)
+    acknowledged_warnings = result.get("acknowledged_warnings", 0)
     metadata = engine.violation_metadata(result)
     if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
         metadata["violations_truncated"] = True
@@ -862,8 +879,8 @@ def save_run(
         cur = conn.execute(
             """
             INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dataset_id,
@@ -871,6 +888,7 @@ def save_run(
                 result["score"],
                 errors,
                 warnings,
+                acknowledged_warnings,
                 result["total_rows"],
                 result["checks_run"],
                 json.dumps(result["column_stats"]),
@@ -894,8 +912,8 @@ def save_run(
             conn.execute(
                 """
                 INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (run_id, row_no, column_name, rule, severity, message, value, acknowledged)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -905,6 +923,7 @@ def save_run(
                     v["severity"],
                     engine.shorten(v["message"]),
                     engine.shorten(v.get("value")),
+                    1 if v.get("acknowledged") else 0,
                 ),
             )
 
@@ -923,7 +942,8 @@ def list_runs(db_path, dataset_id, limit=20):
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT r.id, r.filename, r.score, r.errors, r.warnings, r.total_rows,
+            SELECT r.id, r.filename, r.score, r.errors, r.warnings,
+                   r.acknowledged_warnings, r.total_rows,
                    r.created_at, r.contract_version_id, r.duplicate_of_run_id,
                    v.version_no AS contract_version_no
             FROM runs r
@@ -942,6 +962,7 @@ def get_run(db_path, run_id):
         row = conn.execute(
             """
             SELECT r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,
+                   r.acknowledged_warnings,
                    r.total_rows, r.checks_run, r.column_stats_json, r.profile_json,
                    r.source, r.created_at, r.contract_version_id, r.violation_metadata_json,
                    r.content_hash, r.duplicate_of_run_id, r.column_sources_json, r.source_info,
@@ -964,7 +985,7 @@ def get_run(db_path, run_id):
 
         vrows = conn.execute(
             """
-            SELECT row_no AS row, column_name AS column, rule, severity, message, value
+            SELECT row_no AS row, column_name AS column, rule, severity, message, value, acknowledged
             FROM violations
             WHERE run_id = ?
             ORDER BY id ASC
@@ -972,7 +993,12 @@ def get_run(db_path, run_id):
             """,
             (run_id, engine.MAX_VIOLATIONS),
         ).fetchall()
-        result["violations"] = [dict(v) for v in vrows]
+        result["violations"] = []
+        for v in vrows:
+            violation = dict(v)
+            if violation.pop("acknowledged", 0):
+                violation["acknowledged"] = True
+            result["violations"].append(violation)
         metadata = result.pop("violation_metadata_json")
         if metadata:
             result.update(json.loads(metadata))
@@ -985,14 +1011,21 @@ def get_run(db_path, run_id):
             ).fetchone()[0]
             grouped = conn.execute(
                 """
-                SELECT column_name AS column, rule, severity,
+                SELECT column_name AS column, rule, severity, acknowledged,
                        COUNT(*) AS count
                 FROM violations WHERE run_id = ?
-                GROUP BY column_name, rule, severity
+                GROUP BY column_name, rule, severity, acknowledged
                 ORDER BY count DESC, column_name, rule, severity
                 """,
                 (run_id,),
             ).fetchall()
+            grouped = [
+                {
+                    **{k: g[k] for k in ("column", "rule", "severity", "count")},
+                    **({"acknowledged": True} if g["acknowledged"] else {}),
+                }
+                for g in grouped
+            ]
             bad_rows = conn.execute(
                 """
                 SELECT DISTINCT row_no FROM violations
@@ -1006,7 +1039,16 @@ def get_run(db_path, run_id):
                 """
                 SELECT DISTINCT row_no FROM violations
                 WHERE run_id = ? AND row_no IS NOT NULL
-                  AND severity = 'warning'
+                  AND severity = 'warning' AND acknowledged = 0
+                ORDER BY row_no LIMIT ?
+                """,
+                (run_id, engine.MAX_ROWS + 1),
+            ).fetchall()
+            acknowledged_rows = conn.execute(
+                """
+                SELECT DISTINCT row_no FROM violations
+                WHERE run_id = ? AND row_no IS NOT NULL
+                  AND severity = 'warning' AND acknowledged = 1
                 ORDER BY row_no LIMIT ?
                 """,
                 (run_id, engine.MAX_ROWS + 1),
@@ -1014,9 +1056,12 @@ def get_run(db_path, run_id):
             result.update({
                 "violations_total": total,
                 "violations_truncated": total > len(result["violations"]),
-                "violations_summary": [dict(group) for group in grouped],
+                "violations_summary": grouped,
                 "bad_rows": [row[0] for row in bad_rows],
                 "warning_rows": [row[0] for row in warning_rows],
+                "acknowledged_warning_rows": [
+                    row[0] for row in acknowledged_rows
+                ],
             })
         return result
 
@@ -1025,7 +1070,8 @@ def latest_runs(db_path, user_id, limit=10):
         rows = conn.execute(
             """
             SELECT r.id, r.dataset_id, d.name AS dataset_name, r.filename,
-                   r.score, r.errors, r.warnings, r.total_rows, r.created_at
+                   r.score, r.errors, r.warnings, r.acknowledged_warnings,
+                   r.total_rows, r.created_at
             FROM runs r
             JOIN datasets d ON d.id = r.dataset_id
             WHERE d.user_id = ?
@@ -1235,6 +1281,9 @@ def digest_rows(db_path, user_id, since_iso):
                 (SELECT COALESCE(SUM(r.warnings), 0) FROM runs r
                  WHERE {delivery})
                     AS warnings_total,
+                (SELECT COALESCE(SUM(r.acknowledged_warnings), 0)
+                 FROM runs r WHERE {delivery})
+                    AS acknowledged_warnings_total,
                 (SELECT COUNT(*) FROM alerts a
                  WHERE a.dataset_id = d.id AND a.created_at > ?)
                     AS alerts_fired,
@@ -1247,7 +1296,7 @@ def digest_rows(db_path, user_id, since_iso):
             FROM datasets d
             WHERE d.user_id = ?
             """,
-            (since_iso,) * 8 + (user_id,),
+            (since_iso,) * 9 + (user_id,),
         ).fetchall()
         result = []
         for row in rows:
@@ -1466,7 +1515,9 @@ def warning_allowed_suggestions(db_path, dataset_id, contract, limit=20):
     suggestions = []
     for row in rows:
         column = columns.get(row["column"])
-        if column is None or column.get("severity") != "warning":
+        if column is None or engine.column_rule_severity(
+            column, "allowed"
+        ) != "warning":
             continue
         if row["value"] in (column.get("allowed") or []):
             continue
@@ -1486,7 +1537,7 @@ def warning_allowed_suggestions(db_path, dataset_id, contract, limit=20):
 def add_allowed_value(
     db_path, dataset_id, user_id, column_name, value, run_id=None
 ):
-    """Add one value to a warning-severity column's allowed list.
+    """Add one value to an allowed list whose rule is warning severity.
 
     Saves a new immutable contract version and an audit entry, like a
     contract edit. Returns (new_version_no, None) on success or
@@ -1511,10 +1562,11 @@ def add_allowed_value(
                 break
         if target is None:
             return None, "That column is not in the current contract."
-        if target.get("severity") != "warning":
+        if engine.column_rule_severity(target, "allowed") != "warning":
             return None, (
-                "One-click add is only for warning-severity columns. "
-                "Edit the contract to change an error column."
+                "One-click add is only for warning-severity "
+                "allowed-values rules. Edit the contract to change "
+                "an error rule."
             )
         allowed = target.get("allowed")
         if not allowed:
@@ -1578,6 +1630,444 @@ def add_allowed_value(
             allowed_count=len(target["allowed"]),
         )
         return new_no, None
+
+# --- Warning acknowledgements -------------------------------------------
+#
+# The owner can acknowledge a warning group (column, rule, and
+# optionally one exact value) so a known, accepted warning stops
+# nagging: acknowledged warnings stay listed on run and share pages,
+# marked acknowledged, but weigh zero in the score and stay out of
+# the warnings count that drives badges, digest totals, and warning
+# alerts. Every exclusion is disclosed with its own count.
+#
+# An acknowledgement is bound to the contract version it was made
+# under: any contract change reactivates the warning, whatever the
+# scope. Scopes: "next_delivery" applies to the next delivery
+# (manual/API/URL run) and is then consumed; "days_30" expires
+# after 30 days; "until_contract_change" lasts until the contract
+# changes or the owner revokes it. Audit metadata carries ids,
+# scope, and booleans only, never the value or the note.
+
+ACK_SCOPES = ("next_delivery", "days_30", "until_contract_change")
+MAX_ACTIVE_ACKNOWLEDGEMENTS = 100
+MAX_ACK_NOTE = 500
+_ACK_RULE_TO_SEVERITY_KIND = {
+    "required": "required",
+    "type": "type",
+    "range": "range",
+    "pattern": "pattern",
+    "allowed": "allowed",
+    "unique": "unique",
+    "missing_column": "missing",
+}
+
+
+def _init_warning_acknowledgements(conn) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS warning_acknowledgements (
+            id INTEGER PRIMARY KEY,
+            dataset_id INTEGER NOT NULL,
+            contract_version_id INTEGER,
+            column_name TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            value TEXT,
+            note TEXT,
+            scope TEXT NOT NULL,
+            expires_at TEXT,
+            consumed_at TEXT,
+            consumed_run_id INTEGER,
+            revoked_at TEXT,
+            created_by_user_id INTEGER,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_warning_acks_dataset
+            ON warning_acknowledgements (dataset_id, id);
+        """
+    )
+
+
+def _ack_status(row, current_version_id, now_iso):
+    if row["revoked_at"]:
+        return "revoked"
+    if row["consumed_at"]:
+        return "used"
+    if row["contract_version_id"] != current_version_id:
+        return "contract changed"
+    if row["expires_at"] and row["expires_at"] <= now_iso:
+        return "expired"
+    return "active"
+
+
+def _ack_is_active(row, current_version_id, now_iso):
+    return _ack_status(row, current_version_id, now_iso) == "active"
+
+
+def _cross_rule_attributed_columns(rule):
+    """Columns a rule's violations can be attributed to. Whole-file
+    row-count rules attribute to no column (stored as empty). A
+    sum-to-total-column rule attributes its blank/disagreeing total
+    violations to the total column, the rest to the summed column."""
+    kind = rule.get("kind")
+    if kind == "date_order":
+        return {rule.get("right")}
+    if kind == "compare":
+        return {rule.get("left")}
+    if kind == "product":
+        return {rule.get("result")}
+    if kind in ("required_if", "total_band", "group_unique"):
+        return {rule.get("column")}
+    if kind == "balance":
+        return {rule.get("left")}
+    if kind == "sum_equals":
+        columns = {rule.get("column")}
+        if rule.get("expected_column"):
+            columns.add(rule["expected_column"])
+        return columns
+    if kind == "row_count_band":
+        return {""}
+    return set()
+
+
+def _warning_group_is_acknowledgeable(contract, column_name, rule):
+    """True when (column, rule) can produce warnings under the
+    current contract: a column rule whose effective severity is
+    warning, or a warning cross-field rule attributed to the column.
+    Errors cannot be acknowledged; fix the contract or the file."""
+    if rule in engine.CROSS_RULE_KINDS:
+        return any(
+            isinstance(cross, dict)
+            and cross.get("kind") == rule
+            and cross.get("severity") == "warning"
+            and column_name in _cross_rule_attributed_columns(cross)
+            for cross in contract.get("cross_rules") or []
+        )
+    kind = _ACK_RULE_TO_SEVERITY_KIND.get(rule)
+    if kind is None:
+        return False
+    for column in contract.get("columns", []):
+        if isinstance(column, dict) and column.get("name") == column_name:
+            return engine.column_rule_severity(column, kind) == "warning"
+    return False
+
+
+def create_warning_acknowledgement(
+    db_path, dataset_id, user_id, column_name, rule, value=None,
+    note=None, scope="until_contract_change", run_id=None, now=None,
+):
+    """Acknowledge one warning group. value None acknowledges every
+    value for the column and rule; a string acknowledges only that
+    exact value. Returns (ack_id, None) or (None, plain_error)."""
+    if scope not in ACK_SCOPES:
+        return None, "Pick how long the acknowledgement lasts."
+    if not isinstance(column_name, str) or (
+        not column_name and rule != "row_count_band"
+    ):
+        return None, "That warning group is not in the current contract."
+    if value is not None and (
+        not isinstance(value, str) or len(value) > 1000
+    ):
+        return None, "That warning value cannot be acknowledged."
+    note = (note or "").strip() or None
+    if note is not None and len(note) > MAX_ACK_NOTE:
+        return None, f"Notes can have up to {MAX_ACK_NOTE} characters."
+    now_dt = now or datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    # next_delivery also gets a 30-day backstop: if no delivery
+    # arrives, the acknowledgement lapses instead of applying
+    # unexpectedly months later.
+    expires_at = (
+        (now_dt + timedelta(days=30)).isoformat()
+        if scope in ("days_30", "next_delivery")
+        else None
+    )
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return None, "Dataset not found."
+        contract = json.loads(row["contract_json"])
+        if not _warning_group_is_acknowledgeable(contract, column_name, rule):
+            return None, (
+                "Only warnings can be acknowledged. That column and "
+                "rule do not produce warnings under the current "
+                "contract."
+            )
+        if rule in engine.CROSS_RULE_KINDS and value is not None:
+            # A cross-field failure is a combination of columns; the
+            # attributed column value alone does not identify it, so
+            # cross-field acknowledgements cover the whole rule.
+            return None, (
+                "Cross-field warnings are acknowledged for the whole "
+                "rule, not one value."
+            )
+        # The group must have been observed on the latest run:
+        # pre-acknowledging unseen warnings would let a contract
+        # pass sight unseen.
+        latest = conn.execute(
+            "SELECT id FROM runs WHERE dataset_id = ?"
+            " ORDER BY created_at DESC, id DESC LIMIT 1",
+            (dataset_id,),
+        ).fetchone()
+        if latest is None or (run_id is not None and latest["id"] != run_id):
+            return None, (
+                "A newer run has arrived since this warning list. "
+                "Review the latest run before acknowledging."
+            )
+        observed = conn.execute(
+            "SELECT 1 FROM violations WHERE run_id = ?"
+            " AND (column_name = ?"
+            "      OR (? = '' AND column_name IS NULL))"
+            " AND rule = ?"
+            " AND severity = 'warning'"
+            " AND (? IS NULL OR value = ?) LIMIT 1",
+            (
+                latest["id"], column_name, column_name, rule,
+                value, value,
+            ),
+        ).fetchone()
+        if observed is None:
+            return None, (
+                "That warning was not on the latest run, so it "
+                "cannot be acknowledged yet."
+            )
+        existing = conn.execute(
+            "SELECT * FROM warning_acknowledgements WHERE dataset_id = ?",
+            (dataset_id,),
+        ).fetchall()
+        active = [
+            ack for ack in existing
+            if _ack_is_active(
+                ack, row["current_contract_version_id"], now_iso
+            )
+        ]
+        if len(active) >= MAX_ACTIVE_ACKNOWLEDGEMENTS:
+            return None, (
+                "This dataset already has "
+                f"{MAX_ACTIVE_ACKNOWLEDGEMENTS} active warning "
+                "acknowledgements. Revoke one first."
+            )
+        for ack in active:
+            if ack["column_name"] != column_name or ack["rule"] != rule:
+                continue
+            if ack["value"] == value:
+                return None, "That warning is already acknowledged."
+            if ack["value"] is None or value is None:
+                return None, (
+                    "An overlapping acknowledgement already covers "
+                    "part of that warning group. Revoke it first."
+                )
+        ack_id = conn.execute(
+            "INSERT INTO warning_acknowledgements"
+            " (dataset_id, contract_version_id, column_name, rule,"
+            "  value, note, scope, expires_at, created_by_user_id,"
+            "  created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                dataset_id,
+                row["current_contract_version_id"],
+                column_name,
+                rule,
+                value,
+                note,
+                scope,
+                expires_at,
+                user_id,
+                now_iso,
+            ),
+        ).lastrowid
+        _audit(
+            conn,
+            "warning_acknowledged",
+            "Warning group acknowledged",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+            scope=scope,
+            value_specific=value is not None,
+            has_note=note is not None,
+        )
+        return ack_id, None
+
+
+def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
+    """Newest first, each with a plain status word, or None when the
+    user does not own the dataset."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return None
+        rows = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE dataset_id = ? ORDER BY id DESC LIMIT 100",
+            (dataset_id,),
+        ).fetchall()
+    result = []
+    for ack in rows:
+        entry = dict(ack)
+        entry["status"] = _ack_status(
+            ack, row["current_contract_version_id"], now_iso
+        )
+        entry["active"] = entry["status"] == "active"
+        result.append(entry)
+    return result
+
+
+def revoke_warning_acknowledgement(db_path, ack_id, dataset_id, user_id):
+    """Owner only. Returns True when an active acknowledgement was
+    revoked; the warning counts again from the next run."""
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _owned_dataset(conn, dataset_id, user_id)
+        if row is None:
+            return False
+        cur = conn.execute(
+            "UPDATE warning_acknowledgements SET revoked_at = ?"
+            " WHERE id = ? AND dataset_id = ? AND revoked_at IS NULL"
+            " AND consumed_at IS NULL",
+            (_utc_now(), ack_id, dataset_id),
+        )
+        if cur.rowcount == 0:
+            return False
+        _audit(
+            conn,
+            "warning_acknowledgement_revoked",
+            "Warning acknowledgement revoked",
+            user_id,
+            row["workspace_id"],
+            dataset_id,
+            acknowledgement_id=ack_id,
+        )
+        return True
+
+
+def active_warning_acknowledgements(
+    db_path, dataset_id, contract_version_id, now=None
+):
+    """Acknowledgements in force for a run pinned to this contract
+    version: not revoked, not consumed, not expired, and made under
+    the same contract version (a contract change reactivates)."""
+    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE dataset_id = ? AND revoked_at IS NULL"
+            " AND consumed_at IS NULL ORDER BY id",
+            (dataset_id,),
+        ).fetchall()
+    return [
+        dict(row)
+        for row in rows
+        if _ack_is_active(row, contract_version_id, now_iso)
+    ]
+
+
+def warning_acknowledgement_matcher(acknowledgements):
+    """Engine matcher (column, rule, value) -> bool. A value-specific
+    acknowledgement matches only that exact value; a value-free one
+    matches every value for the column and rule."""
+    groups = {}
+    for ack in acknowledgements:
+        # Whole-file acknowledgements store an empty column; their
+        # violations carry no column at all.
+        column = ack["column_name"] or None
+        groups.setdefault((column, ack["rule"]), []).append(
+            ack["value"]
+        )
+
+    def matches(column, rule, value):
+        values = groups.get((column, rule))
+        if not values:
+            return False
+        return any(ack_value is None or ack_value == value
+                   for ack_value in values)
+
+    return matches
+
+
+def claim_next_delivery_acknowledgements(db_path, ack_ids):
+    """Atomically claim next-delivery acknowledgements for the
+    delivery being validated. Returns the ids this delivery won;
+    a concurrent delivery that loses the claim does not get the
+    benefit. The run id is attached after the run is saved."""
+    claimed = []
+    if not ack_ids:
+        return claimed
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for ack_id in ack_ids:
+            cur = conn.execute(
+                "UPDATE warning_acknowledgements"
+                " SET consumed_at = ?"
+                " WHERE id = ? AND consumed_at IS NULL"
+                " AND revoked_at IS NULL"
+                " AND scope = 'next_delivery'",
+                (_utc_now(), ack_id),
+            )
+            if cur.rowcount:
+                claimed.append(ack_id)
+    return claimed
+
+
+def consume_next_delivery_acknowledgements(db_path, ack_ids, run_id):
+    """Attach the claiming delivery's run id to claimed
+    next-delivery acknowledgements."""
+    if not ack_ids:
+        return
+    with _connect(db_path) as conn:
+        conn.executemany(
+            "UPDATE warning_acknowledgements"
+            " SET consumed_run_id = ?"
+            " WHERE id = ? AND consumed_run_id IS NULL"
+            " AND scope = 'next_delivery'",
+            [(run_id, ack_id) for ack_id in ack_ids],
+        )
+
+
+def latest_warning_groups(db_path, dataset_id, limit=50):
+    """Warning groups on the latest run, for acknowledge forms.
+
+    Grouped by column, rule, exact value, and acknowledged mark from
+    the retained violation list. When the run's list was truncated
+    the groups may be partial; the run row says so and the page
+    discloses it. Returns (run_id, groups, truncated)."""
+    with _connect(db_path) as conn:
+        latest = conn.execute(
+            "SELECT id, violation_metadata_json FROM runs"
+            " WHERE dataset_id = ? ORDER BY created_at DESC, id DESC"
+            " LIMIT 1",
+            (dataset_id,),
+        ).fetchone()
+        if latest is None:
+            return None, [], False
+        rows = conn.execute(
+            """
+            SELECT column_name AS column, rule, value, acknowledged,
+                   COUNT(*) AS count
+            FROM violations
+            WHERE run_id = ? AND severity = 'warning'
+            GROUP BY column_name, rule, value, acknowledged
+            ORDER BY acknowledged, count DESC, column_name, rule, value
+            LIMIT ?
+            """,
+            (latest["id"], limit),
+        ).fetchall()
+    truncated = False
+    if latest["violation_metadata_json"]:
+        truncated = bool(
+            json.loads(latest["violation_metadata_json"]).get(
+                "violations_truncated"
+            )
+        )
+    groups = []
+    for row in rows:
+        group = dict(row)
+        group["acknowledged"] = bool(group["acknowledged"])
+        group["run_id"] = latest["id"]
+        groups.append(group)
+    return latest["id"], groups, truncated
 
 
 def list_contract_versions(db_path, dataset_id, user_id, limit=None):
@@ -1659,6 +2149,7 @@ def _delete_dataset_rows(conn, dataset_id):
         "webhook_deliveries",
         "ingest_idempotency",
         "dataset_tags",
+        "warning_acknowledgements",
     ):
         conn.execute(f"DELETE FROM {table} WHERE dataset_id = ?", (dataset_id,))
     conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
@@ -1855,19 +2346,27 @@ def _run_summary(conn, row):
         ).fetchone()[0]
         grouped = conn.execute(
             """
-            SELECT column_name AS column, rule, COUNT(*) AS count
+            SELECT column_name AS column, rule, severity, acknowledged,
+                   COUNT(*) AS count
             FROM violations WHERE run_id = ?
-            GROUP BY column_name, rule
-            ORDER BY count DESC, column_name, rule
+            GROUP BY column_name, rule, severity, acknowledged
+            ORDER BY count DESC, column_name, rule, severity
             """,
             (summary["id"],),
         ).fetchall()
-        summary["violations_summary"] = [dict(group) for group in grouped]
+        summary["violations_summary"] = [
+            {
+                **{k: g[k] for k in ("column", "rule", "severity", "count")},
+                **({"acknowledged": True} if g["acknowledged"] else {}),
+            }
+            for g in grouped
+        ]
     return summary
 
 
 _SUMMARY_COLUMNS = (
     "r.id, r.dataset_id, r.filename, r.score, r.errors, r.warnings,"
+    " r.acknowledged_warnings,"
     " r.total_rows, r.checks_run, r.source, r.created_at,"
     " r.contract_version_id, r.violation_metadata_json, r.duplicate_of_run_id,"
     " v.version_no AS contract_version_no"
@@ -2086,7 +2585,7 @@ def export_account(db_path, user_id):
                 (dataset_id,),
             ).fetchone()
             rules = conn.execute(
-                "SELECT score_below, errors_above FROM alert_rules WHERE dataset_id = ?",
+                "SELECT score_below, errors_above, warnings_above FROM alert_rules WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()
             settings = conn.execute(
@@ -2103,6 +2602,7 @@ def export_account(db_path, user_id):
                 dict(r)
                 for r in conn.execute(
                     "SELECT r.id, r.filename, r.score, r.errors, r.warnings,"
+                    " r.acknowledged_warnings,"
                     " r.total_rows, r.checks_run, r.source, r.created_at,"
                     " r.duplicate_of_run_id,"
                     " v.version_no AS contract_version_no"
@@ -2151,6 +2651,18 @@ def export_account(db_path, user_id):
                             " FROM webhook_deliveries WHERE dataset_id = ?"
                             " ORDER BY id DESC LIMIT ?",
                             (dataset_id, WEBHOOK_LOG_KEEP_PER_DATASET),
+                        )
+                    ],
+                    "warning_acknowledgements": [
+                        dict(row)
+                        for row in conn.execute(
+                            "SELECT id, column_name, rule, value, note,"
+                            " scope, expires_at, consumed_at,"
+                            " consumed_run_id, revoked_at, created_at"
+                            " FROM warning_acknowledgements"
+                            " WHERE dataset_id = ? ORDER BY id DESC"
+                            " LIMIT 100",
+                            (dataset_id,),
                         )
                     ],
                     "runs": runs,

@@ -33,7 +33,7 @@
 
   <div class="score-banner">
     <span class="{% if run.errors == 0 %}score-good{% else %}score-bad{% endif %}">
-      {{ "%.1f"|format(run.score) }}/100 — {% if run.errors > 0 %}Fail{% elif run.warnings > 0 %}Pass with warnings{% else %}Pass{% endif %}
+      {{ "%.1f"|format(run.score) }}/100 — {% if run.errors > 0 %}Fail{% elif run.warnings > 0 %}Pass with warnings{% elif run.acknowledged_warnings %}Pass, {{ run.acknowledged_warnings }} warning{{ 's' if run.acknowledged_warnings != 1 }} acknowledged{% else %}Pass{% endif %}
     </span>
   </div>
 
@@ -42,6 +42,7 @@
     <span class="stat">Checks: {{ run.checks_run }}</span>
     <span class="stat">Errors: {{ run.errors }}</span>
     <span class="stat">Warnings: {{ run.warnings }}</span>
+    {% if run.acknowledged_warnings %}<span class="stat">Acknowledged warnings: {{ run.acknowledged_warnings }}</span>{% endif %}
   </div>
 
   {% if run.duplicate_of_run_id %}
@@ -148,10 +149,11 @@
   {% endif %}
 
   {% set error_violations = run.violations|selectattr('severity', 'ne', 'warning')|list %}
-  {% set warning_violations = run.violations|selectattr('severity', 'eq', 'warning')|list %}
+  {% set warning_violations = run.violations|selectattr('severity', 'eq', 'warning')|rejectattr('acknowledged')|list %}
+  {% set acknowledged_violations = run.violations|selectattr('acknowledged')|list %}
   <h2>Errors</h2>
   {% if run.errors == 0 %}
-    <p class="muted">No errors.{% if run.warnings == 0 %} This file matches the contract.{% endif %}</p>
+    <p class="muted">No errors.{% if run.warnings == 0 and not run.acknowledged_warnings %} This file matches the contract.{% endif %}</p>
   {% else %}
     <table class="table">
       <caption class="sr-only">Error violations</caption>
@@ -178,14 +180,17 @@
     </table>
   {% endif %}
 
-  {% if run.warnings > 0 %}
+  {% if run.warnings > 0 or run.acknowledged_warnings %}
   <h2>Warnings</h2>
   <p class="muted">
-    Warnings come from warning-severity columns. They never fail the
+    Warnings come from warning-severity rules. They never fail the
     delivery and their rows stay in the clean-rows file. In the score,
     each warning weighs a quarter of an error:
     100 x (1 - (errors + 0.25 x warnings) / checks).
+    Acknowledged warnings weigh zero, are excluded from the
+    warnings count, and their checks leave the score denominator. <a href="/datasets/{{ run.dataset_id }}#warning-acknowledgements">Manage warning acknowledgements</a>.
   </p>
+    {% if warning_violations %}
     <table class="table">
       <caption class="sr-only">Warning violations</caption>
       <thead>
@@ -209,6 +214,36 @@
         {% endfor %}
       </tbody>
     </table>
+    {% endif %}
+    {% if acknowledged_violations %}
+    <h3>Acknowledged warnings</h3>
+    <p class="muted">Accepted by the owner for now: listed here, excluded from the warnings count and the score.</p>
+    <table class="table">
+      <caption class="sr-only">Acknowledged warning violations</caption>
+      <thead>
+        <tr>
+          <th scope="col">Row</th>
+          <th scope="col">Column</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Message</th>
+          <th scope="col">Value</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in acknowledged_violations[:200] %}
+          <tr>
+            <td>{{ v.row if v.row is not none else '—' }}</td>
+            <td>{{ v.column }}</td>
+            <td>{{ v.rule }}</td>
+            <td>{{ v.message }}</td>
+            <td>{{ v.value if v.value is not none else '—' }}</td>
+            <td><span class="badge">acknowledged</span></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
   {% endif %}
 
   {% if show_truncated %}

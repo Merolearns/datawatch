@@ -280,6 +280,19 @@
           <option value="warning" {% if col.severity == 'warning' %}selected{% endif %}>warning (reported, never fails)</option>
         </select>
       </div>
+      <details class="field">
+        <summary>Per-rule severity (advanced)</summary>
+        <p class="muted small">Blank follows the column severity above. Set one rule to error or warning without changing the rest of the column, for example allowed values as warning while a missing column still fails.</p>
+        {% for kind, label in [('required', 'Required'), ('type', 'Type'), ('range', 'Range'), ('pattern', 'Pattern'), ('allowed', 'Allowed values'), ('unique', 'Unique'), ('missing', 'Column present')] %}
+        <label>{{ label }}
+          <select name="col_severity_{{ kind }}" aria-label="{{ label }} severity">
+            <option value="" {% if not col.severity_rules or not col.severity_rules.get(kind) %}selected{% endif %}>column severity</option>
+            <option value="error" {% if col.severity_rules and col.severity_rules.get(kind) == 'error' %}selected{% endif %}>error</option>
+            <option value="warning" {% if col.severity_rules and col.severity_rules.get(kind) == 'warning' %}selected{% endif %}>warning</option>
+          </select>
+        </label>
+        {% endfor %}
+      </details>
       <div class="field">
         <label>Date format</label>
         <select name="col_date_format" aria-label="Date format">
@@ -390,6 +403,11 @@
       <div class="field">
         <label>Maximum</label>
         <input type="text" name="rule_max" aria-label="Band maximum" placeholder="band rules, optional" value="{{ rule.max if rule.max is defined and rule.max != '' else '' }}">
+        <label>Severity</label>
+        <select name="rule_severity" aria-label="Cross-field rule severity">
+          <option value="error" {% if rule.severity != 'warning' %}selected{% endif %}>error (fails the delivery)</option>
+          <option value="warning" {% if rule.severity == 'warning' %}selected{% endif %}>warning (reported, never fails)</option>
+        </select>
       </div>
       <p class="muted small rule-preview" aria-live="polite"></p>
     </div>
@@ -407,7 +425,7 @@
   <button type="submit" class="btn btn-primary">{% if edit_dataset %}Save new version{% elif draft %}Save reviewed contract{% else %}Create dataset{% endif %}</button>
 </form>
 
-<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Cross-field rules then check columns against each other on the same row. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means every check on that column (required, type, range, pattern, allowed values, uniqueness, and the column being present at all) is reported and counted as a warning instead of an error: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score.</p>
+<p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Cross-field rules then check columns against each other on the same row. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means checks on that column are reported and counted as warnings instead of errors, unless a per-rule severity override says otherwise for one rule kind: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score. Cross-field rules have their own severity.</p>
 
 <script nonce="{{ csp_nonce() }}">
 document.getElementById('add-col').addEventListener('click', function () {
@@ -496,6 +514,7 @@ document.getElementById('add-rule').addEventListener('click', function () {
   var clone = last.cloneNode(true);
   clone.querySelectorAll('input').forEach(function (i) { i.value = ''; });
   clone.querySelector('select[name="rule_kind"]').selectedIndex = 0;
+  clone.querySelector('select[name="rule_severity"]').selectedIndex = 0;
   last.after(clone);
   refreshRuleColumns();
   refreshRulePreviews();

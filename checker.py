@@ -1951,20 +1951,23 @@ def _limit(value, col_type):
 
 
 _CROSS_RULE_KEYS = {
-    "date_order": ("kind", "left", "right"),
-    "compare": ("kind", "left", "op", "right", "tolerance"),
+    "date_order": ("kind", "left", "right", "severity"),
+    "compare": ("kind", "left", "op", "right", "tolerance", "severity"),
     "product": (
         "kind", "left", "right", "result",
-        "tolerance", "relative_tolerance",
+        "tolerance", "relative_tolerance", "severity",
     ),
-    "required_if": ("kind", "when_column", "when_value", "column"),
+    "required_if": (
+        "kind", "when_column", "when_value", "column", "severity",
+    ),
     "sum_equals": (
         "kind", "column", "expected", "expected_column", "tolerance",
+        "severity",
     ),
-    "balance": ("kind", "left", "right", "tolerance"),
-    "total_band": ("kind", "column", "min", "max"),
-    "row_count_band": ("kind", "min_rows", "max_rows"),
-    "group_unique": ("kind", "column", "group_by"),
+    "balance": ("kind", "left", "right", "tolerance", "severity"),
+    "total_band": ("kind", "column", "min", "max", "severity"),
+    "row_count_band": ("kind", "min_rows", "max_rows", "severity"),
+    "group_unique": ("kind", "column", "group_by", "severity"),
 }
 
 
@@ -1990,7 +1993,12 @@ def sanitize_cross_rules(raw_rules, column_names):
         keys = _CROSS_RULE_KEYS.get(raw.get("kind"))
         if keys is None:
             continue
-        rule = {key: raw.get(key) for key in keys if raw.get(key) is not None}
+        rule = {
+            key: raw.get(key)
+            for key in keys
+            if raw.get(key) is not None
+            and (key != "severity" or raw.get(key) == "warning")
+        }
         if any(
             name not in column_names
             for name in engine.cross_rule_columns(rule)
@@ -2039,6 +2047,24 @@ def sanitize_contract(raw):
             column["date_format"] = raw_column["date_format"]
         if isinstance(raw_column, dict) and raw_column.get("severity") == "warning":
             column["severity"] = "warning"
+        if isinstance(raw_column, dict) and "severity_rules" in raw_column:
+            raw_overrides = raw_column["severity_rules"]
+            if not isinstance(raw_overrides, dict) or any(
+                kind not in engine.SEVERITY_RULES
+                or value not in engine.SEVERITIES
+                for kind, value in raw_overrides.items()
+            ):
+                # Never silently drop an override: dropping an error
+                # override on a warning column would downgrade a
+                # failing rule to a warning without anyone choosing it.
+                return None
+            overrides = {
+                kind: value
+                for kind, value in raw_overrides.items()
+                if value != column.get("severity", "error")
+            }
+            if overrides:
+                column["severity_rules"] = overrides
     if not columns:
         return None
     for column in columns:

@@ -87,7 +87,10 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   values, types, ranges, patterns, allowed values, uniqueness, and missing
   columns. Every violation names its row, column, rule, and offending value.
 - **Warning severity** - each contract column can be set to warning
-  instead of error (builder Severity, or `severity` in contract JSON).
+  instead of error (builder Severity, or `severity` in contract JSON),
+  and one rule kind can override the column (`severity_rules` in
+  contract JSON, for example allowed values as warning while a missing
+  column still fails). Cross-field rules carry their own severity.
   Warning violations are listed and counted separately on the run page,
   share page, dashboard, digest, and API responses; they never fail the
   delivery (the verdict reads Pass with warnings), never put a row in
@@ -100,6 +103,17 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   one-click add to the allowed values, saved as a new contract version
   with an audit entry. Template and example contracts start at error
   severity; duplicate-delivery flags stay warning-only and score-free.
+- **Warning acknowledge** - the owner can acknowledge a warning group
+  (column, rule, and optionally one exact value) from the dataset page,
+  for the next delivery, 30 days, or until the contract changes, with
+  an optional note. Only warnings observed on the latest run can be
+  acknowledged. Acknowledged warnings stay listed on run and share
+  pages, marked acknowledged, but weigh zero in the score and stay out
+  of the warnings count that drives badges, digest totals, and warning
+  alerts; the excluded count is always shown separately. Any contract
+  change reactivates acknowledged warnings, and the owner can revoke
+  one at any time. Acknowledging and revoking are audit-logged with
+  metadata only, never the value or the note.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -556,7 +570,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1072 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1101 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

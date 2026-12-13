@@ -2,8 +2,9 @@
 
 Compares columns added or removed, per-column rule changes (type,
 required, unique, min, max, pattern, allowed values, header
-aliases, date format, severity), and cross-field rules added or
-removed. No cell data is involved; contracts never contain any.
+aliases, date format, severity, per-rule severity overrides), and
+cross-field rules added or removed. No cell data is involved;
+contracts never contain any.
 """
 
 import json
@@ -21,6 +22,7 @@ _RULE_LABELS = (
     ("aliases", "Header aliases"),
     ("date_format", "Date format"),
     ("severity", "Severity"),
+    ("severity_rules", "Per-rule severity"),
 )
 
 
@@ -39,6 +41,15 @@ def _rule_value(column, key):
         return bool(column.get(key))
     if key == "severity":
         return column.get("severity") or "error"
+    if key == "severity_rules":
+        overrides = column.get("severity_rules")
+        if not isinstance(overrides, dict) or not overrides:
+            return None
+        return ", ".join(
+            f"{kind} {overrides[kind]}"
+            for kind in engine.SEVERITY_RULES
+            if kind in overrides
+        ) or None
     if key in ("allowed", "aliases"):
         values = column.get(key)
         return list(values) if values else None

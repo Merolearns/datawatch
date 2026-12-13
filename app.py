@@ -107,6 +107,10 @@ def _parse_contract_form(form):
     aliases_list = form.getlist("col_aliases")
     date_formats = form.getlist("col_date_format")
     severities = form.getlist("col_severity")
+    rule_severities = {
+        kind: form.getlist(f"col_severity_{kind}")
+        for kind in engine.SEVERITY_RULES
+    }
 
     if len(names) > engine.MAX_COLUMNS:
         return None, f"A contract can have up to {engine.MAX_COLUMNS} columns."
@@ -155,6 +159,23 @@ def _parse_contract_form(form):
         # existing contracts keep their exact shape.
         if i < len(severities) and severities[i].strip() == "warning":
             col["severity"] = "warning"
+        # Per-rule overrides: blank means follow the column severity.
+        # The map is stored only when at least one override is set.
+        overrides = {}
+        for kind in engine.SEVERITY_RULES:
+            values = rule_severities[kind]
+            value = values[i].strip() if i < len(values) else ""
+            if not value:
+                continue
+            if value not in engine.SEVERITIES:
+                return None, (
+                    f"{name}: {kind} severity must be error, warning, "
+                    "or blank for the column severity."
+                )
+            if value != col.get("severity", "error"):
+                overrides[kind] = value
+        if overrides:
+            col["severity_rules"] = overrides
 
         if i < len(aliases_list):
             raw_aliases = aliases_list[i]
@@ -220,6 +241,7 @@ def _parse_cross_rules_form(form):
     expecteds = form.getlist("rule_expected")
     minimums = form.getlist("rule_min")
     maximums = form.getlist("rule_max")
+    rule_severities = form.getlist("rule_severity")
 
     def field(values, i):
         return values[i].strip() if i < len(values) else ""
@@ -251,6 +273,7 @@ def _parse_cross_rules_form(form):
                 or field(expecteds, i)
                 or field(minimums, i)
                 or field(maximums, i)
+                or field(rule_severities, i) == "warning"
             ):
                 return None, (
                     "One cross-field rule row is unfinished: pick its "
@@ -360,6 +383,13 @@ def _parse_cross_rules_form(form):
                     )
         else:  # group_unique
             rule = {"kind": kind, "column": left, "group_by": right}
+        severity = field(rule_severities, i)
+        if severity == "warning":
+            rule["severity"] = "warning"
+        elif severity not in ("", "error"):
+            return None, (
+                "Cross-field rule severity must be error or warning."
+            )
         rules.append(rule)
     return rules, None
 
@@ -417,6 +447,10 @@ def _rule_rows(rules):
                     if rule.get("max") is not None
                     else rule.get("max_rows", "")
                 ),
+                "severity": (
+                    "warning" if rule.get("severity") == "warning"
+                    else "error"
+                ),
             }
         )
     return rows
@@ -435,6 +469,7 @@ def _builder_rule_prefill(form):
     expecteds = form.getlist("rule_expected")
     minimums = form.getlist("rule_min")
     maximums = form.getlist("rule_max")
+    rule_severities = form.getlist("rule_severity")
 
     def field(values, i, limit=engine.MAX_COLUMN_NAME):
         return values[i][:limit] if i < len(values) else ""
@@ -456,6 +491,12 @@ def _builder_rule_prefill(form):
                 "expected": field(expecteds, i, engine.MAX_LIMIT),
                 "min": field(minimums, i, engine.MAX_LIMIT),
                 "max": field(maximums, i, engine.MAX_LIMIT),
+                "severity": (
+                    "warning"
+                    if i < len(rule_severities)
+                    and rule_severities[i].strip() == "warning"
+                    else "error"
+                ),
             }
         )
     return rows
@@ -466,8 +507,20 @@ CONTRACT_EXPORT_FORMAT = "datawatch-contract"
 CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
 _CONTRACT_COLUMN_KEYS = (
     "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
-    "aliases", "date_format", "severity",
+    "aliases", "date_format", "severity", "severity_rules",
 )
+
+
+def _keep_contract_key(column, key):
+    """Export/import shape: omit unset date_format, default severity,
+    and empty per-rule overrides so older contracts stay identical."""
+    if key == "date_format":
+        return column.get(key) is not None
+    if key == "severity":
+        return column.get(key) == "warning"
+    if key == "severity_rules":
+        return bool(column.get(key))
+    return True
 
 
 def _sanitize_contract_name(raw):
@@ -507,8 +560,7 @@ def _parse_contract_import(text):
         cleaned = {
             key: column.get(key)
             for key in _CONTRACT_COLUMN_KEYS
-            if (key != "date_format" or column.get(key) is not None)
-            and (key != "severity" or column.get(key) == "warning")
+            if _keep_contract_key(column, key)
         }
         for flag in ("required", "unique"):
             if cleaned[flag] is None:
@@ -568,6 +620,10 @@ def _builder_prefill(form):
     aliases_list = form.getlist("col_aliases")
     date_formats = form.getlist("col_date_format")
     severities = form.getlist("col_severity")
+    rule_severities = {
+        kind: form.getlist(f"col_severity_{kind}")
+        for kind in engine.SEVERITY_RULES
+    }
     columns = []
     for i, name in enumerate(names):
         col_type = types[i].strip() if i < len(types) else "string"
@@ -613,6 +669,12 @@ def _builder_prefill(form):
                     if i < len(severities) and severities[i].strip() == "warning"
                     else "error"
                 ),
+                "severity_rules": {
+                    kind: values[i].strip()
+                    for kind, values in rule_severities.items()
+                    if i < len(values)
+                    and values[i].strip() in engine.SEVERITIES
+                },
             }
         )
     return columns or [
@@ -628,6 +690,7 @@ def _builder_prefill(form):
             "aliases": None,
             "date_format": None,
             "severity": "error",
+            "severity_rules": {},
         }
     ]
 
@@ -1307,11 +1370,7 @@ def create_app(db_path=None):
                 {
                     key: column.get(key)
                     for key in _CONTRACT_COLUMN_KEYS
-                    # Omit unset date_format and default severity so
-                    # exports of older contracts stay byte-identical
-                    # in shape.
-                    if (key != "date_format" or column.get(key) is not None)
-                    and (key != "severity" or column.get(key) == "warning")
+                    if _keep_contract_key(column, key)
                 }
                 for column in dataset["contract"].get("columns", [])
                 if isinstance(column, dict)
@@ -1875,6 +1934,15 @@ def create_app(db_path=None):
             warning_suggestions=store.warning_allowed_suggestions(
                 db_path, dataset["id"], dataset["contract"]
             ),
+            warning_groups=store.latest_warning_groups(
+                db_path, dataset["id"]
+            ),
+            warning_acknowledgements=(
+                store.list_warning_acknowledgements(
+                    db_path, dataset["id"], dataset["user_id"]
+                )
+                or []
+            ),
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
@@ -2131,6 +2199,66 @@ def create_app(db_path=None):
             url_for("dataset_detail", dataset_id=dataset_id) + "#warning-values"
         )
 
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_acknowledge_warning(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        try:
+            run_id = int(request.form.get("run_id", ""))
+        except ValueError:
+            run_id = None
+        # value_scope=all acknowledges every value for the column
+        # and rule; value_scope=value only the exact value shown.
+        value = (
+            None
+            if request.form.get("value_scope") == "all"
+            else request.form.get("value", "")
+        )
+        _ack_id, error = store.create_warning_acknowledgement(
+            db_path,
+            dataset_id,
+            session["user_id"],
+            request.form.get("column", ""),
+            request.form.get("rule", ""),
+            value=value,
+            note=request.form.get("note", ""),
+            scope=request.form.get("scope", ""),
+            run_id=run_id,
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/revoke",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_revoke_acknowledgement(dataset_id, ack_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        if not store.revoke_warning_acknowledgement(
+            db_path, ack_id, dataset_id, session["user_id"]
+        ):
+            return _render_dataset(
+                dataset,
+                "That acknowledgement is no longer active.",
+            ), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
     @app.route("/digest")
     @login_required
     def weekly_digest():
@@ -2190,12 +2318,22 @@ def create_app(db_path=None):
 
         output = io.StringIO()
         writer = csv.writer(output)
-        fields = ("row", "rule", "severity", "message", "value")
+        fields = (
+            "row", "rule", "severity", "message", "value", "acknowledged",
+        )
         writer.writerow([recurring._csv_safe(field) for field in fields])
         for v in run["violations"]:
-            writer.writerow([recurring._csv_safe(v.get(field, "")) for field in fields])
+            row = [
+                "yes" if v.get("acknowledged") else ""
+                if field == "acknowledged"
+                else v.get(field, "")
+                for field in fields
+            ]
+            writer.writerow([recurring._csv_safe(cell) for cell in row])
         if run["violations_truncated"]:
-            writer.writerow(["", "truncated", "", engine.truncation_notice(run), ""])
+            writer.writerow(
+                ["", "truncated", "", engine.truncation_notice(run), "", ""]
+            )
 
         return Response(
             output.getvalue(),
@@ -2222,6 +2360,9 @@ def create_app(db_path=None):
                 "score": summary["score"],
                 "errors": summary["errors"],
                 "warnings": summary["warnings"],
+                "acknowledged_warnings": summary.get(
+                    "acknowledged_warnings", 0
+                ),
                 "total_rows": summary["total_rows"],
                 "created_at": summary["created_at"],
                 "contract_version_id": summary["contract_version_id"],

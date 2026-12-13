@@ -80,6 +80,28 @@ DATE_FORMATS = frozenset(("iso", "mdy", "dmy"))
 # ambiguous (alias conflicts) stay errors regardless of column severity.
 SEVERITIES = frozenset(("error", "warning"))
 WARNING_SCORE_WEIGHT = 0.25
+# Per-rule severity overrides live under a column's "severity_rules"
+# map, omitted when empty so existing contracts keep their exact
+# shape. Keys name the rule kinds a column check can break; "missing"
+# is the missing-column check (violation rule "missing_column").
+# Alias conflicts are structural and always errors, so they have no
+# override. Cross-field rules carry their own "severity", stored
+# only when warning.
+SEVERITY_RULES = (
+    "required", "type", "range", "pattern", "allowed", "unique", "missing",
+)
+
+
+def column_rule_severity(column, rule):
+    """Effective severity of one column rule: the per-rule override
+    when set, else the column severity, else error."""
+    overrides = column.get("severity_rules")
+    if isinstance(overrides, dict):
+        override = overrides.get(rule)
+        if override in SEVERITIES:
+            return override
+    severity = column.get("severity")
+    return severity if severity in SEVERITIES else "error"
 
 # Cross-field rules: contract-level checks between columns of one row
 # (due date on or after issue date, clicks not over impressions,
@@ -208,6 +230,25 @@ def validate_contract(contract, *, name=None, check_patterns=False):
             raise ValueError(
                 f"Invalid severity for {label!r}; use error or warning."
             )
+        severity_rules = column.get("severity_rules")
+        if severity_rules is not None:
+            if not isinstance(severity_rules, dict):
+                raise ValueError(
+                    f"Per-rule severity for {label!r} must be a map "
+                    "of rule kind to error or warning."
+                )
+            for rule_kind, rule_severity in severity_rules.items():
+                if rule_kind not in SEVERITY_RULES:
+                    raise ValueError(
+                        f"Unknown rule kind {rule_kind!r} in per-rule "
+                        f"severity for {label!r}; use one of "
+                        f"{', '.join(SEVERITY_RULES)}."
+                    )
+                if rule_severity not in SEVERITIES:
+                    raise ValueError(
+                        f"Invalid {rule_kind} severity for {label!r}; "
+                        "use error or warning."
+                    )
         if any(type(column.get(key, False)) is not bool for key in ("required", "unique")):
             raise ValueError("Required and unique must be booleans.")
         allowed = column.get("allowed")
@@ -349,6 +390,10 @@ def _validate_cross_rules(contract, columns):
                 "Cross-field rule kind must be date_order, compare, "
                 "product, required_if, sum_equals, balance, "
                 "total_band, row_count_band, or group_unique."
+            )
+        if rule.get("severity") is not None and rule["severity"] not in SEVERITIES:
+            raise ValueError(
+                "Cross-field rule severity must be error or warning."
             )
         names = cross_rule_columns(rule)
         for name in names:
@@ -514,6 +559,13 @@ def _validate_cross_rules(contract, columns):
 
 def describe_cross_rule(rule):
     """One cross-field rule in plain words, for pages and diffs."""
+    text = _describe_cross_rule(rule)
+    if isinstance(rule, dict) and rule.get("severity") == "warning":
+        text += " (warning)"
+    return text
+
+
+def _describe_cross_rule(rule):
     kind = rule.get("kind")
     if kind == "date_order":
         return f"{rule.get('left')} on or before {rule.get('right')}"
@@ -1419,14 +1471,18 @@ def content_hash(text) -> str:
 
 
 def _summary_groups(run):
-    return {
-        (
+    # Diff identity ignores the acknowledged flag: a warning group
+    # that becomes acknowledged (or reactivates) is the same group
+    # persisting, not one resolved type plus one new type.
+    groups = {}
+    for group in run.get("violations_summary") or []:
+        key = (
             group.get("column"),
             group.get("rule"),
             group.get("severity") or "error",
-        ): group.get("count", 0)
-        for group in run.get("violations_summary") or []
-    }
+        )
+        groups[key] = groups.get(key, 0) + group.get("count", 0)
+    return groups
 
 
 def run_diff(current, previous):
@@ -1441,15 +1497,24 @@ def run_diff(current, previous):
         return None
     now_groups = _summary_groups(current)
     before_groups = _summary_groups(previous)
+    def type_entry(key, count):
+        column, rule, severity = key
+        return {
+            "column": column,
+            "rule": rule,
+            "severity": severity,
+            "count": count,
+        }
+
     new_types = [
-        {"column": column, "rule": rule, "severity": severity, "count": count}
-        for (column, rule, severity), count in now_groups.items()
-        if (column, rule, severity) not in before_groups
+        type_entry(key, count)
+        for key, count in now_groups.items()
+        if key not in before_groups
     ]
     resolved_types = [
-        {"column": column, "rule": rule, "severity": severity, "count": count}
-        for (column, rule, severity), count in before_groups.items()
-        if (column, rule, severity) not in now_groups
+        type_entry(key, count)
+        for key, count in before_groups.items()
+        if key not in now_groups
     ]
     new_types.sort(key=lambda item: (-item["count"], item["column"] or "", item["rule"]))
     resolved_types.sort(
@@ -1516,19 +1581,32 @@ class ViolationCounts:
     Errors and warnings are counted separately. Only error rows are
     bad rows; a row whose only problems are warnings stays in the
     clean export and is listed under warning_rows instead.
+    Acknowledged warnings (the owner has accepted that warning group
+    for now) are still listed and grouped, marked acknowledged, but
+    they are not part of the warnings count that drives badges,
+    alerts, digest totals, or the score: they weigh zero. The
+    acknowledged count is reported separately so the exclusion is
+    always disclosed next to the numbers it affects.
     """
 
-    def __init__(self):
+    def __init__(self, acknowledged=None):
+        # Optional matcher (column, rule, value) -> bool marking
+        # warning violations the owner has acknowledged.
+        self._acknowledged_matcher = acknowledged
         self._retained_errors = []
         self._retained_warnings = []
+        self._retained_acknowledged = []
         self.groups = Counter()
         self.columns = Counter()
         self.column_warnings = Counter()
+        self.column_acknowledged = Counter()
         self.bad_rows = set()
         self.warning_rows = set()
+        self.acknowledged_rows = set()
         self.total = 0
         self.errors = 0
         self.warnings = 0
+        self.acknowledged_warnings = 0
 
     def append(self, violation):
         row, column, rule = (violation.get(key) for key in ("row", "column", "rule"))
@@ -1536,10 +1614,28 @@ class ViolationCounts:
         if severity not in SEVERITIES:
             severity = "error"
             violation["severity"] = severity
+        acknowledged = severity == "warning" and (
+            bool(violation.get("acknowledged"))
+            or (
+                self._acknowledged_matcher is not None
+                and self._acknowledged_matcher(
+                    column, rule, violation.get("value")
+                )
+            )
+        )
+        if acknowledged:
+            violation["acknowledged"] = True
+        else:
+            violation.pop("acknowledged", None)
         self.total += 1
-        self.groups[column, rule, severity] += 1
+        self.groups[column, rule, severity, acknowledged] += 1
         self.columns[column] += 1
-        if severity == "warning":
+        if acknowledged:
+            self.acknowledged_warnings += 1
+            self.column_acknowledged[column] += 1
+            if row is not None:
+                self.acknowledged_rows.add(row)
+        elif severity == "warning":
             self.warnings += 1
             self.column_warnings[column] += 1
             if row is not None:
@@ -1549,7 +1645,9 @@ class ViolationCounts:
             if row is not None:
                 self.bad_rows.add(row)
         retained = (
-            self._retained_warnings
+            self._retained_acknowledged
+            if acknowledged
+            else self._retained_warnings
             if severity == "warning"
             else self._retained_errors
         )
@@ -1560,11 +1658,17 @@ class ViolationCounts:
 
     @property
     def retained(self):
-        # Errors first when the shared cap binds: warnings fill only
-        # the space errors leave, so a warning flood can never hide
-        # errors from the stored list, the run page, or exports.
+        # Priority when the shared cap binds: errors first, then
+        # unacknowledged warnings, then acknowledged warnings, so
+        # neither a warning flood nor an acknowledged group can
+        # hide actionable violations from the stored list, the run
+        # page, or exports. Counts and groups are full-scan exact
+        # regardless of what is retained.
         merged = self._retained_errors[:MAX_VIOLATIONS]
         merged += self._retained_warnings[: MAX_VIOLATIONS - len(merged)]
+        merged += self._retained_acknowledged[
+            : MAX_VIOLATIONS - len(merged)
+        ]
         return merged
 
     def result(self):
@@ -1579,11 +1683,14 @@ class ViolationCounts:
                     "rule": rule,
                     "severity": severity,
                     "count": count,
+                    **({"acknowledged": True} if acknowledged else {}),
                 }
-                for (column, rule, severity), count in self.groups.most_common()
+                for (column, rule, severity, acknowledged), count
+                in self.groups.most_common()
             ],
             "bad_rows": sorted(self.bad_rows),
             "warning_rows": sorted(self.warning_rows),
+            "acknowledged_warning_rows": sorted(self.acknowledged_rows),
         }
 
 
@@ -1607,6 +1714,10 @@ def violation_metadata(result):
         metadata["bad_rows"] = result.get("bad_rows", metadata["bad_rows"])
         metadata["warning_rows"] = result.get(
             "warning_rows", metadata["warning_rows"]
+        )
+        metadata["acknowledged_warning_rows"] = result.get(
+            "acknowledged_warning_rows",
+            metadata["acknowledged_warning_rows"],
         )
     else:
         metadata["violations_truncated"] = False
@@ -1834,7 +1945,9 @@ def _excluded_note(excluded, column):
     )
 
 
-def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
+def _evaluate_aggregate_rule(
+    rule, rows, columns, arrived, violations, severity="error"
+):
     """One aggregate or group rule; returns (checks, skipped)."""
     kind = rule["kind"]
     if kind == "row_count_band":
@@ -1853,7 +1966,10 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
             )
         if message:
             violations.append(
-                _violation(None, None, "row_count_band", message, str(count))
+                _violation(
+                    None, None, "row_count_band", message,
+                    str(count), severity,
+                )
             )
         return 1, 0
     if kind == "group_unique":
@@ -1885,6 +2001,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
                         f"{group_by} {group!r}; first appeared in "
                         f"row {seen[key]}",
                         value,
+                        severity,
                     )
                 )
             else:
@@ -1918,6 +2035,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
                 _violation(
                     None, left, "balance", message,
                     _show_decimal(left_total),
+                    severity,
                 )
             )
         return 1, left_excluded + right_excluded
@@ -1952,6 +2070,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
                 _violation(
                     None, column, "total_band", message,
                     _show_decimal(total),
+                    severity,
                 )
             )
         return 1, excluded
@@ -1983,6 +2102,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
                     f"{expected_column} is blank or invalid on every "
                     f"row, so the {column} total could not be checked",
                     None,
+                    severity,
                 )
             )
             return 1, excluded
@@ -1999,6 +2119,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
                     f"whole file, but it has {len(totals)} different "
                     f"values ({shown})",
                     None,
+                    severity,
                 )
             )
             return 1, excluded
@@ -2022,7 +2143,7 @@ def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
         violations.append(
             _violation(
                 None, column, "sum_equals", message,
-                _show_decimal(total),
+                _show_decimal(total), severity,
             )
         )
     return 1, excluded
@@ -2043,13 +2164,14 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     cell is non-blank, by exact string match. A rule whose column
     is missing from the file is skipped whole: the missing-column
     violation already says what to fix. Cross-field violations are
-    errors like column violations: they count in the score, the
-    attributed column's stats, and the bad-row split.
+    errors unless the rule carries warning severity; either way
+    they count in the attributed column's stats, and errors count
+    in the score and the bad-row split.
 
     Aggregate rules (sum, balance, bands) judge the whole file once,
     so each counts as one check and its violation is file-level
     (row None): no single row is blamed, the clean/bad split is
-    untouched, and the verdict still fails on the error. Sums follow
+    untouched, and the verdict fails only when the rule severity is error. Sums follow
     spreadsheet SUM semantics: blank and type-invalid cells are
     excluded and counted in the returned skipped total, and the
     violation message discloses the exclusion. A sum rule whose
@@ -2074,12 +2196,15 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
         if any(header is None for header in arrived):
             continue
         kind = rule["kind"]
+        severity = rule.get("severity")
+        if severity not in SEVERITIES:
+            severity = "error"
         if kind in (
             "sum_equals", "balance", "total_band",
             "row_count_band", "group_unique",
         ):
             judged, rule_skipped = _evaluate_aggregate_rule(
-                rule, rows, columns, arrived, violations
+                rule, rows, columns, arrived, violations, severity
             )
             checks += judged
             skipped += rule_skipped
@@ -2101,6 +2226,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                             f"{names[1]} is required when "
                             f"{names[0]} is {rule['when_value']!r}",
                             target,
+                            severity,
                         )
                     )
                 continue
@@ -2132,6 +2258,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                             f"{names[1]} {values[1]} is before "
                             f"{names[0]} {values[0]}",
                             values[1],
+                            severity,
                         )
                     )
             elif kind == "compare":
@@ -2163,7 +2290,8 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                         )
                     violations.append(
                         _violation(
-                            row_num, names[0], "compare", message, values[0]
+                            row_num, names[0], "compare", message,
+                            values[0], severity,
                         )
                     )
             elif kind == "product":
@@ -2200,19 +2328,33 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                             "product",
                             message,
                             values[2],
+                            severity,
                         )
                     )
     return checks, skipped
 
 
-def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict:
+def validate(
+    rows: list[dict[str, str]], contract: dict, *, counts=None,
+    acknowledged=None,
+) -> dict:
+    """Validate rows against a contract.
+
+    acknowledged, when given, is a matcher (column, rule, value)
+    marking warning violations the owner has accepted for now:
+    they stay listed, marked acknowledged, but weigh zero in the
+    score and stay out of the warnings count (see ViolationCounts).
+    It applies only when counts is not supplied by the caller.
+    """
     validate_contract(contract)
     header = [key for key in rows[0] if key is not None] if rows else []
     resolved, conflicts = resolve_columns(header, contract)
     validate_rows(
         rows, contract, present=sum(1 for arrived in resolved.values() if arrived)
     )
-    violations = counts if counts is not None else ViolationCounts()
+    violations = (
+        counts if counts is not None else ViolationCounts(acknowledged)
+    )
     checks_run = 0
     column_stats = {}
 
@@ -2240,7 +2382,12 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         if not name:
             continue
         col_type = col.get("type", "string")
-        severity = col.get("severity") or "error"
+        # Effective severity per rule kind: a per-rule override in
+        # severity_rules wins over the column severity.
+        severity = {
+            rule: column_rule_severity(col, rule)
+            for rule in SEVERITY_RULES
+        }
         required = col.get("required", False)
         unique = col.get("unique", False)
         minv = col.get("min")
@@ -2263,15 +2410,24 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                     "missing_column",
                     f"{name} is missing from the data",
                     None,
-                    severity,
+                    severity["missing"],
                 )
             )
             column_stats[name] = {
                 "nulls": 0,
                 "distinct": 0,
                 "violations": 1,
-                "warnings": 1 if severity == "warning" else 0,
+                "warnings": (
+                    1
+                    if severity["missing"] == "warning"
+                    and not violations.column_acknowledged[name]
+                    else 0
+                ),
             }
+            if violations.column_acknowledged[name]:
+                column_stats[name]["acknowledged_warnings"] = (
+                    violations.column_acknowledged[name]
+                )
             continue
 
         seen = {}
@@ -2311,7 +2467,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "required",
                             f"{name} is required but empty",
                             value,
-                            severity,
+                            severity["required"],
                         )
                     )
                 continue
@@ -2328,7 +2484,10 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                 else:
                     message = f"{name} must be a valid {col_type}"
                 violations.append(
-                    _violation(row_num, name, "type", message, value, severity)
+                    _violation(
+                        row_num, name, "type", message, value,
+                        severity["type"],
+                    )
                 )
                 continue
 
@@ -2347,7 +2506,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 "range",
                                 f"{name} must be at least {minv}",
                                 value,
-                                severity,
+                                severity["range"],
                             )
                         )
                 if maxv is not None:
@@ -2360,7 +2519,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 "range",
                                 f"{name} must be at most {maxv}",
                                 value,
-                                severity,
+                                severity["range"],
                             )
                         )
 
@@ -2384,7 +2543,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "pattern",
                             f"{name} must match pattern {shorten(pattern, 150)!r}",
                             value,
-                            severity,
+                            severity["pattern"],
                         )
                     )
 
@@ -2399,7 +2558,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                             "allowed",
                             allowed_message,
                             value,
-                            severity,
+                            severity["allowed"],
                         )
                     )
 
@@ -2418,7 +2577,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
                                 f"first appeared in row {first_row}"
                             ),
                             value,
-                            severity,
+                            severity["unique"],
                         )
                     )
                 else:
@@ -2433,8 +2592,14 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
             "violations": violations.columns[name],
             "warnings": violations.column_warnings[name],
         }
+        if violations.column_acknowledged[name]:
+            column_stats[name]["acknowledged_warnings"] = (
+                violations.column_acknowledged[name]
+            )
 
     errors_before_cross = violations.errors
+    warnings_before_cross = violations.warnings
+    acknowledged_before_cross = violations.acknowledged_warnings
     cross_checks, cross_skipped = _evaluate_cross_rules(
         rows, contract, resolved, violations
     )
@@ -2442,20 +2607,32 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
     for name, stats in column_stats.items():
         stats["violations"] = violations.columns[name]
         stats["warnings"] = violations.column_warnings[name]
+        if violations.column_acknowledged[name]:
+            stats["acknowledged_warnings"] = (
+                violations.column_acknowledged[name]
+            )
+        else:
+            stats.pop("acknowledged_warnings", None)
 
     errors = violations.errors
     warnings = violations.warnings
+    acknowledged_warnings = violations.acknowledged_warnings
     total_rows = len(rows)
 
     # Score: 100 * (1 - (errors + 0.25 * warnings) / checks_run),
     # floored at 0. A warning weighs a quarter of an error, so a
     # warn-only delivery still scores below 100 but never fails:
     # passed means zero errors, with or without warnings.
+    # Acknowledged warnings weigh zero, are not in warnings, and
+    # their checks leave the denominator too, so acknowledged
+    # volume can never dilute the penalty from actionable
+    # violations.
     if total_rows == 0 and columns:
         score = 0.0
     else:
         weighted = errors + WARNING_SCORE_WEIGHT * warnings
-        score = round(100 * (1 - weighted / max(1, checks_run)), 1)
+        denominator = max(1, checks_run - acknowledged_warnings)
+        score = round(100 * (1 - weighted / denominator), 1)
         if score < 0:
             score = 0.0
 
@@ -2472,6 +2649,11 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         # Operand cells excluded from aggregate sums (blank or
         # type-invalid), counted per rule. Disclosed, never silent.
         "cross_skipped": cross_skipped,
+        "cross_warnings": warnings - warnings_before_cross,
+        "cross_acknowledged_warnings": (
+            acknowledged_warnings - acknowledged_before_cross
+        ),
+        "acknowledged_warnings": acknowledged_warnings,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

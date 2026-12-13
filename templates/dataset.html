@@ -204,7 +204,7 @@
 
 {% if warning_suggestions %}
 <h2 id="warning-values">New values seen as warnings</h2>
-<p class="muted">The latest run saw these values break a warning-severity allowed list. Warnings never fail a delivery. If a value is legitimate, add it to the contract; that saves a new contract version and is recorded in the audit log.</p>
+<p class="muted">The latest run saw these values break a warning-severity allowed list. Warnings never fail a delivery. If a value is legitimate, add it to the contract; that saves a new contract version, is recorded in the audit log, and reactivates any acknowledged warnings, because acknowledgements are bound to the contract version.</p>
 <ul>
   {% for item in warning_suggestions %}
   <li>
@@ -220,6 +220,77 @@
   </li>
   {% endfor %}
 </ul>
+{% endif %}
+
+{% set ack_run_id, ack_groups, ack_truncated = warning_groups %}
+{% if ack_groups or warning_acknowledgements %}
+<h2 id="warning-acknowledgements">Warning acknowledgements</h2>
+<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings.</p>
+{% if ack_groups %}
+<h3>Warnings on the latest run</h3>
+{% if ack_truncated %}<p class="muted small">The latest run stored a capped violation list, so these groups may be partial.</p>{% endif %}
+<ul>
+  {% for group in ack_groups %}
+  <li>
+    <strong>{{ group.column or "Whole file" }}</strong> {{ group.rule }}:
+    &ldquo;{{ group.value if group.value is not none else "(empty)" }}&rdquo;
+    ({{ group.count }} row{{ 's' if group.count != 1 }})
+    {% if group.acknowledged %}
+    <span class="badge">acknowledged</span>
+    {% else %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="column" value="{{ group.column or '' }}">
+      <input type="hidden" name="rule" value="{{ group.rule }}">
+      <input type="hidden" name="value" value="{{ group.value if group.value is not none else '' }}">
+      <input type="hidden" name="run_id" value="{{ group.run_id }}">
+      {% if group.rule in ['date_order', 'compare', 'product', 'required_if', 'sum_equals', 'balance', 'total_band', 'row_count_band', 'group_unique'] or group.value is none %}
+      <input type="hidden" name="value_scope" value="all">
+      <span class="muted small">all values for this column and rule</span>
+      {% else %}
+      <label>Scope
+        <select name="value_scope" aria-label="Acknowledgement value scope">
+          <option value="value">this value only</option>
+          <option value="all">all values for this column and rule</option>
+        </select>
+      </label>
+      {% endif %}
+      <label>For
+        <select name="scope" aria-label="Acknowledgement duration">
+          <option value="until_contract_change">until the contract changes</option>
+          <option value="days_30">30 days</option>
+          <option value="next_delivery">the next delivery only</option>
+        </select>
+      </label>
+      <label>Note <input type="text" name="note" maxlength="500" placeholder="optional"></label>
+      <button type="submit" class="btn btn-small">Acknowledge</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if warning_acknowledgements %}
+<h3>Acknowledgements</h3>
+<ul>
+  {% for ack in warning_acknowledgements %}
+  <li>
+    <strong>{{ ack.column_name or "Whole file" }}</strong> {{ ack.rule }}
+    {% if ack.value is not none %}&ldquo;{{ ack.value }}&rdquo;{% else %}(all values){% endif %}
+    &middot; {{ ack.scope|replace('_', ' ') }}
+    &middot; <span class="badge">{{ ack.status }}</span>
+    {% if ack.expires_at %}&middot; expires {{ ack.expires_at[:10] }}{% endif %}
+    {% if ack.note %}&middot; {{ ack.note }}{% endif %}
+    {% if ack.active %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/revoke" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">Revoke</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 {% endif %}
 
 <h2 id="alert-rules">Alert rules</h2>

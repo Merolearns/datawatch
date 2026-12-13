@@ -13,9 +13,11 @@ Definitions, stated on the page so the numbers are checkable:
   shown only with at least two deliveries; the average delivery
   score in the window is shown alongside.
 - Alerts fired: alerts created in the window, acknowledged or not.
-- Warnings: warning-severity violations across deliveries in the
-  window. Warnings never fail a delivery; they are counted here so
-  soft rules stay visible without paging anyone.
+- Warnings: unacknowledged warning-severity violations across
+  deliveries in the window. Warnings never fail a delivery; they
+  are counted here so soft rules stay visible without paging
+  anyone. Acknowledged warnings are excluded from that count and
+  reported separately, so the exclusion is disclosed.
 - Active share links: distinct share links whose most recent open
   falls in the window. Open counts are cumulative per link, so this
   counts links, not individual opens.
@@ -73,6 +75,9 @@ def weekly_digest(db_path, user_id, now=None):
         "deliveries": sum(r["deliveries"] for r in datasets),
         "alerts_fired": sum(r["alerts_fired"] for r in datasets),
         "warnings": sum(r.get("warnings_total") or 0 for r in datasets),
+        "acknowledged_warnings": sum(
+            r.get("acknowledged_warnings_total") or 0 for r in datasets
+        ),
         "share_links_opened": sum(r["share_links_opened"] for r in datasets),
         "late": sum(1 for r in datasets if r["status"] == "Late"),
         "failing": sum(1 for r in datasets if r["status"] == "Failing"),

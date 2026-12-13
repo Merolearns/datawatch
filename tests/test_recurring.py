@@ -699,8 +699,10 @@ def test_share_downloads(app, db, shared):
             io.StringIO(anon.get(path + "/violations.csv").get_data(as_text=True))
         )
     )
-    assert vio[0] == ["row", "column", "rule", "severity", "value"]
-    assert ["2", "amount", "range", "error", "'-5"] in vio
+    assert vio[0] == [
+        "row", "column", "rule", "severity", "value", "acknowledged",
+    ]
+    assert ["2", "amount", "range", "error", "'-5", ""] in vio
     assert anon.get(path + "/other.csv").status_code == 404
 
 

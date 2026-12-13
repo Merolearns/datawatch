@@ -16,13 +16,14 @@
 
     <div class="share-result {% if run.errors == 0 %}is-pass{% else %}is-fail{% endif %}">
       <span class="share-score">{{ "%.1f"|format(run.score) }}<span class="share-out-of">/100</span></span>
-      <span class="share-verdict">{% if run.errors > 0 %}Failed{% elif run.warnings > 0 %}Passed with warnings{% else %}Passed{% endif %}</span>
+      <span class="share-verdict">{% if run.errors > 0 %}Failed{% elif run.warnings > 0 %}Passed with warnings{% elif run.acknowledged_warnings %}Passed, {{ run.acknowledged_warnings }} warning{{ 's' if run.acknowledged_warnings != 1 }} acknowledged by owner{% else %}Passed{% endif %}</span>
     </div>
 
     <dl class="share-stats">
       <div><dt>Rows</dt><dd>{{ run.total_rows }}</dd></div>
       <div><dt>Errors</dt><dd>{{ run.errors }}</dd></div>
       <div><dt>Warnings</dt><dd>{{ run.warnings }}</dd></div>
+      {% if run.acknowledged_warnings %}<div><dt>Acknowledged warnings</dt><dd>{{ run.acknowledged_warnings }}</dd></div>{% endif %}
       <div><dt>Checks run</dt><dd>{{ run.checks_run }}</dd></div>
     </dl>
 
@@ -104,13 +105,13 @@
       </tbody>
     </table>
     {% else %}
-    <p>No errors found.{% if not grouped_warnings %} Every row matched the data contract.{% endif %}</p>
+    <p>No errors found.{% if not grouped_warnings and not grouped_acknowledged %} Every row matched the data contract.{% endif %}</p>
     {% endif %}
 
-    {% if grouped_warnings %}
+    {% if grouped_warnings or grouped_acknowledged %}
     <h2>Warnings</h2>
     <p class="muted">
-      Warnings are soft-rule notes from warning-severity columns. They
+      Warnings are soft-rule notes from warning-severity rules. They
       do not fail this delivery, no resend is needed for them, and
       their rows stay in the clean-rows download as accepted rows,
       flagged here so they are not invisible. Fix them when
@@ -127,6 +128,40 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if grouped_acknowledged %}
+    <h3>Acknowledged warnings</h3>
+    <p class="muted">The owner has acknowledged these warnings for now. They are listed for visibility, excluded from the warnings count above, and no resend is needed for them.</p>
+    <table class="table">
+      <caption class="sr-only">Acknowledged warning counts by column and rule</caption>
+      <thead>
+        <tr><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Count</th><th scope="col">Status</th></tr>
+      </thead>
+      <tbody>
+        {% for (column, rule), count in grouped_acknowledged %}
+        <tr><td>{{ column or "Whole file" }}</td><td>{{ rule }}</td><td>{{ count }}</td><td>acknowledged</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if acknowledged_violations %}
+    <table class="table">
+      <caption class="sr-only">Individual acknowledged warnings</caption>
+      <thead>
+        <tr><th scope="col">Row</th><th scope="col">Column</th><th scope="col">Rule</th><th scope="col">Value</th><th scope="col">Status</th></tr>
+      </thead>
+      <tbody>
+        {% for v in acknowledged_violations %}
+        <tr>
+          <td>{{ v.row if v.row is not none else "–" }}</td>
+          <td>{{ v.column or "Whole file" }}</td>
+          <td>{{ v.rule }}</td>
+          <td>{{ v.value if v.value not in (none, "") else "(empty)" }}</td>
+          <td>acknowledged</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% endif %}
     {% if warning_violations %}
     <table class="table">
       <caption class="sr-only">Individual warnings</caption>
