@@ -179,9 +179,13 @@ def test_csp_nonce_matches_inline_scripts(client):
     # Download builder plus the measurement beacon, both nonced.
     assert len(script_nonces) == 2
     assert all(n == nonce for n in script_nonces)
-    # No executable inline script without the nonce.
+    # No executable inline script without the nonce. External
+    # same-origin scripts (static/app.js) ride script-src 'self'
+    # and carry no nonce, keeping bodies byte-identical.
     for tag in re.findall(r"<script[^>]*>", body):
         if 'type="application/json"' in tag:
+            continue
+        if 'src="/static/' in tag:
             continue
         assert f'nonce="{nonce}"' in tag
 
