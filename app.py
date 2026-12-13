@@ -2277,6 +2277,9 @@ def create_app(db_path=None):
                 ack_list
             ),
             ack_cap=ack_cap,
+            ack_cadence=store.ack_cadence_windows(
+                db_path, dataset["id"]
+            ),
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
             error=error,
@@ -2915,6 +2918,61 @@ def create_app(db_path=None):
     def dataset_rollback_backfill(dataset_id, ack_id):
         return _ack_provisional_action(
             dataset_id, ack_id, "rollback"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/warning-acknowledgements"
+        "/<int:ack_id>/review-snooze",
+        methods=["POST"],
+    )
+    @login_required
+    def dataset_snooze_review(dataset_id, ack_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.snooze_ack_review_deadline(
+            db_path, ack_id, dataset_id, session["user_id"],
+            request.form.get("reason", ""),
+        )
+        if not _ok:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "#warning-acknowledgements"
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/archive", methods=["POST"]
+    )
+    @login_required
+    def dataset_archive(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.set_dataset_archived(
+            db_path, dataset_id, session["user_id"], True
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+        )
+
+    @app.route(
+        "/datasets/<int:dataset_id>/unarchive", methods=["POST"]
+    )
+    @login_required
+    def dataset_unarchive(dataset_id):
+        dataset = store.get_dataset(db_path, dataset_id)
+        if dataset is None or dataset["user_id"] != session["user_id"]:
+            abort(404)
+        _ok, error = store.set_dataset_archived(
+            db_path, dataset_id, session["user_id"], False
+        )
+        if error:
+            return _render_dataset(dataset, error), 400
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
         )
 
     @app.route("/digest")

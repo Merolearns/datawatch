@@ -8,6 +8,34 @@ keeps the list dated and in descending order.
 
 ENTRIES = [
     {
+        "date": "2026-12-13",
+        "title": "Cadence-aware review windows and archiving",
+        "items": [
+            "Acknowledgement review windows now scale with "
+            "how often a dataset delivers: provisional "
+            "recorded limits and scheduled-only review "
+            "deadlines span twice the median delivery "
+            "interval plus three days (14 and 30 day "
+            "minimums, 120 and 180 day caps), so a monthly "
+            "file gets a second delivery before silence "
+            "confirms limits learned from one file. State an "
+            "expected interval under Recurring delivery when "
+            "history is too thin to measure one.",
+            "Review deadlines can be snoozed once with a "
+            "reason recorded, clear by themselves when a "
+            "dataset stops being scheduled-only, and "
+            "archiving a dataset stops scheduling and "
+            "alerts and freezes review clocks while "
+            "keeping all data, with "
+            "one-click unarchive.",
+            "When deviation demotion frees aggregate-cap "
+            "credit, the next held-back warnings take it, "
+            "and run pages now disclose every guard that "
+            "fired on excess warnings, not only the one "
+            "that counted them.",
+        ],
+    },
+    {
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [

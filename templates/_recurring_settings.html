@@ -69,6 +69,10 @@
         <input type="text" name="freshness_utc_offset_minutes" id="freshness_utc_offset_minutes" value="{{ rv.offset if rv.offset is not none else '' }}" placeholder="-300 for UTC-05:00" inputmode="numeric">
       </p>
       <p>
+        <label for="expected_interval_days">Expected delivery interval (days)</label>
+        <input type="text" name="expected_interval_days" id="expected_interval_days" value="{{ rv.expected_interval_days if rv.expected_interval_days is not none else '' }}" placeholder="e.g. 30 for monthly" inputmode="numeric">
+      </p>
+      <p>
         <label for="row_count_change_pct">Alert when row count changes by more than (%)</label>
         <input type="text" name="row_count_change_pct" id="row_count_change_pct" value="{{ '%g'|format(rv.row_pct) if rv.row_pct is not none else '' }}" placeholder="e.g. 20" inputmode="decimal">
       </p>
@@ -77,6 +81,11 @@
       A delivery is an upload, an API call, or a URL fetch with at least one row.
       A delivery counts if it arrives after the previous daily deadline and by the current one.
       Scheduled re-checks of the stored file do not count.
+      The expected interval scales acknowledgement review windows
+      (provisional recorded limits and scheduled-only review
+      deadlines) when delivery history is too thin to measure one:
+      a monthly file gets windows that span a second delivery
+      instead of the 14-day and 30-day minimums.
       The UTC offset is fixed and does not change automatically for daylight saving time.
     </p>
   </fieldset>

@@ -10,6 +10,9 @@ Status rules, in precedence order (first match wins):
 2. "Failing": the latest run has errors. Warnings alone do not fail.
 3. "No data yet": the dataset has never had a run.
 4. "Healthy": everything else.
+5. "Archived": the owner archived the dataset; scheduling,
+   alerts, and deadlines are stopped, so it never counts as a
+   problem and sorts after Healthy.
 
 Freshness state is reported separately from the status word:
 "not set", "late", "due soon" (next deadline within two hours and no
@@ -22,7 +25,10 @@ The sample dataset always sorts last and never counts as a problem.
 import datetime
 
 DUE_SOON = datetime.timedelta(hours=2)
-STATUS_ORDER = {"Late": 0, "Failing": 1, "No data yet": 2, "Healthy": 3}
+STATUS_ORDER = {
+    "Late": 0, "Failing": 1, "No data yet": 2, "Healthy": 3,
+    "Archived": 4,
+}
 # Dashboard filter slugs mapped to status words. "all" is the default
 # and matches every status; unknown slugs fall back to "all".
 STATUS_FILTERS = {
@@ -31,6 +37,7 @@ STATUS_FILTERS = {
     "failing": "Failing",
     "no-data": "No data yet",
     "healthy": "Healthy",
+    "archived": "Archived",
 }
 
 
@@ -92,6 +99,10 @@ def freshness_state(row, now):
 def dataset_status(row, now=None):
     """Attach freshness_state and status to a health row; return status."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
+    if row.get("archived_at"):
+        row["freshness_state"] = "not set"
+        row["status"] = "Archived"
+        return "Archived"
     state = freshness_state(row, now)
     row["freshness_state"] = state
     if state == "late":

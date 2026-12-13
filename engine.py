@@ -3819,6 +3819,7 @@ def _excess_detail(matcher):
                 "matched": info.get("matched"),
                 "excess": excess,
                 "reasons": info.get("excess_reasons", {}),
+                "guard_reasons": info.get("guard_reasons", {}),
                 "deviation_bound": info.get("deviation_bound"),
                 "provisional": bool(info.get("provisional")),
             }

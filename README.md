@@ -175,7 +175,12 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   before these guards record them from the next delivery,
   judged under the old unlimited terms, with an owner alert
   and audit entry; explicit owner-set limits are kept.
-  Recorded limits stay provisional for 14 days: the dataset
+  Recorded limits stay provisional for a cadence-scaled
+  window (14 days minimum, up to 120: twice the median
+  delivery interval plus three days, or the owner-stated
+  expected interval when history is thin, so a monthly file
+  gets a second delivery before silence confirms limits
+  learned from one file): the dataset
   page shows them with confirm, adjust (adjusting may raise
   or lower a limit learned from an anomalous delivery, and
   never raises a per-group bound), and
@@ -188,11 +193,30 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   forced-review deadline below still applies. A legacy
   acknowledgement on a scheduled-only dataset (enabled
   schedule, no source URL, so only scheduled re-checks of
-  the stored file run) gets a review deadline 30 days out,
-  an alert when it is set, a warning 7 days before, and
-  then pauses on scheduled re-checks, warnings resurfacing,
-  until the owner sets explicit limits or a real delivery
-  backfills it.
+  the stored file run) gets a review deadline one cadence
+  window out (30 days minimum, up to 180), an alert when it
+  is set, a warning 7 days before, and then pauses on
+  scheduled re-checks, warnings resurfacing, until the
+  owner sets explicit limits or a real delivery backfills
+  it. The owner can snooze a deadline once for one cadence
+  window with a reason recorded, the deadline clears with
+  an alert when the dataset stops being scheduled-only,
+  and archiving a dataset (for a dead client) stops
+  scheduling and freshness and lifecycle alerts while
+  keeping all data, with one-click unarchive; review
+  deadlines and provisional windows freeze while archived
+  and shift by the archived duration on unarchive, so
+  remaining time is preserved and archive cycles cannot
+  mint fresh windows. A paused acknowledgement is never
+  cleared by a configuration change, and clearing keeps
+  the snooze marker.
+  When aggregate-deviation demotion frees aggregate-cap
+  headroom, the next aggregate-excess warnings take the
+  freed credit deterministically (oldest
+  acknowledgement first, then validation order), and the
+  run page
+  discloses every guard that fired on excess warnings, not
+  only the precedence winner that counted them.
 - **Cross-field rules** - contracts can also check columns against each
   other on the same row, from a small fixed set with no expression
   language: date on or before another date (due date after issue date),
@@ -693,7 +717,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1326 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1341 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

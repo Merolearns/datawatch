@@ -1004,9 +1004,12 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     The same tick auto-confirms provisional backfilled guards
     whose review window passed, and runs the forced-review
     deadline for legacy acknowledgements on scheduled-only
-    datasets: deadline set 30 days out with an alert, warned
-    7 days before, paused at the deadline with an alert until
-    explicit limits or a real delivery backfills it."""
+    datasets: deadline set one cadence-scaled window out
+    (30 days floor) with an alert, warned 7 days before,
+    paused at the deadline with an alert until explicit
+    limits or a real delivery backfills it, and cleared with
+    an alert when the dataset stops being scheduled-only.
+    Archived datasets are excluded throughout."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     now_iso = now.isoformat()
     created = []
@@ -1097,14 +1100,46 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 f"{ack['rule']}"
             )
             deadline = ack.get("review_deadline_at")
+            if deadline is not None and not scheduled_only:
+                # The dataset gained a real delivery path
+                # (schedule disabled or a source URL set), so
+                # the forced-review deadline no longer applies:
+                # clear it and say so, instead of pausing an
+                # acknowledgement that can now backfill.
+                if not store.clear_ack_review_deadline(
+                    db_path, ack, now=now
+                ):
+                    continue
+                message = (
+                    f"The review deadline on a legacy warning "
+                    f"acknowledgement ({group}) was cleared "
+                    "because this dataset is no longer "
+                    "scheduled-only: a real delivery can now "
+                    "record its limits. It stays unlimited "
+                    "until that delivery, or set explicit "
+                    "limits on the dataset page."
+                )
+                alert = _dispatch_ack_lifecycle_alert(
+                    db_path, ack,
+                    "ack_review_deadline_cleared", message,
+                    f"ack-review-cleared:{ack['id']}:"
+                    f"{deadline[:10]}",
+                )
+                if alert is not None:
+                    created.append(alert)
+                continue
             if deadline is None:
                 if not scheduled_only:
                     continue
+                # Cadence-scaled: a monthly dataset gets
+                # windows that span real deliveries, not a
+                # fixed 30 days.
+                review_days = store.ack_cadence_windows(
+                    db_path, ack["dataset_id"]
+                )["review_days"]
                 deadline = (
                     now
-                    + datetime.timedelta(
-                        days=store.ACK_REVIEW_DEADLINE_DAYS
-                    )
+                    + datetime.timedelta(days=review_days)
                 ).isoformat()
                 if not store.set_ack_review_deadline(
                     db_path, ack["id"], deadline

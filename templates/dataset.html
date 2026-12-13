@@ -3,7 +3,23 @@
 {% block title %}{{ dataset.name }}{% endblock %}
 
 {% block content %}
-<h1>{{ dataset.name }}{% if dataset.is_sample %} <span class="badge">Sample</span>{% endif %}</h1>
+<h1>{{ dataset.name }}{% if dataset.is_sample %} <span class="badge">Sample</span>{% endif %}{% if dataset.archived_at %} <span class="badge">Archived</span>{% endif %}</h1>
+{% if dataset.archived_at %}
+<section class="note" aria-labelledby="archived-heading">
+  <h2 id="archived-heading">Archived dataset</h2>
+  <p>Archived {{ dataset.archived_at[:10] }}. Scheduling, freshness alerts, acknowledgement lifecycle alerts, and review deadlines are stopped; all data is kept, and uploads and API deliveries still run. Provisional recorded limits do not auto-confirm while archived. Unarchive to resume.</p>
+  <form method="post" action="/datasets/{{ dataset.id }}/unarchive">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn">Unarchive dataset</button>
+  </form>
+</section>
+{% elif not dataset.is_sample %}
+<form method="post" action="/datasets/{{ dataset.id }}/archive" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-small">Archive dataset</button>
+  <span class="muted small">for a dead client: stops scheduling, alerts, and review deadlines, keeps all data, one click to unarchive</span>
+</form>
+{% endif %}
 <p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }} &middot; current contract version {{ dataset.current_contract_version_no }}</p>
 <p><a href="/">Back to dashboard</a></p>
 
@@ -283,7 +299,7 @@
 {% set ack_run_id, ack_groups, ack_truncated = warning_groups %}
 {% if ack_groups or warning_acknowledgements %}
 <h2 id="warning-acknowledgements">Warning acknowledgements</h2>
-<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again. A whole-rule group-sum acknowledgement bounds each observed group by its own deviation; a group never observed gets a floor bound of one unit only. You can also set a materiality percentage of the expected total; whichever bound is larger applies. Acknowledgements made before these guards have no limit yet: the next newly delivered file passes without a growth or deviation check and is used to record the limits, and you are alerted with the recorded numbers. Scheduled re-checks do not record limits. Set explicit limits below before that delivery to choose your own instead of learning them from it. Recorded limits stay provisional for 14 days: confirm them, adjust them, or roll back to unlimited below; silence auto-confirms with an alert, and excess warnings in the meantime say the limits are provisional. A legacy acknowledgement on a scheduled-only dataset (enabled schedule, no source URL) instead gets a review deadline 30 days out, a warning 7 days before, and then pauses on scheduled re-checks until you set explicit limits or deliver a real file. Total acknowledged absolute deviation per delivery is also capped for the whole dataset, so many deviation bounds cannot multiply into unbounded accepted deviation; the largest deviations count again first.</p>
+<p class="muted">Acknowledge a known warning so it stops nagging: acknowledged warnings stay listed on run and share pages, marked acknowledged, but weigh zero in the score and stay out of warning counts, badges, digest totals, and warning alerts. The excluded count is always shown separately. Any contract change reactivates acknowledged warnings. Each acknowledgement covers a volume: up to the greater of twice the count you acknowledged or that count plus ten, per delivery. Warnings past that ceiling count as unacknowledged for that run, so growth never hides; you can raise a ceiling below. Total acknowledged warnings per delivery are also capped for the whole dataset, so many group ceilings cannot multiply into unbounded cover, and acknowledging a numeric aggregate warning (a sum, balance, or total band) also bounds the deviation: a later total farther from expected than the greater of twice the deviation you accepted or that deviation plus one counts again. A whole-rule group-sum acknowledgement bounds each observed group by its own deviation; a group never observed gets a floor bound of one unit only. You can also set a materiality percentage of the expected total; whichever bound is larger applies. Acknowledgements made before these guards have no limit yet: the next newly delivered file passes without a growth or deviation check and is used to record the limits, and you are alerted with the recorded numbers. Scheduled re-checks do not record limits. Set explicit limits below before that delivery to choose your own instead of learning them from it. Recorded limits stay provisional for a window scaled to how often this dataset delivers (14 days minimum, up to 120 for slow cadences, so a monthly file gets a second delivery before silence confirms limits learned from one file): confirm them, adjust them, or roll back to unlimited below; silence auto-confirms with an alert, and excess warnings in the meantime say the limits are provisional. A legacy acknowledgement on a scheduled-only dataset (enabled schedule, no source URL) instead gets a review deadline one cadence window out (30 days minimum, up to 180), a warning 7 days before, and then pauses on scheduled re-checks until you set explicit limits or deliver a real file; you can snooze that deadline once with a reason, and it clears by itself if the dataset stops being scheduled-only. Archiving the dataset stops scheduling, alerts, and deadlines while keeping all data. Total acknowledged absolute deviation per delivery is also capped for the whole dataset, so many deviation bounds cannot multiply into unbounded accepted deviation; the largest deviations count again first.</p>
 {% if ack_groups %}
 <h3>Warnings on the latest run</h3>
 {% if ack_truncated %}<p class="muted small">The latest run stored a capped violation list, so these groups may be partial.</p>{% endif %}
@@ -359,6 +375,7 @@
   <button type="submit" class="btn btn-small">Set deviation cap</button>
   <span class="muted small">applies from the next delivery; leave blank for the derived default, which is not the same as no cap</span>
 </form>{% endif %}
+<p class="muted small">Review windows for this dataset: provisional recorded limits auto-confirm after {{ ack_cadence.provisional_days }} days of silence, and a scheduled-only review deadline is set {{ ack_cadence.review_days }} days out{% if ack_cadence.basis == 'history' %} (twice the median delivery interval of {{ '%.1f'|format(ack_cadence.interval_days) }} days plus three, within the minimum and maximum){% elif ack_cadence.basis == 'setting' %} (from your stated expected interval of {{ ack_cadence.interval_days|int }} days; set it under Recurring delivery){% else %} (the minimum windows, because delivery history is too thin to measure an interval; state an expected interval under Recurring delivery to scale them){% endif %}.</p>
 <ul>
   {% for ack in warning_acknowledgements %}
   <li>
@@ -373,7 +390,7 @@
     {% if ack.materiality_percent is not none %}&middot; materiality {{ ack.materiality_percent }}% of expected (the more forgiving bound applies){% endif %}
     {% if ack.backfilled_at %}&middot; guards recorded from a later delivery{% endif %}
     {% if ack.provisional %}&middot; <span class="badge">provisional limits, confirm by {{ ack.backfill_provisional_until[:10] }}</span> learned from one delivery that was not checked against any limit; if that file was not normal, adjust or roll back below, or they auto-confirm on that date{% endif %}
-    {% if ack.review_deadline_at and ack.legacy and not ack.backfill_declined_at %}&middot; <span class="badge">{% if ack.review_paused %}paused since {{ ack.review_deadline_at[:10] }}: known warnings warn again on scheduled re-checks{% else %}review deadline {{ ack.review_deadline_at[:10] }}, then known warnings warn again on scheduled re-checks{% endif %}</span> set explicit limits below or deliver a real file to resume{% endif %}
+    {% if ack.review_deadline_at and ack.legacy %}&middot; <span class="badge">{% if ack.review_paused %}paused since {{ ack.review_deadline_at[:10] }}: known warnings warn again on scheduled re-checks{% else %}review deadline {{ ack.review_deadline_at[:10] }}, then known warnings warn again on scheduled re-checks{% endif %}</span> set explicit limits below or deliver a real file to resume{% if ack.review_snoozed_at %}; snoozed once{% if ack.review_snooze_reason %} ({{ ack.review_snooze_reason }}){% endif %}{% endif %}{% endif %}
     {% if ack.backfill_declined_at %}&middot; recorded limits rolled back by you; unlimited by your choice{% endif %}
     {% if ack.last_matched_count is not none %}&middot; latest run matched {{ ack.last_matched_count }}{% if ack.ceiling is not none and ack.last_matched_count > ack.ceiling %} <span class="badge">past ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% elif ack.near_ceiling %} <span class="badge">near ceiling: {{ ack.last_matched_count }} of {{ ack.ceiling }}</span>{% endif %}{% endif %}
     {% if ack.matched_trend %}&middot; matched last deliveries: {{ ack.matched_trend|join(', ') }}{% if ack.ceiling is not none %} of {{ ack.ceiling }} ceiling{% endif %}{% endif %}
@@ -422,6 +439,14 @@
       <label>Materiality % of expected <input type="number" name="materiality_percent" min="0" max="1000" step="any" value="{{ ack.materiality_percent if ack.materiality_percent is not none else '' }}" placeholder="off" aria-label="Materiality percentage of expected total"></label>
       <button type="submit" class="btn btn-small">Set materiality</button>
       <span class="muted small">the more forgiving bound applies; blank clears it and tightens back to the recorded deviation bound</span>
+    </form>
+    {% endif %}
+    {% if ack.review_deadline_at and ack.legacy and not ack.review_snoozed_at %}
+    <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/review-snooze" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Snooze review deadline once, reason <input type="text" name="reason" maxlength="200" required aria-label="Reason for snoozing the review deadline"></label>
+      <button type="submit" class="btn btn-small">Snooze deadline</button>
+      <span class="muted small">extends the deadline by one cadence window ({{ ack_cadence.review_days }} days); once only{% if ack.review_paused %}; this acknowledgement is paused and its warnings count again now, snoozing resumes hiding them until the new deadline{% endif %}</span>
     </form>
     {% endif %}
     <form method="post" action="/datasets/{{ dataset.id }}/warning-acknowledgements/{{ ack.id }}/revoke" class="inline-form">

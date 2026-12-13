@@ -148,6 +148,9 @@ def _partials():
             "freshness_time": settings["freshness_time"] or "",
             "offset": settings["freshness_utc_offset_minutes"],
             "row_pct": settings["row_count_change_pct"],
+            "expected_interval_days": settings.get(
+                "expected_interval_days"
+            ),
             "error": g.get("recurring_error"),
             "webhook_deliveries": store.list_webhook_deliveries(
                 _db(), dataset_id, limit=10
@@ -684,6 +687,24 @@ def recurring_settings(dataset_id):
                 dataset_id, "UTC offset must be whole minutes from -720 to 840."
             )
         settings["freshness_utc_offset_minutes"] = offset
+
+    interval_raw = (
+        form.get("expected_interval_days") or ""
+    ).strip()
+    settings["expected_interval_days"] = None
+    if interval_raw:
+        try:
+            interval_days = int(interval_raw)
+        except ValueError:
+            interval_days = 0
+        if not 1 <= interval_days <= store.MAX_EXPECTED_INTERVAL_DAYS:
+            return _dataset_page_with_error(
+                dataset_id,
+                "Expected interval must be whole days from 1 "
+                f"to {store.MAX_EXPECTED_INTERVAL_DAYS}, or "
+                "blank.",
+            )
+        settings["expected_interval_days"] = interval_days
 
     pct_raw = (form.get("row_count_change_pct") or "").strip()
     settings["row_count_change_pct"] = None

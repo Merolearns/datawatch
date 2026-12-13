@@ -88,6 +88,7 @@
           <option value="failing"{% if status_filter == 'failing' %} selected{% endif %}>Failing</option>
           <option value="no-data"{% if status_filter == 'no-data' %} selected{% endif %}>No data yet</option>
           <option value="healthy"{% if status_filter == 'healthy' %} selected{% endif %}>Healthy</option>
+          <option value="archived"{% if status_filter == 'archived' %} selected{% endif %}>Archived</option>
         </select>
       </div>
       {% if all_tags %}
@@ -108,7 +109,7 @@
     </form>
     {% if filtering %}
     <p class="muted small" role="status">
-      Showing {{ datasets|length }} of {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}{% if search %} matching &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %} with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}{% if tag_filter %} tagged &ldquo;{{ tag_filter }}&rdquo;{% endif %}.
+      Showing {{ datasets|length }} of {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}{% if search %} matching &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %} with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy', 'archived': 'Archived'}[status_filter] }}{% endif %}{% if tag_filter %} tagged &ldquo;{{ tag_filter }}&rdquo;{% endif %}.
     </p>
     {% endif %}
     {% if datasets %}
@@ -223,7 +224,7 @@
       <p class="muted">
         None of your {{ total_datasets }} dataset{{ 's' if total_datasets != 1 }}
         match{% if search %} &ldquo;{{ search }}&rdquo;{% endif %}{% if status_filter != 'all' %}
-        with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy'}[status_filter] }}{% endif %}{% if tag_filter %}
+        with status {{ {'late': 'Late', 'failing': 'Failing', 'no-data': 'No data yet', 'healthy': 'Healthy', 'archived': 'Archived'}[status_filter] }}{% endif %}{% if tag_filter %}
         tagged &ldquo;{{ tag_filter }}&rdquo;{% endif %}.
         <a href="/">Clear the filter</a> to see every dataset.
       </p>
