@@ -34,6 +34,15 @@
     </p>
     {% endif %}
 
+    {% if run.cross_skipped %}
+    <p class="note" role="status">
+    {{ run.cross_skipped }} blank or invalid
+    {{ "cell was" if run.cross_skipped == 1 else "cells were" }}
+    excluded from whole-file sums, counted per rule. A passing total
+    with exclusions is only as good as the cells that were counted.
+    </p>
+    {% endif %}
+
     {% if run.column_sources %}
     <p class="muted small">
       Header aliases used:
@@ -53,6 +62,14 @@
     </ul>
     {% if not has_source %}
     <p class="muted small">Clean and problem row files are not available for this run.</p>
+    {% endif %}
+    {% if file_level_errors %}
+    <p class="note" role="status">
+      <strong>Whole-file checks failed.</strong> Clean rows holds the
+      rows without row-level errors; it is not a corrected file. Fix
+      the whole-file problems below and resend the complete file
+      before importing anything.
+    </p>
     {% endif %}
 
     <h2>Problems by column</h2>

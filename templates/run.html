@@ -55,6 +55,15 @@
   </section>
   {% endif %}
 
+  {% if run.cross_skipped %}
+  <p class="note" role="status">
+    {{ run.cross_skipped }} blank or invalid
+    {{ "cell was" if run.cross_skipped == 1 else "cells were" }}
+    excluded from whole-file sums, counted per rule. A passing total
+    with exclusions is only as good as the cells that were counted.
+  </p>
+  {% endif %}
+
   {% if run.column_sources %}
   <p class="muted">
     Header aliases used:
@@ -159,7 +168,7 @@
         {% for v in error_violations[:200] %}
           <tr>
             <td>{{ v.row if v.row is not none else '—' }}</td>
-            <td>{{ v.column }}</td>
+            <td>{{ v.column or "Whole file" }}</td>
             <td>{{ v.rule }}</td>
             <td>{{ v.message }}</td>
             <td>{{ v.value if v.value is not none else '—' }}</td>
@@ -192,7 +201,7 @@
         {% for v in warning_violations[:200] %}
           <tr>
             <td>{{ v.row if v.row is not none else '—' }}</td>
-            <td>{{ v.column }}</td>
+            <td>{{ v.column or "Whole file" }}</td>
             <td>{{ v.rule }}</td>
             <td>{{ v.message }}</td>
             <td>{{ v.value if v.value is not none else '—' }}</td>

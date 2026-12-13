@@ -1958,7 +1958,19 @@ _CROSS_RULE_KEYS = {
         "tolerance", "relative_tolerance",
     ),
     "required_if": ("kind", "when_column", "when_value", "column"),
+    "sum_equals": (
+        "kind", "column", "expected", "expected_column", "tolerance",
+    ),
+    "balance": ("kind", "left", "right", "tolerance"),
+    "total_band": ("kind", "column", "min", "max"),
+    "row_count_band": ("kind", "min_rows", "max_rows"),
+    "group_unique": ("kind", "column", "group_by"),
 }
+
+
+def cross_rule_keys(kind):
+    """Whitelisted keys for a cross-rule kind, or None if unknown."""
+    return _CROSS_RULE_KEYS.get(kind)
 
 
 def sanitize_cross_rules(raw_rules, column_names):

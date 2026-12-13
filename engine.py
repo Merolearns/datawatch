@@ -84,13 +84,24 @@ WARNING_SCORE_WEIGHT = 0.25
 # Cross-field rules: contract-level checks between columns of one row
 # (due date on or after issue date, clicks not over impressions,
 # quantity times price equals line total, a column required when
-# another holds a value). A small fixed set, no expression language.
-# They live under the contract's "cross_rules" key, omitted when empty
-# so rule-free contracts keep their exact shape.
+# another holds a value) and aggregate checks over the whole file
+# (line items sum to the invoice total, debits balance credits, the
+# total or row count stays in an expected band, a key repeats only
+# across groups). A small fixed set, no expression language. They
+# live under the contract's "cross_rules" key, omitted when empty so
+# rule-free contracts keep their exact shape.
 MAX_CROSS_RULES = 20
-CROSS_RULE_KINDS = frozenset(("date_order", "compare", "product", "required_if"))
+CROSS_RULE_KINDS = frozenset((
+    "date_order", "compare", "product", "required_if",
+    "sum_equals", "balance", "total_band", "row_count_band",
+    "group_unique",
+))
 COMPARE_OPS = frozenset(("lte", "gte", "eq"))
 MAX_TOLERANCE = 1_000_000_000
+# Aggregate constants (expected totals, band bounds) stay under the
+# exact-integer limit of a JSON number, so a saved rule means the
+# same total after every round-trip.
+MAX_AGGREGATE_VALUE = 10 ** 15
 
 # Shared by authenticated runs and the checker. Never wait while holding a
 # request or scheduler thread. Two admitted jobs fit the single worker budget.
@@ -241,12 +252,21 @@ def validate_contract(contract, *, name=None, check_patterns=False):
 def cross_rule_columns(rule):
     """Column names a cross-field rule references, in reading order."""
     kind = rule.get("kind") if isinstance(rule, dict) else None
-    if kind in ("date_order", "compare"):
+    if kind in ("date_order", "compare", "balance"):
         return [rule.get("left"), rule.get("right")]
     if kind == "product":
         return [rule.get("left"), rule.get("right"), rule.get("result")]
     if kind == "required_if":
         return [rule.get("when_column"), rule.get("column")]
+    if kind == "sum_equals":
+        names = [rule.get("column")]
+        if rule.get("expected_column") is not None:
+            names.append(rule.get("expected_column"))
+        return names
+    if kind == "total_band":
+        return [rule.get("column")]
+    if kind == "group_unique":
+        return [rule.get("column"), rule.get("group_by")]
     return []
 
 
@@ -264,6 +284,46 @@ def _validate_tolerance(rule, key, maximum):
         raise ValueError(
             f"Cross-field rule {key} must be a number from 0 to {maximum:g}."
         )
+
+
+def _require_numeric(types, names, label):
+    for name in names:
+        if types[name] not in ("integer", "number"):
+            raise ValueError(
+                f"{label} needs numeric columns; "
+                f"{name!r} is {types[name]}."
+            )
+
+
+def _validate_aggregate_value(rule, key):
+    value = rule.get(key)
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or abs(value) > MAX_AGGREGATE_VALUE
+    ):
+        raise ValueError(
+            f"Cross-field rule {key} must be a number from "
+            f"-{MAX_AGGREGATE_VALUE:g} to {MAX_AGGREGATE_VALUE:g}."
+        )
+
+
+def _validate_band(rule, low_key, high_key, label):
+    _validate_aggregate_value(rule, low_key)
+    _validate_aggregate_value(rule, high_key)
+    if rule.get(low_key) is None and rule.get(high_key) is None:
+        raise ValueError(
+            f"A {label.lower()} needs a minimum, a maximum, or both."
+        )
+    if (
+        rule.get(low_key) is not None
+        and rule.get(high_key) is not None
+        and rule[low_key] > rule[high_key]
+    ):
+        raise ValueError(f"{label} minimum is above its maximum.")
 
 
 def _validate_cross_rules(contract, columns):
@@ -287,7 +347,8 @@ def _validate_cross_rules(contract, columns):
         if kind not in CROSS_RULE_KINDS:
             raise ValueError(
                 "Cross-field rule kind must be date_order, compare, "
-                "product, or required_if."
+                "product, required_if, sum_equals, balance, "
+                "total_band, row_count_band, or group_unique."
             )
         names = cross_rule_columns(rule)
         for name in names:
@@ -370,7 +431,82 @@ def _validate_cross_rules(contract, columns):
                     f"{when_column!r}'s allowed values, so the rule "
                     "could never fire on a clean row."
                 )
-        marker = json.dumps(rule, sort_keys=True, default=str)
+        elif kind == "sum_equals":
+            _require_numeric(types, names, "Sum rule")
+            expected = rule.get("expected")
+            expected_column = rule.get("expected_column")
+            if (expected is None) == (expected_column is None):
+                raise ValueError(
+                    "A sum rule needs exactly one expected total: a "
+                    "number, or a column holding the total."
+                )
+            if expected is not None:
+                _validate_aggregate_value(rule, "expected")
+            elif expected_column == rule.get("column"):
+                raise ValueError(
+                    "A sum rule total column must be a different "
+                    "column from the one being summed."
+                )
+            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
+        elif kind == "balance":
+            left, right = names
+            if left == right:
+                raise ValueError(
+                    "A balance rule needs two different columns."
+                )
+            _require_numeric(types, names, "Balance rule")
+            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
+        elif kind == "total_band":
+            _require_numeric(types, names, "Total band rule")
+            _validate_band(rule, "min", "max", "Total band rule")
+        elif kind == "row_count_band":
+            for key in ("min_rows", "max_rows"):
+                value = rule.get(key)
+                if value is None:
+                    continue
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or not 0 <= value <= MAX_ROWS
+                ):
+                    raise ValueError(
+                        f"Row count rule {key} must be a whole "
+                        f"number from 0 to {MAX_ROWS:,}."
+                    )
+            if rule.get("min_rows") is None and rule.get("max_rows") is None:
+                raise ValueError(
+                    "A row count rule needs a minimum, a maximum, "
+                    "or both."
+                )
+            if rule.get("min_rows") == 0 and rule.get("max_rows") is None:
+                raise ValueError(
+                    "A row count minimum of 0 checks nothing; give a "
+                    "real minimum or a maximum."
+                )
+            if (
+                rule.get("min_rows") is not None
+                and rule.get("max_rows") is not None
+                and rule["min_rows"] > rule["max_rows"]
+            ):
+                raise ValueError(
+                    "Row count rule minimum is above its maximum."
+                )
+        elif kind == "group_unique":
+            column, group_by = names
+            if column == group_by:
+                raise ValueError(
+                    "A group-unique rule needs two different columns."
+                )
+        marker = json.dumps(
+            {
+                key: int(value)
+                if isinstance(value, float) and value.is_integer()
+                else value
+                for key, value in rule.items()
+            },
+            sort_keys=True,
+            default=str,
+        )
         if marker in seen:
             raise ValueError("The same cross-field rule is listed twice.")
         seen.add(marker)
@@ -411,7 +547,60 @@ def describe_cross_rule(rule):
             f"{rule.get('column')} required when "
             f"{rule.get('when_column')} is {rule.get('when_value')!r}"
         )
+    if kind == "sum_equals":
+        if rule.get("expected_column") is not None:
+            text = (
+                f"{rule.get('column')} sums to the "
+                f"{rule.get('expected_column')} total"
+            )
+        else:
+            text = (
+                f"{rule.get('column')} sums to "
+                f"{_show_rule_number(rule.get('expected'))}"
+            )
+        if rule.get("tolerance"):
+            text += f" (tolerance {rule['tolerance']:g})"
+        return text
+    if kind == "balance":
+        text = f"{rule.get('left')} and {rule.get('right')} sums balance"
+        if rule.get("tolerance"):
+            text += f" (tolerance {rule['tolerance']:g})"
+        return text
+    if kind == "total_band":
+        return (
+            f"{rule.get('column')} total "
+            f"{_band_words(rule.get('min'), rule.get('max'))}"
+        )
+    if kind == "row_count_band":
+        return (
+            "row count "
+            f"{_band_words(rule.get('min_rows'), rule.get('max_rows'))}"
+        )
+    if kind == "group_unique":
+        return (
+            f"{rule.get('column')} unique within "
+            f"{rule.get('group_by')}"
+        )
     return "cross-field rule"
+
+
+def _show_rule_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, int):
+        return f"{value:,}"
+    return format(value, ".15g")
+
+
+def _band_words(low, high):
+    if low is not None and high is not None:
+        return (
+            f"between {_show_rule_number(low)} and "
+            f"{_show_rule_number(high)}"
+        )
+    if low is not None:
+        return f"at least {_show_rule_number(low)}"
+    return f"at most {_show_rule_number(high)}"
 
 
 def csv_records(text, delimiter=","):
@@ -1405,6 +1594,7 @@ def violation_metadata(result):
         counts.append(dict(violation))
     metadata = counts.result()
     metadata.pop("violations")
+    metadata["cross_skipped"] = result.get("cross_skipped", 0)
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
         metadata["violations_truncated"] = result.get(
@@ -1587,12 +1777,259 @@ def _exact_decimal(*numbers):
 
 
 def _show_decimal(number):
-    text = format(number.normalize(), "f") if number else "0"
-    return text
+    if not number:
+        return "0"
+    # normalize() rounds to the context precision (28 by default),
+    # which would quietly rewrite a large exact sum; give it room
+    # for every digit the number carries.
+    with localcontext() as context:
+        context.prec = max(50, len(number.as_tuple().digits) + 10)
+        return format(number.normalize(), "f")
+
+
+def _decimal_sum(values):
+    """Exact sum of Decimals at full operand precision."""
+    if not values:
+        return Decimal(0)
+    high = max(value.adjusted() for value in values)
+    low = min(value.as_tuple().exponent for value in values)
+    precision = max(50, high - low + len(str(len(values))) + 2)
+    with localcontext() as context:
+        context.prec = precision
+        return sum(values, Decimal(0))
+
+
+def _column_total(rows, header, col_type):
+    """Sum one numeric column the way a spreadsheet SUM does.
+
+    Blank and type-invalid cells are excluded, never guessed at;
+    their own required or type violations already flag them. Returns
+    (total, excluded) so the caller can disclose the exclusion
+    instead of presenting a partial sum as the whole story.
+    """
+    values = []
+    excluded = 0
+    for row in rows:
+        value = row.get(header, "")
+        number = (
+            _decimal(value)
+            if value != "" and _type_is_valid(value, col_type)
+            else None
+        )
+        if number is None:
+            excluded += 1
+        else:
+            values.append(number)
+    return _decimal_sum(values), excluded
+
+
+def _excluded_note(excluded, column):
+    if not excluded:
+        return ""
+    cells = "cell was" if excluded == 1 else "cells were"
+    return (
+        f"; {excluded} blank or invalid {column} {cells} "
+        "excluded from the sum, so fix or confirm those cells "
+        "first and the total may change"
+    )
+
+
+def _evaluate_aggregate_rule(rule, rows, columns, arrived, violations):
+    """One aggregate or group rule; returns (checks, skipped)."""
+    kind = rule["kind"]
+    if kind == "row_count_band":
+        count = len(rows)
+        low, high = rule.get("min_rows"), rule.get("max_rows")
+        message = None
+        if low is not None and count < low:
+            message = (
+                f"File has {count} {'row' if count == 1 else 'rows'}, "
+                f"below the expected minimum of {low} rows"
+            )
+        elif high is not None and count > high:
+            message = (
+                f"File has {count} rows, above the expected "
+                f"maximum of {high} rows"
+            )
+        if message:
+            violations.append(
+                _violation(None, None, "row_count_band", message, str(count))
+            )
+        return 1, 0
+    if kind == "group_unique":
+        column, group_by = rule["column"], rule["group_by"]
+        seen = {}
+        checks = 0
+        for row_idx, row in enumerate(rows):
+            value = row.get(arrived[0], "")
+            group = row.get(arrived[1], "")
+            if value == "" or group == "":
+                continue
+            if not _type_is_valid(
+                value, columns[column].get("type", "string"),
+                columns[column].get("date_format"),
+            ) or not _type_is_valid(
+                group, columns[group_by].get("type", "string"),
+                columns[group_by].get("date_format"),
+            ):
+                continue
+            checks += 1
+            key = (group, value)
+            if key in seen:
+                violations.append(
+                    _violation(
+                        row_idx + 1,
+                        column,
+                        "group_unique",
+                        f"{column} {value!r} repeats within "
+                        f"{group_by} {group!r}; first appeared in "
+                        f"row {seen[key]}",
+                        value,
+                    )
+                )
+            else:
+                seen[key] = row_idx + 1
+        return checks, 0
+
+    tolerance = Decimal(str(rule.get("tolerance") or 0))
+    if kind == "balance":
+        left, right = rule["left"], rule["right"]
+        left_total, left_excluded = _column_total(
+            rows, arrived[0], columns[left].get("type", "string")
+        )
+        right_total, right_excluded = _column_total(
+            rows, arrived[1], columns[right].get("type", "string")
+        )
+        with _exact_decimal(left_total, right_total, tolerance):
+            difference = left_total - right_total
+            failed = abs(difference) > tolerance
+        if failed:
+            message = (
+                f"{left} sums to {_show_decimal(left_total)}, "
+                f"{right} sums to {_show_decimal(right_total)}: "
+                f"{left} is {_show_decimal(abs(difference))} "
+                f"{'more' if difference > 0 else 'less'} than {right}"
+            )
+            if tolerance:
+                message += f" (tolerance {_show_decimal(tolerance)})"
+            message += _excluded_note(left_excluded, left)
+            message += _excluded_note(right_excluded, right)
+            violations.append(
+                _violation(
+                    None, left, "balance", message,
+                    _show_decimal(left_total),
+                )
+            )
+        return 1, left_excluded + right_excluded
+
+    column = rule["column"]
+    total, excluded = _column_total(
+        rows, arrived[0], columns[column].get("type", "string")
+    )
+    if kind == "total_band":
+        low = (
+            Decimal(str(rule["min"])) if rule.get("min") is not None
+            else None
+        )
+        high = (
+            Decimal(str(rule["max"])) if rule.get("max") is not None
+            else None
+        )
+        message = None
+        if low is not None and total < low:
+            message = (
+                f"{column} sums to {_show_decimal(total)}, below "
+                f"the expected minimum {_show_decimal(low)}"
+            )
+        elif high is not None and total > high:
+            message = (
+                f"{column} sums to {_show_decimal(total)}, above "
+                f"the expected maximum {_show_decimal(high)}"
+            )
+        if message:
+            message += _excluded_note(excluded, column)
+            violations.append(
+                _violation(
+                    None, column, "total_band", message,
+                    _show_decimal(total),
+                )
+            )
+        return 1, excluded
+
+    # sum_equals: a constant total, or a column holding the total on
+    # every row (the header-total pattern). The total column must
+    # agree with itself before it can judge the sum.
+    expected_column = rule.get("expected_column")
+    if expected_column is None:
+        expected = Decimal(str(rule["expected"]))
+        expected_words = f"expected {_show_decimal(expected)}"
+    else:
+        totals = set()
+        for row in rows:
+            value = row.get(arrived[1], "")
+            if value == "" or not _type_is_valid(
+                value, columns[expected_column].get("type", "string")
+            ):
+                continue
+            number = _decimal(value)
+            if number is not None:
+                totals.add(number.normalize())
+        if not totals:
+            violations.append(
+                _violation(
+                    None,
+                    expected_column,
+                    "sum_equals",
+                    f"{expected_column} is blank or invalid on every "
+                    f"row, so the {column} total could not be checked",
+                    None,
+                )
+            )
+            return 1, excluded
+        if len(totals) > 1:
+            shown = ", ".join(
+                _show_decimal(value) for value in sorted(totals)[:3]
+            )
+            violations.append(
+                _violation(
+                    None,
+                    expected_column,
+                    "sum_equals",
+                    f"{expected_column} must hold one total for the "
+                    f"whole file, but it has {len(totals)} different "
+                    f"values ({shown})",
+                    None,
+                )
+            )
+            return 1, excluded
+        expected = totals.pop()
+        expected_words = (
+            f"expected the {expected_column} total "
+            f"{_show_decimal(expected)}"
+        )
+    with _exact_decimal(total, expected, tolerance):
+        difference = total - expected
+        failed = abs(difference) > tolerance
+    if failed:
+        message = (
+            f"{column} sums to {_show_decimal(total)}, "
+            f"{expected_words}: {_show_decimal(abs(difference))} "
+            f"{'more' if difference > 0 else 'less'} than expected"
+        )
+        if tolerance:
+            message += f" (tolerance {_show_decimal(tolerance)})"
+        message += _excluded_note(excluded, column)
+        violations.append(
+            _violation(
+                None, column, "sum_equals", message,
+                _show_decimal(total),
+            )
+        )
+    return 1, excluded
 
 
 def _evaluate_cross_rules(rows, contract, resolved, violations):
-    """Run cross-field rules row by row; returns checks actually run.
+    """Run cross-field rules; returns (checks run, skipped operands).
 
     A row is judged only when every operand arrived, is non-blank,
     and passes its own type check. Blank and type-invalid operands
@@ -1608,22 +2045,45 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     violation already says what to fix. Cross-field violations are
     errors like column violations: they count in the score, the
     attributed column's stats, and the bad-row split.
+
+    Aggregate rules (sum, balance, bands) judge the whole file once,
+    so each counts as one check and its violation is file-level
+    (row None): no single row is blamed, the clean/bad split is
+    untouched, and the verdict still fails on the error. Sums follow
+    spreadsheet SUM semantics: blank and type-invalid cells are
+    excluded and counted in the returned skipped total, and the
+    violation message discloses the exclusion. A sum rule whose
+    total column holds no usable value fails visibly instead of
+    skipping: a control that never ran must not look like a pass.
+    Group-unique judges row by row like the
+    column unique rule, scoped to each group value.
     """
     rules = contract.get("cross_rules") or []
-    if not rules or not rows:
-        return 0
+    if not rules:
+        return 0, 0
     columns = {
         column["name"]: column
         for column in contract.get("columns", [])
         if isinstance(column, dict) and column.get("name")
     }
     checks = 0
+    skipped = 0
     for rule in rules:
         names = cross_rule_columns(rule)
         arrived = [resolved.get(name) for name in names]
         if any(header is None for header in arrived):
             continue
         kind = rule["kind"]
+        if kind in (
+            "sum_equals", "balance", "total_band",
+            "row_count_band", "group_unique",
+        ):
+            judged, rule_skipped = _evaluate_aggregate_rule(
+                rule, rows, columns, arrived, violations
+            )
+            checks += judged
+            skipped += rule_skipped
+            continue
         for row_idx, row in enumerate(rows):
             row_num = row_idx + 1
             values = [row.get(header, "") for header in arrived]
@@ -1742,7 +2202,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                             values[2],
                         )
                     )
-    return checks
+    return checks, skipped
 
 
 def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict:
@@ -1975,7 +2435,7 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         }
 
     errors_before_cross = violations.errors
-    cross_checks = _evaluate_cross_rules(
+    cross_checks, cross_skipped = _evaluate_cross_rules(
         rows, contract, resolved, violations
     )
     checks_run += cross_checks
@@ -2009,6 +2469,9 @@ def validate(rows: list[dict[str, str]], contract: dict, *, counts=None) -> dict
         # after adding rules can be read honestly.
         "cross_checks_run": cross_checks,
         "cross_errors": errors - errors_before_cross,
+        # Operand cells excluded from aggregate sums (blank or
+        # type-invalid), counted per rule. Disclosed, never silent.
+        "cross_skipped": cross_skipped,
         # Columns that arrived under an alias: {contract name: header
         # name in the file}. Canonical arrivals are not listed.
         "column_sources": {

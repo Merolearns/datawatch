@@ -299,7 +299,15 @@
     another date (due date after issue date), one number against another
     (clicks not over impressions), a product that must equal a total
     (quantity x price), or a column required when another holds a value
-    (paid_at when status is paid). A row with a blank or invalid operand
+    (paid_at when status is paid). Whole-file checks judge the delivery
+    once: a column sums to an expected total or to a total column that
+    repeats the same value on every row (line items against the invoice
+    total), two columns balance (debits against credits), a total or
+    the row count stays in an expected band (catches truncated or
+    doubled deliveries), or a value is unique within each group (one
+    row per SKU per location). Sums skip blank and invalid cells the
+    way a spreadsheet SUM does, and the report says how many were
+    skipped. A row with a blank or invalid operand
     is judged by the column rules only, never double-flagged. Tolerance
     is how far a compare or product may be off before it flags, for
     rounding: 0.01 allows one cent. Relative tolerance is a fraction of
@@ -319,6 +327,12 @@
           <option value="compare" {% if rule.kind == 'compare' %}selected{% endif %}>number compare</option>
           <option value="product" {% if rule.kind == 'product' %}selected{% endif %}>product equals</option>
           <option value="required_if" {% if rule.kind == 'required_if' %}selected{% endif %}>required when</option>
+          <option value="sum_equals" {% if rule.kind == 'sum_equals' %}selected{% endif %}>column sums to total</option>
+          <option value="sum_equals_column" {% if rule.kind == 'sum_equals_column' %}selected{% endif %}>column sums to total column</option>
+          <option value="balance" {% if rule.kind == 'balance' %}selected{% endif %}>sums balance</option>
+          <option value="total_band" {% if rule.kind == 'total_band' %}selected{% endif %}>total in band</option>
+          <option value="row_count_band" {% if rule.kind == 'row_count_band' %}selected{% endif %}>row count in band</option>
+          <option value="group_unique" {% if rule.kind == 'group_unique' %}selected{% endif %}>unique within group</option>
         </select>
       </div>
       <div class="field">
@@ -364,6 +378,18 @@
       <div class="field">
         <label>When first column is</label>
         <input type="text" name="rule_when_value" aria-label="Trigger value" placeholder="paid, required-when only" value="{{ rule.when_value or '' }}">
+      </div>
+      <div class="field">
+        <label>Expected total</label>
+        <input type="text" name="rule_expected" aria-label="Expected total" placeholder="1000, sum-to-total only" value="{{ rule.expected if rule.expected is defined and rule.expected != '' else '' }}">
+      </div>
+      <div class="field">
+        <label>Minimum</label>
+        <input type="text" name="rule_min" aria-label="Band minimum" placeholder="band rules, optional" value="{{ rule.min if rule.min is defined and rule.min != '' else '' }}">
+      </div>
+      <div class="field">
+        <label>Maximum</label>
+        <input type="text" name="rule_max" aria-label="Band maximum" placeholder="band rules, optional" value="{{ rule.max if rule.max is defined and rule.max != '' else '' }}">
       </div>
       <p class="muted small rule-preview" aria-live="polite"></p>
     </div>
@@ -443,6 +469,17 @@ function describeRule(row) {
   }
   if (kind === 'product') return 'Every row: ' + left + ' x ' + right + ' equals ' + result + '.';
   if (kind === 'required_if') return 'Every row: ' + right + ' required when ' + left + ' is "' + when + '".';
+  var expected = row.querySelector('input[name="rule_expected"]').value;
+  var min = row.querySelector('input[name="rule_min"]').value;
+  var max = row.querySelector('input[name="rule_max"]').value;
+  var band = (min && max) ? 'between ' + min + ' and ' + max
+    : min ? 'at least ' + min : max ? 'at most ' + max : 'in band (set a minimum or maximum)';
+  if (kind === 'sum_equals') return 'Whole file: ' + left + ' sums to ' + (expected || '(expected total)') + '.';
+  if (kind === 'sum_equals_column') return 'Whole file: ' + left + ' sums to the ' + right + ' total. Use this only when the same total repeats on every row.';
+  if (kind === 'balance') return 'Whole file: ' + left + ' and ' + right + ' sums balance.';
+  if (kind === 'total_band') return 'Whole file: ' + left + ' total ' + band + ' (bounds included).';
+  if (kind === 'row_count_band') return 'Whole file: row count ' + band + ' (bounds included, header not counted).';
+  if (kind === 'group_unique') return 'Every row: ' + left + ' unique within each ' + right + '.';
   return '';
 }
 function refreshRulePreviews() {

@@ -129,7 +129,7 @@
         {% for v in shown %}
           <tr>
             <td>{{ v.row if v.row else "file" }}</td>
-            <td>{{ v.column }}</td>
+            <td>{{ v.column or "Whole file" }}</td>
             <td>{{ v.rule }}</td>
             <td>{{ v.message }}</td>
             <td><code>{{ v.value if v.value is not none }}</code></td>

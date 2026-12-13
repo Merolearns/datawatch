@@ -106,7 +106,22 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   numeric compare with optional tolerance (clicks not over impressions),
   product equals a total within absolute or relative tolerance (quantity
   x price equals line total, exact decimal arithmetic), and required
-  when another column holds a value (paid_at when status is paid). Up to
+  when another column holds a value (paid_at when status is paid).
+  Aggregate rules judge the whole file once: a column sums to an
+  expected total or to a total column holding one value on every row
+  (line items against the invoice total; a total column that disagrees
+  with itself is flagged), two columns balance (debits against
+  credits), a total or the row count stays in an expected band
+  (catches truncated or doubled deliveries), and a value is unique
+  within each group (one row per SKU per location). Aggregate
+  violations are file-level: no row is blamed, the clean/bad split is
+  untouched, and the delivery still fails. Each aggregate rule counts
+  as one check. Sums follow spreadsheet SUM semantics with exact
+  decimal arithmetic: blank and type-invalid cells are excluded, the
+  violation message discloses how many, and the result counts them in
+  `cross_skipped`. A total column blank on every row fails visibly
+  instead of skipping, so a control that never ran cannot look like a
+  pass. Band bounds are inclusive. Up to
   20 rules per contract, edited in the builder with column pickers. A row
   whose operand is blank or type-invalid is judged by the column rules
   only, never double-flagged; a rule whose column is missing from the
@@ -541,7 +556,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1032 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1072 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

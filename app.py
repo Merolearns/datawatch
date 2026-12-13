@@ -217,6 +217,9 @@ def _parse_cross_rules_form(form):
     tolerances = form.getlist("rule_tolerance")
     relatives = form.getlist("rule_relative_tolerance")
     when_values = form.getlist("rule_when_value")
+    expecteds = form.getlist("rule_expected")
+    minimums = form.getlist("rule_min")
+    maximums = form.getlist("rule_max")
 
     def field(values, i):
         return values[i].strip() if i < len(values) else ""
@@ -241,15 +244,22 @@ def _parse_cross_rules_form(form):
             # fields are the signal a rule was started and abandoned.
             # Never drop it quietly: the owner would believe a rule
             # exists that does not.
-            if field(tolerances, i) or field(relatives, i) or field(
-                when_values, i
+            if (
+                field(tolerances, i)
+                or field(relatives, i)
+                or field(when_values, i)
+                or field(expecteds, i)
+                or field(minimums, i)
+                or field(maximums, i)
             ):
                 return None, (
                     "One cross-field rule row is unfinished: pick its "
-                    "kind, or clear its tolerance and trigger value."
+                    "kind, or clear its numbers and trigger value."
                 )
             continue
-        if kind not in engine.CROSS_RULE_KINDS:
+        # sum_equals_column is the builder's spelling of a sum rule
+        # whose expected total lives in another column.
+        if kind not in engine.CROSS_RULE_KINDS and kind != "sum_equals_column":
             return None, "Pick a cross-field rule kind from the list."
         left = field(lefts, i)
         right = field(rights, i)
@@ -286,13 +296,70 @@ def _parse_cross_rules_form(form):
                 return None, error
             if value is not None:
                 rule["relative_tolerance"] = value
-        else:  # required_if
+        elif kind == "required_if":
             rule = {
                 "kind": kind,
                 "when_column": left,
                 "when_value": field(when_values, i),
                 "column": right,
             }
+        elif kind in ("sum_equals", "sum_equals_column", "balance"):
+            if kind == "balance":
+                rule = {"kind": kind, "left": left, "right": right}
+            elif kind == "sum_equals_column":
+                rule = {
+                    "kind": "sum_equals",
+                    "column": left,
+                    "expected_column": right,
+                }
+            else:
+                value, error = tolerance(expecteds, i, "expected total")
+                if error:
+                    return None, error
+                if value is None:
+                    return None, (
+                        "A sum rule needs its expected total; type it, "
+                        "or pick the sum-equals-total-column kind."
+                    )
+                rule = {
+                    "kind": "sum_equals",
+                    "column": left,
+                    "expected": value,
+                }
+            value, error = tolerance(tolerances, i, "tolerance")
+            if error:
+                return None, error
+            if value is not None:
+                rule["tolerance"] = value
+        elif kind == "total_band":
+            rule = {"kind": kind, "column": left}
+            for values, key, label in (
+                (minimums, "min", "minimum"),
+                (maximums, "max", "maximum"),
+            ):
+                value, error = tolerance(values, i, label)
+                if error:
+                    return None, error
+                if value is not None:
+                    rule[key] = value
+        elif kind == "row_count_band":
+            rule = {"kind": kind}
+            for values, key, label in (
+                (minimums, "min_rows", "minimum rows"),
+                (maximums, "max_rows", "maximum rows"),
+            ):
+                raw = field(values, i)
+                if not raw:
+                    continue
+                try:
+                    rule[key] = int(raw)
+                except ValueError:
+                    return None, (
+                        f"Cross-field rule {label} must be a whole "
+                        "number."
+                    )
+        else:  # group_unique
+            rule = {"kind": kind, "column": left, "group_by": right}
         rules.append(rule)
     return rules, None
 
@@ -303,12 +370,26 @@ def _rule_rows(rules):
     for rule in rules or []:
         if not isinstance(rule, dict):
             continue
+        kind = rule.get("kind") or ""
+        if kind == "sum_equals" and rule.get("expected_column"):
+            kind = "sum_equals_column"
         rows.append(
             {
-                "kind": rule.get("kind") or "",
-                "left": rule.get("left") or rule.get("when_column") or "",
+                "kind": kind,
+                "left": (
+                    rule.get("left")
+                    or rule.get("when_column")
+                    or rule.get("column")
+                    or ""
+                ),
                 "op": rule.get("op") or "lte",
-                "right": rule.get("right") or rule.get("column") or "",
+                "right": (
+                    rule.get("right")
+                    or rule.get("expected_column")
+                    or rule.get("group_by")
+                    or rule.get("column")
+                    or ""
+                ),
                 "result": rule.get("result") or "",
                 "tolerance": (
                     rule["tolerance"]
@@ -321,6 +402,21 @@ def _rule_rows(rules):
                     else ""
                 ),
                 "when_value": rule.get("when_value") or "",
+                "expected": (
+                    rule["expected"]
+                    if rule.get("expected") is not None
+                    else ""
+                ),
+                "min": (
+                    rule["min"]
+                    if rule.get("min") is not None
+                    else rule.get("min_rows", "")
+                ),
+                "max": (
+                    rule["max"]
+                    if rule.get("max") is not None
+                    else rule.get("max_rows", "")
+                ),
             }
         )
     return rows
@@ -336,13 +432,16 @@ def _builder_rule_prefill(form):
     tolerances = form.getlist("rule_tolerance")
     relatives = form.getlist("rule_relative_tolerance")
     when_values = form.getlist("rule_when_value")
+    expecteds = form.getlist("rule_expected")
+    minimums = form.getlist("rule_min")
+    maximums = form.getlist("rule_max")
 
     def field(values, i, limit=engine.MAX_COLUMN_NAME):
         return values[i][:limit] if i < len(values) else ""
 
     rows = []
     for i, kind in enumerate(kinds):
-        if kind not in engine.CROSS_RULE_KINDS:
+        if kind not in engine.CROSS_RULE_KINDS and kind != "sum_equals_column":
             continue
         rows.append(
             {
@@ -354,6 +453,9 @@ def _builder_rule_prefill(form):
                 "tolerance": field(tolerances, i, engine.MAX_LIMIT),
                 "relative_tolerance": field(relatives, i, engine.MAX_LIMIT),
                 "when_value": field(when_values, i, engine.MAX_ALLOWED_VALUE),
+                "expected": field(expecteds, i, engine.MAX_LIMIT),
+                "min": field(minimums, i, engine.MAX_LIMIT),
+                "max": field(maximums, i, engine.MAX_LIMIT),
             }
         )
     return rows
@@ -419,6 +521,19 @@ def _parse_contract_import(text):
     ) or "Imported contract"
     contract = {"name": name, "columns": columns}
     raw_rules = contract_in.get("cross_rules")
+    if isinstance(raw_rules, list) and any(
+        isinstance(rule, dict)
+        and checker.cross_rule_keys(rule.get("kind")) is not None
+        and not set(rule) <= set(checker.cross_rule_keys(rule.get("kind")))
+        for rule in raw_rules
+    ):
+        # An unknown field inside a known rule could be a newer
+        # rule option; dropping it would silently change the
+        # rule's meaning, so the import refuses instead.
+        return None, (
+            "Some cross-field rules could not be imported: a rule "
+            "carries fields this version does not understand."
+        )
     rules = checker.sanitize_cross_rules(
         raw_rules,
         {column["name"] for column in columns},

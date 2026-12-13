@@ -853,6 +853,10 @@ def share_page(token):
             ],
             limit=SHARE_VIOLATION_LIMIT,
             has_source=store.run_has_source_text(_db(), run["id"]),
+            file_level_errors=any(
+                v.get("row") is None and v.get("severity") != "warning"
+                for v in run["violations"]
+            ),
         )
     )
 

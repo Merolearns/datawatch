@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Aggregate rules: a contract can now judge the whole "
+            "file, not just rows. Line items must sum to the invoice "
+            "total (a typed total, or a total column that repeats "
+            "one value on every row), debits must balance credits, "
+            "a total or the row count must stay in an expected band "
+            "so truncated or doubled deliveries flag, and a value "
+            "can be unique within each group, such as one row per "
+            "SKU per location. Whole-file problems fail the delivery "
+            "without blaming any single row, and sums say how many "
+            "blank or invalid cells they skipped.",
             "Warning severity: set a contract column to warning and "
             "its rule breaks are reported and counted separately "
             "without failing the delivery or paging you. The verdict "
