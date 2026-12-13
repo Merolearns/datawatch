@@ -82,7 +82,8 @@ def test_score_bad_meets_aa_on_panel_and_body():
 
 def test_small_buttons_and_footer_links_are_tap_sized():
     assert "min-height: 44px" in _rule(".btn-small")
-    assert "padding: 0.625rem 0.25rem" in _rule(".foot a")
+    # Track AP rendered proof measured 0.625rem at 41px tall.
+    assert "padding: 0.75rem 0.25rem" in _rule(".foot a")
     assert "min-height: 44px" in _rule(".settings-form label.inline")
 
 

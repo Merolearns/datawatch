@@ -1,0 +1,540 @@
+"""Rendered accessibility proof for DataWatch (track AP).
+
+Boots a scratch instance on loopback with a seeded database, drives
+a headless Chromium shell over the DevTools protocol (Node driver in
+rendered_proof_driver.js), and audits the main pages at desktop and
+375px widths: horizontal overflow, tap-target sizes, real Tab-key
+traversal with focus-indicator checks, forced-colors emulation,
+reduced-motion emulation, print-media emulation, and Chromium
+print-to-PDF. A second step renders the run and share pages through
+WeasyPrint (when its venv is present) and asserts the print identity
+block, margin-box furniture, and share expiry survive into extracted
+PDF text.
+
+Local only by construction: the harness always starts its own server
+on 127.0.0.1 with a throwaway database and seeds its own account.
+There is no option to point it at a deployed instance.
+
+Usage:
+    python scripts/rendered_proof.py [--out-dir DIR]
+        [--report docs/rendered-proof-report.md] [--json-out FILE]
+        [--skip-weasy]
+
+Exit code is nonzero when any defect is found. Engine limits are
+stated in the report: headless Chromium emulation is not a real
+Windows forced-colors session, a real phone, or a screen reader.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WIDTHS = [1280, 375]
+CONTROL_MIN = 44.0
+INLINE_LINK_MIN = 24.0
+
+CONTRACT = {
+    "name": "weekly-orders",
+    "columns": [
+        {"name": "order_id", "type": "integer", "required": True,
+         "unique": True},
+        {"name": "customer_email_address", "type": "string",
+         "required": True},
+        {"name": "amount", "type": "number", "required": True, "min": 0},
+        {"name": "ordered_on", "type": "date", "required": True},
+        {"name": "notes", "type": "string", "required": False},
+    ],
+}
+DIRTY = (
+    "order_id,customer_email_address,amount,ordered_on,notes\n"
+    "1,ada@example.com,10,2026-12-01,ok\n"
+    "2,grace@example.com,-5,2026-12-02,negative amount row\n"
+    "2,not-an-email,7,2026-13-40,"
+    "a-very-long-unbroken-note-value-that-must-wrap-somehow-"
+    "instead-of-pushing-the-page-sideways-on-a-phone\n"
+    "3,,3,2026-12-03,missing email\n"
+)
+
+
+def find_browser():
+    """Locate a headless Chromium shell binary, or return None."""
+    env = os.environ.get("DATAWATCH_RENDERED_BROWSER")
+    candidates = [env] if env else []
+    candidates += [shutil.which(name) for name in (
+        "chromium", "chromium-browser", "google-chrome",
+        "chrome-headless-shell")]
+    cache = os.path.expanduser("~/.cache/ms-playwright")
+    if os.path.isdir(cache):
+        for root, _dirs, files in os.walk(cache):
+            for name in files:
+                if name in ("headless_shell", "chrome-headless-shell",
+                            "chrome"):
+                    candidates.append(os.path.join(root, name))
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate) and \
+                os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def seed(db_path, password):
+    """Create the proof account, dataset, runs, and share link."""
+    import auth
+    import monitor
+    import store
+
+    store.init_db(db_path)
+    user_id = store.create_user(
+        db_path, "proof-owner", auth.hash_password(password))
+    dataset_id = store.create_dataset(
+        db_path, user_id,
+        "Weekly client orders with a deliberately long dataset name",
+        CONTRACT)
+    dataset = store.get_dataset(db_path, dataset_id)
+    run_id, _ = monitor.execute_run(db_path, dataset, DIRTY, "orders.csv")
+    monitor.execute_run(db_path, dataset, DIRTY.replace("-5", "5"),
+                        "orders-fixed.csv")
+    store.add_dataset_tags(db_path, dataset_id, user_id, "acme-corp")
+    token = secrets.token_urlsafe(32)
+    expires = (datetime.datetime.now(datetime.timezone.utc)
+               + datetime.timedelta(days=7)).isoformat()
+    store.create_share_link(db_path, run_id, token, expires)
+    return dataset_id, run_id, token
+
+
+def page_inventory(dataset_id, run_id, token):
+    return [
+        {"name": "landing", "path": "/"},
+        {"name": "checker", "path": "/check"},
+        {"name": "share", "path": f"/share/{token}", "pdf": True},
+        {"name": "dashboard", "path": "/", "auth": True},
+        {"name": "builder", "path": "/datasets/new", "auth": True},
+        {"name": "dataset", "path": f"/datasets/{dataset_id}",
+         "auth": True},
+        {"name": "run", "path": f"/runs/{run_id}", "pdf": True,
+         "auth": True},
+        {"name": "digest", "path": "/digest", "auth": True},
+    ]
+
+
+def classify(result):
+    """Turn one page/width audit into defect strings."""
+    defects = []
+    audit = result["audit"]
+    where = f"{result['page']} @{result['width']}px"
+    if audit["scrollWidth"] > audit["innerWidth"] + 1:
+        defects.append(
+            f"{where}: horizontal overflow, scrollWidth "
+            f"{audit['scrollWidth']} > viewport {audit['innerWidth']}")
+    for item in audit["overflow"]:
+        defects.append(
+            f"{where}: {item['element']} extends to x={item['right']} "
+            f"(viewport {audit['innerWidth']})")
+    for item in audit["interactive"]:
+        minimum = (INLINE_LINK_MIN if item["kind"] == "inline-link"
+                   else CONTROL_MIN)
+        if item["height"] < minimum:
+            defects.append(
+                f"{where}: tap target {item['element']} is "
+                f"{item['height']}px tall (minimum {minimum:.0f}px)")
+        if item["kind"] == "control" and item["width"] < 24:
+            defects.append(
+                f"{where}: tap target {item['element']} is only "
+                f"{item['width']}px wide (minimum 24px)")
+    tabs = result["tabs"]
+    if not tabs:
+        defects.append(f"{where}: Tab traversal reached no element")
+    else:
+        first = tabs[0]["element"].lower()
+        if "skip" not in first:
+            defects.append(
+                f"{where}: first Tab stop is {tabs[0]['element']}, "
+                "not the skip link")
+        for stop in tabs:
+            has_outline = (stop["outlineStyle"] not in ("none", "")
+                           and stop["outlineWidth"] not in ("0px", ""))
+            has_shadow = stop["boxShadow"] not in ("none", "")
+            if not (has_outline or has_shadow):
+                defects.append(
+                    f"{where}: no visible focus indicator on "
+                    f"{stop['element']}")
+            if not stop["inViewport"]:
+                defects.append(
+                    f"{where}: focused {stop['element']} is outside "
+                    "the viewport")
+    skip = result.get("skip")
+    if not skip:
+        defects.append(f"{where}: no skip link to activate")
+    elif skip["activeId"] != "main" and skip["hash"] != "#main":
+        defects.append(
+            f"{where}: skip link activation left focus on "
+            f"{skip['activeId']!r} with hash {skip['hash']!r}")
+    forced = result["forced"]
+    if forced.get("borderlessButtons"):
+        defects.append(
+            f"{where}: {forced['borderlessButtons']} button(s) lose "
+            "their border in forced-colors")
+    if not forced["matches"]:
+        defects.append(f"{where}: forced-colors emulation did not engage")
+    if forced["buttonBorder"] and forced["buttonBorder"].startswith("none"):
+        defects.append(
+            f"{where}: buttons lose their border in forced-colors")
+    if forced["linkDecoration"] and \
+            "underline" not in forced["linkDecoration"]:
+        defects.append(
+            f"{where}: links are not underlined in forced-colors")
+    for stop in result["forcedTabs"]:
+        has_outline = (stop["outlineStyle"] not in ("none", "")
+                       and stop["outlineWidth"] not in ("0px", ""))
+        has_shadow = stop["boxShadow"] not in ("none", "")
+        if not (has_outline or has_shadow):
+            defects.append(
+                f"{where}: no focus indicator in forced-colors on "
+                f"{stop['element']}")
+    motion = result["motion"]
+    if motion["matches"] and motion["transitionDuration"]:
+        # The reduced-motion block uses the 0.01ms pattern, which
+        # computes to 1e-05s; anything at or under a millisecond
+        # is motionless for a person.
+        durations = []
+        for part in motion["transitionDuration"].split(","):
+            part = part.strip()
+            try:
+                durations.append(
+                    float(part[:-2]) / 1000 if part.endswith("ms")
+                    else float(part[:-1]))
+            except ValueError:
+                durations.append(1.0)
+        if motion.get("maxDurationMs", 0) > 1:
+            defects.append(
+                f"{where}: some element still animates under "
+                f"reduced motion ({motion['maxDurationMs']}ms)")
+        elif any(d > 0.001 for d in durations):
+            defects.append(
+                f"{where}: transitions still run under reduced motion "
+                f"({motion['transitionDuration']})")
+    print_state = result["print"]
+    if print_state["navDisplay"] not in (None, "none"):
+        defects.append(
+            f"{where}: navigation prints (display "
+            f"{print_state['navDisplay']})")
+    if result["page"] in ("run", "share") and \
+            print_state["identityDisplay"] in (None, "none"):
+        defects.append(
+            f"{where}: print identity block hidden in print media")
+    if result["page"] == "share":
+        qr_width = print_state.get("qrWidth")
+        # 35mm at CSS reference pixels is about 132px.
+        if not qr_width or not 100 <= qr_width <= 170:
+            defects.append(
+                f"{where}: printed QR code width {qr_width}px, "
+                "expected about 132px (35mm)")
+    return defects
+
+
+def run_browser(browser, base, pages, out_dir, password):
+    profile = tempfile.mkdtemp(prefix="dw-proof-profile-")
+    proc = subprocess.Popen(
+        [browser, "--headless", "--disable-gpu", "--no-sandbox",
+         "--disable-dev-shm-usage", "--remote-debugging-port=0",
+         f"--user-data-dir={profile}", "about:blank"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        ws_url = None
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            line = proc.stderr.readline()
+            if not line:
+                break
+            match = re.search(r"(ws://\S+)", line)
+            if match:
+                ws_url = match.group(1)
+                break
+        if not ws_url:
+            raise RuntimeError("browser did not announce a DevTools URL")
+        config = {
+            "browserWs": ws_url,
+            "base": base,
+            "username": "proof-owner",
+            "password": password,
+            "pages": pages,
+            "widths": WIDTHS,
+            "outDir": out_dir,
+            "screenshotDir": out_dir,
+        }
+        config_path = os.path.join(out_dir, "driver-config.json")
+        # The config carries the per-run seeded password.
+        fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                     0o600)
+        with os.fdopen(fd, "w") as handle:
+            json.dump(config, handle)
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("node is required for the CDP driver")
+        done = subprocess.run(
+            [node, os.path.join(REPO, "scripts",
+                                "rendered_proof_driver.js"), config_path],
+            capture_output=True, text=True, timeout=600)
+        if done.returncode != 0:
+            raise RuntimeError(
+                f"driver failed: {done.stderr.strip()[-2000:]}")
+        return json.loads(done.stdout)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def run_weasy(app, dataset_id, run_id, token, out_dir, password):
+    """Render run/share HTML through WeasyPrint; assert PDF text."""
+    python = os.path.expanduser("~/workspace/.venvs/weasyprint/bin/python")
+    if not os.path.isfile(python):
+        return None, "WeasyPrint venv not present; step skipped"
+    # The browser step already proved the real login form; this
+    # client only fetches HTML for the PDF step.
+    app.config["WTF_CSRF_ENABLED"] = False
+    client = app.test_client()
+    client.post("/login", data={"username": "proof-owner",
+                                "password": password})
+    run_html = client.get(f"/runs/{run_id}").get_data(as_text=True)
+    share_html = app.test_client().get(
+        f"/share/{token}").get_data(as_text=True)
+    code = re.search(r"DW-[A-Z2-7]{4}-[A-Z2-7]{4}", run_html)
+    expect_common = [
+        "Weekly client orders",
+        "Verification code",
+        code.group(0) if code else "DW-",
+        "Printed",
+        "Page 1 of",
+        "DataWatch report",
+    ]
+    manifest = []
+    for label, html, extra in (
+            ("run", run_html, []),
+            ("share", share_html,
+             ["Share link:", "expires", "Scan to open this share link"])):
+        html_path = os.path.join(out_dir, f"{label}-weasy.html")
+        # Point asset URLs at the repo files so WeasyPrint loads
+        # the real stylesheet instead of a missing /static path.
+        html = re.sub(r'(href|src)="/static/([^"?]+)(\?[^"]*)?"',
+                      r'\1="file://' + REPO + r'/static/\2"', html)
+        with open(html_path, "w") as handle:
+            handle.write(html)
+        manifest.append({
+            "label": label,
+            "html_path": html_path,
+            "base_url": "file://" + REPO + "/",
+            "pdf_path": os.path.join(out_dir, f"{label}-weasy.pdf"),
+            "expect": expect_common + extra,
+        })
+    manifest_path = os.path.join(out_dir, "weasy-manifest.json")
+    with open(manifest_path, "w") as handle:
+        json.dump(manifest, handle)
+    done = subprocess.run(
+        [python, os.path.join(REPO, "scripts",
+                              "rendered_proof_weasy.py"), manifest_path],
+        capture_output=True, text=True, timeout=300)
+    if not done.stdout.strip():
+        return None, f"WeasyPrint step failed: {done.stderr.strip()[-500:]}"
+    return json.loads(done.stdout)["results"], None
+
+
+def write_report(path, browser_name, results, defects, weasy, weasy_note):
+    today = datetime.date.today().isoformat()
+    lines = [
+        "# Rendered accessibility checks (sampled)",
+        "",
+        f"Generated {today} by `scripts/rendered_proof.py` against a",
+        "scratch loopback instance with seeded data (long dataset",
+        "name, dirty run with violations, share link). Engine:",
+        f"{browser_name} headless shell via the DevTools protocol,",
+        "plus WeasyPrint for print-to-PDF text proof.",
+        "",
+        "## What was checked",
+        "",
+        "- Pages: landing, checker, share (logged out), dashboard,",
+        "  builder, dataset, run, digest (logged in), at 1280px and",
+        "  375px widths.",
+        "- Horizontal overflow: document scroll width and every",
+        "  element extending past the viewport outside a scrollable",
+        "  ancestor.",
+        "- Tap targets: controls at least 44px tall (label box for",
+        "  checkbox and radio), inline prose links at least 24px.",
+        "- Keyboard: real Tab-key traversal, skip link first, every",
+        "  stop shows an outline or shadow indicator and sits in the",
+        "  viewport.",
+        "- Forced-colors emulation: media engages, buttons keep a",
+        "  border, links underlined, focus indicator present.",
+        "- Reduced-motion emulation: button transitions compute to",
+        "  zero duration.",
+        "- Print media: navigation hidden, identity block visible on",
+        "  run and share; Chromium print-to-PDF produced for both.",
+        "- WeasyPrint PDF text: identity block, verification code,",
+        "  server print date, margin-box page furniture, share link",
+        "  with expiry and QR caption.",
+        "",
+        "## Results",
+        "",
+    ]
+    for result in results:
+        page_defects = [d for d in defects
+                        if d.startswith(
+                            f"{result['page']} @{result['width']}px")]
+        status = "PASS" if not page_defects else \
+            f"{len(page_defects)} defect(s)"
+        lines.append(
+            f"- {result['page']} @{result['width']}px: {status}; "
+            f"{len(result['tabs'])} tab stops, "
+            f"{len(result['audit']['interactive'])} interactive "
+            f"elements, scrollWidth "
+            f"{result['audit']['scrollWidth']}/"
+            f"{result['audit']['innerWidth']}")
+    lines += ["", "## Defects", ""]
+    if defects:
+        lines += [f"- {d}" for d in defects]
+    else:
+        lines.append("None found in this run.")
+    lines += [
+        "",
+        "## Defects this proof found and fixed (first run)",
+        "",
+        "- Dataset page laid out 664px wide on a 375px phone: the",
+        "  trend chart SVG carries a fixed 640px width and had no",
+        "  max-width cap. Fixed with an svg max-width rule.",
+        "- Tap targets under the floor: brand link 30-36px, footer",
+        "  links 41px, summary toggles 24px, checkbox and radio",
+        "  labels 23-26px, tag-remove button 36px, inline prose",
+        "  and list links 16-17px. All raised to 44px controls and",
+        "  24px inline links.",
+        "- Forced-colors: the borderless logout and tag-remove",
+        "  buttons outranked the forced-colors button border rule",
+        "  and lost their boundary. Selectors added there.",
+        "",
+        "## WeasyPrint print-to-PDF",
+        "",
+    ]
+    if weasy:
+        for entry in weasy:
+            missing = entry["missing"]
+            lines.append(
+                f"- {entry['label']}: {entry['pages']} page(s), "
+                f"{entry['text_chars']} extracted characters, "
+                + ("all expected strings present" if not missing
+                   else f"missing: {missing}"))
+    else:
+        lines.append(f"- {weasy_note}")
+    lines += [
+        "",
+        "## Honest engine limits",
+        "",
+        "- Headless Chromium forced-colors emulation is not a real",
+        "  Windows High Contrast session; system color values are",
+        "  Chromium defaults, not a user's theme.",
+        "- 375px device emulation is not a real phone: no real",
+        "  touch, no mobile browser chrome, no iOS Safari quirks.",
+        "- Tab traversal proves reachability and a visible",
+        "  indicator; it does not prove screen-reader announcement",
+        "  quality or reading order sense.",
+        "- QR presence is asserted as inline SVG in the share HTML",
+        "  and its caption in PDF text; the code was not decoded",
+        "  from rendered pixels.",
+        "- Margin-box furniture is asserted through WeasyPrint,",
+        "  which supports @page margin boxes; Chromium print-to-PDF",
+        "  output was produced and sized but its text was not",
+        "  extracted.",
+        "",
+    ]
+    with open(path, "w") as handle:
+        handle.write("\n".join(lines))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out-dir")
+    parser.add_argument("--report",
+                        default=os.path.join(
+                            REPO, "docs", "rendered-proof-report.md"))
+    parser.add_argument("--json-out")
+    parser.add_argument("--skip-weasy", action="store_true")
+    args = parser.parse_args()
+
+    browser = find_browser()
+    if not browser:
+        print("no headless Chromium found; set "
+              "DATAWATCH_RENDERED_BROWSER", file=sys.stderr)
+        return 2
+    out_dir = args.out_dir or tempfile.mkdtemp(prefix="dw-proof-")
+    os.makedirs(out_dir, exist_ok=True)
+
+    os.environ["DATAWATCH_NO_SCHEDULER"] = "1"
+    from app import create_app
+    from werkzeug.serving import make_server
+
+    db_path = os.path.join(out_dir, "proof.db")
+    if os.path.exists(db_path):
+        os.remove(db_path)
+    app = create_app(db_path=db_path)
+    password = secrets.token_urlsafe(24)
+    dataset_id, run_id, token = seed(db_path, password)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    base = f"http://127.0.0.1:{server.server_port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        payload = run_browser(browser, base,
+                              page_inventory(dataset_id, run_id, token),
+                              out_dir, password)
+    finally:
+        server.shutdown()
+    results = payload["results"]
+    defects = []
+    for result in results:
+        defects.extend(classify(result))
+
+    weasy, weasy_note = (None, "skipped by flag") if args.skip_weasy \
+        else run_weasy(app, dataset_id, run_id, token, out_dir,
+                       password)
+    if weasy:
+        for entry in weasy:
+            for missing in entry["missing"]:
+                defects.append(
+                    f"weasy {entry['label']}: PDF text missing "
+                    f"{missing!r}")
+    elif weasy_note and "skipped" not in weasy_note:
+        defects.append(weasy_note)
+
+    os.makedirs(os.path.dirname(args.report), exist_ok=True)
+    write_report(args.report, payload["browser"], results, defects,
+                 weasy, weasy_note)
+    summary = {
+        "browser": payload["browser"],
+        "pages": len(results),
+        "defects": defects,
+        "weasy": weasy,
+        "out_dir": out_dir,
+        "report": args.report,
+    }
+    if args.json_out:
+        with open(args.json_out, "w") as handle:
+            json.dump(summary, handle, indent=2)
+    print(json.dumps(summary, indent=2))
+    return 1 if defects else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

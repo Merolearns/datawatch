@@ -123,6 +123,25 @@ a:hover {
   text-decoration: underline;
 }
 
+/* Rendered proof (track AP): inline prose and list links measured
+   16-17px tall, under the 24px WCAG target minimum. Vertical
+   padding grows the hit area without moving the line box. */
+p a,
+li a,
+td a,
+dd a,
+figcaption a {
+  padding-block: 0.25rem;
+}
+
+/* Rendered proof (track AP): the trend chart SVG carries a fixed
+   640px width attribute and no cap, so the dataset page laid out
+   664px wide on a 375px phone and zoomed out. */
+main svg {
+  max-width: 100%;
+  height: auto;
+}
+
 .skip-link {
   position: absolute;
   left: -9999px;
@@ -155,6 +174,12 @@ a:hover {
   font-weight: bold;
   font-size: 1.5rem;
   text-decoration: none;
+  /* Rendered proof (track AP): the brand link measured 30-36px
+     tall, under the 44px tap-target floor every other control
+     meets. */
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 
 .topbar-left {
@@ -447,6 +472,18 @@ input[type="radio"] {
   vertical-align: middle;
 }
 
+/* Rendered proof (track AP): checkbox and radio labels measured
+   23-26px tall, so the effective tap target missed the 44px
+   floor even though the label is clickable. */
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  max-width: 100%;
+}
+
 .col-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -607,6 +644,9 @@ input[type="radio"] {
 
 summary {
   cursor: pointer;
+  /* Rendered proof (track AP): disclosure toggles measured 24px
+     tall, under the 44px tap-target floor. */
+  padding-block: 0.625rem;
 }
 
 .btn[aria-busy="true"],
@@ -1097,13 +1137,14 @@ a.tag-chip:hover {
   cursor: pointer;
   font-size: 0.875rem;
   padding: 0.375rem 0.25rem 0.375rem 0.5rem;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .foot a {
   display: inline-block;
-  padding: 0.625rem 0.25rem;
+  /* Rendered proof (track AP): footer links measured 41px tall. */
+  padding: 0.75rem 0.25rem;
 }
 
 /* Forced colors (Windows High Contrast and similar): tokens map
@@ -1172,7 +1213,12 @@ a.tag-chip:hover {
   button,
   input,
   select,
-  textarea {
+  textarea,
+  /* Rendered proof (track AP): the borderless logout and
+     tag-remove buttons outrank the plain button selector above,
+     so they kept border: none and lost their boundary here. */
+  .nav-logout,
+  .tag-remove button {
     border: 1px solid ButtonBorder;
   }
 
@@ -1494,6 +1540,8 @@ a.tag-chip:hover {
   summary {
     font-weight: bold;
     break-after: avoid;
+    /* Screen tap-target padding has no job on paper. */
+    padding-block: 0;
   }
 
   h1,

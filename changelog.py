@@ -43,6 +43,14 @@ ENTRIES = [
             "its expiry beside it and a QR code that opens the "
             "link when scanned, generated on the server with no "
             "external service.",
+            "Phone and keyboard polish from a rendered check of "
+            "every main page at desktop and phone widths: the "
+            "score trend chart no longer stretches the dataset "
+            "page sideways on a phone, tap targets for the brand "
+            "link, footer links, disclosure toggles, and checkbox "
+            "labels now meet the same size floor as buttons, and "
+            "the log out button keeps its border in forced-colors "
+            "mode.",
         ],
     },
     {
