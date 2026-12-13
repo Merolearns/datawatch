@@ -893,7 +893,8 @@ def test_share_https_from_backend_http_and_no_cookie_secret(db, client):
         data={"expires_days": "7"},
     )
     assert resp.status_code == 200 and resp.headers["Cache-Control"] == "no-store"
-    url = re.search(r'value="(https://public\.example/share/[^"]+)"', resp.text).group(1)
+    url = re.search(r'value="(https://[^"/]+/share/[^"]+)"', resp.text).group(1)
+    assert "public.example" not in url  # untrusted Host never reflected
     token = urlsplit(url).path.rsplit("/", 1)[1]
     with client.session_transaction(base_url="http://public.example") as session:
         assert token not in repr(dict(session))
