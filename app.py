@@ -242,6 +242,8 @@ def _parse_cross_rules_form(form):
     minimums = form.getlist("rule_min")
     maximums = form.getlist("rule_max")
     rule_severities = form.getlist("rule_severity")
+    filter_columns = form.getlist("rule_filter_column")
+    filter_values = form.getlist("rule_filter_values")
 
     def field(values, i):
         return values[i].strip() if i < len(values) else ""
@@ -273,6 +275,7 @@ def _parse_cross_rules_form(form):
                 or field(expecteds, i)
                 or field(minimums, i)
                 or field(maximums, i)
+                or field(filter_values, i)
                 or field(rule_severities, i) == "warning"
             ):
                 return None, (
@@ -280,9 +283,12 @@ def _parse_cross_rules_form(form):
                     "kind, or clear its numbers and trigger value."
                 )
             continue
-        # sum_equals_column is the builder's spelling of a sum rule
-        # whose expected total lives in another column.
-        if kind not in engine.CROSS_RULE_KINDS and kind != "sum_equals_column":
+        # sum_equals_column and group_sum_equals_column are the
+        # builder's spellings of sum rules whose expected total or
+        # subtotal lives in another column.
+        if kind not in engine.CROSS_RULE_KINDS and kind not in (
+            "sum_equals_column", "group_sum_equals_column",
+        ):
             return None, "Pick a cross-field rule kind from the list."
         left = field(lefts, i)
         right = field(rights, i)
@@ -381,8 +387,82 @@ def _parse_cross_rules_form(form):
                         f"Cross-field rule {label} must be a whole "
                         "number."
                     )
-        else:  # group_unique
+        elif kind == "group_unique":
             rule = {"kind": kind, "column": left, "group_by": right}
+        elif kind in ("group_sum_equals", "group_sum_equals_column"):
+            if kind == "group_sum_equals_column":
+                rule = {
+                    "kind": "group_sum_equals",
+                    "column": left,
+                    "group_by": right,
+                    "expected_column": field(results, i),
+                }
+            else:
+                value, error = tolerance(expecteds, i, "expected subtotal")
+                if error:
+                    return None, error
+                if value is None:
+                    return None, (
+                        "A group sum rule needs the subtotal every "
+                        "group must reach; type it, or pick the "
+                        "group-sum-to-subtotal-column kind."
+                    )
+                rule = {
+                    "kind": "group_sum_equals",
+                    "column": left,
+                    "group_by": right,
+                    "expected": value,
+                }
+            value, error = tolerance(tolerances, i, "tolerance")
+            if error:
+                return None, error
+            if value is not None:
+                rule["tolerance"] = value
+        else:  # group_count_band
+            rule = {"kind": kind, "group_by": left}
+            for values, key, label in (
+                (minimums, "min_rows", "minimum rows per group"),
+                (maximums, "max_rows", "maximum rows per group"),
+            ):
+                raw = field(values, i)
+                if not raw:
+                    continue
+                try:
+                    rule[key] = int(raw)
+                except ValueError:
+                    return None, (
+                        f"Cross-field rule {label} must be a whole "
+                        "number."
+                    )
+        # Optional row filter on sum, balance, and total band
+        # rules: count only rows whose filter column matches one
+        # of the typed values (comma separated).
+        filter_column = field(filter_columns, i)
+        raw_filter_values = field(filter_values, i)
+        if filter_column or raw_filter_values:
+            if rule["kind"] not in engine.FILTERABLE_KINDS:
+                return None, (
+                    "Only sum, balance, and total band rules can "
+                    "count filtered rows; clear the filter fields "
+                    "on this rule."
+                )
+            if not filter_column or not raw_filter_values:
+                return None, (
+                    "A filtered rule needs both a filter column "
+                    "and the values that count, or neither."
+                )
+            values = [
+                value.strip()
+                for value in raw_filter_values.split(",")
+                if value.strip()
+            ]
+            if not values:
+                return None, (
+                    "A filtered rule needs the values that count, "
+                    "comma separated."
+                )
+            rule["filter_column"] = filter_column
+            rule["filter_values"] = values
         severity = field(rule_severities, i)
         if severity == "warning":
             rule["severity"] = "warning"
@@ -403,6 +483,8 @@ def _rule_rows(rules):
         kind = rule.get("kind") or ""
         if kind == "sum_equals" and rule.get("expected_column"):
             kind = "sum_equals_column"
+        if kind == "group_sum_equals" and rule.get("expected_column"):
+            kind = "group_sum_equals_column"
         rows.append(
             {
                 "kind": kind,
@@ -410,17 +492,30 @@ def _rule_rows(rules):
                     rule.get("left")
                     or rule.get("when_column")
                     or rule.get("column")
+                    or rule.get("group_by")
                     or ""
                 ),
                 "op": rule.get("op") or "lte",
                 "right": (
                     rule.get("right")
-                    or rule.get("expected_column")
                     or rule.get("group_by")
+                    or (
+                        rule.get("expected_column")
+                        if kind == "sum_equals_column"
+                        else None
+                    )
                     or rule.get("column")
                     or ""
                 ),
-                "result": rule.get("result") or "",
+                "result": (
+                    rule.get("result")
+                    or (
+                        rule.get("expected_column")
+                        if kind == "group_sum_equals_column"
+                        else None
+                    )
+                    or ""
+                ),
                 "tolerance": (
                     rule["tolerance"]
                     if rule.get("tolerance") is not None
@@ -451,6 +546,10 @@ def _rule_rows(rules):
                     "warning" if rule.get("severity") == "warning"
                     else "error"
                 ),
+                "filter_column": rule.get("filter_column") or "",
+                "filter_values": ", ".join(
+                    rule.get("filter_values") or []
+                ),
             }
         )
     return rows
@@ -470,13 +569,17 @@ def _builder_rule_prefill(form):
     minimums = form.getlist("rule_min")
     maximums = form.getlist("rule_max")
     rule_severities = form.getlist("rule_severity")
+    filter_columns = form.getlist("rule_filter_column")
+    filter_values = form.getlist("rule_filter_values")
 
     def field(values, i, limit=engine.MAX_COLUMN_NAME):
         return values[i][:limit] if i < len(values) else ""
 
     rows = []
     for i, kind in enumerate(kinds):
-        if kind not in engine.CROSS_RULE_KINDS and kind != "sum_equals_column":
+        if kind not in engine.CROSS_RULE_KINDS and kind not in (
+            "sum_equals_column", "group_sum_equals_column",
+        ):
             continue
         rows.append(
             {
@@ -496,6 +599,13 @@ def _builder_rule_prefill(form):
                     if i < len(rule_severities)
                     and rule_severities[i].strip() == "warning"
                     else "error"
+                ),
+                "filter_column": field(filter_columns, i),
+                "filter_values": field(
+                    filter_values,
+                    i,
+                    engine.MAX_FILTER_VALUES
+                    * (engine.MAX_ALLOWED_VALUE + 2),
                 ),
             }
         )

@@ -1719,7 +1719,9 @@ def _cross_rule_attributed_columns(rule):
         return {rule.get("column")}
     if kind == "balance":
         return {rule.get("left")}
-    if kind == "sum_equals":
+    if kind == "group_count_band":
+        return {rule.get("group_by")}
+    if kind in ("sum_equals", "group_sum_equals"):
         columns = {rule.get("column")}
         if rule.get("expected_column"):
             columns.add(rule["expected_column"])

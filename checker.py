@@ -1962,12 +1962,25 @@ _CROSS_RULE_KEYS = {
     ),
     "sum_equals": (
         "kind", "column", "expected", "expected_column", "tolerance",
-        "severity",
+        "filter_column", "filter_values", "severity",
     ),
-    "balance": ("kind", "left", "right", "tolerance", "severity"),
-    "total_band": ("kind", "column", "min", "max", "severity"),
+    "balance": (
+        "kind", "left", "right", "tolerance",
+        "filter_column", "filter_values", "severity",
+    ),
+    "total_band": (
+        "kind", "column", "min", "max",
+        "filter_column", "filter_values", "severity",
+    ),
     "row_count_band": ("kind", "min_rows", "max_rows", "severity"),
     "group_unique": ("kind", "column", "group_by", "severity"),
+    "group_sum_equals": (
+        "kind", "column", "group_by", "expected", "expected_column",
+        "tolerance", "severity",
+    ),
+    "group_count_band": (
+        "kind", "group_by", "min_rows", "max_rows", "severity",
+    ),
 }
 
 

@@ -109,15 +109,24 @@ def column_rule_severity(column, rule):
 # another holds a value) and aggregate checks over the whole file
 # (line items sum to the invoice total, debits balance credits, the
 # total or row count stays in an expected band, a key repeats only
-# across groups). A small fixed set, no expression language. They
-# live under the contract's "cross_rules" key, omitted when empty so
-# rule-free contracts keep their exact shape.
+# across groups, each group's lines sum to its subtotal). Sum,
+# balance, and total-band rules can count only rows matching a
+# filter (paid invoices only). A small fixed set, no expression
+# language. They live under the contract's "cross_rules" key,
+# omitted when empty so rule-free contracts keep their exact shape.
 MAX_CROSS_RULES = 20
 CROSS_RULE_KINDS = frozenset((
     "date_order", "compare", "product", "required_if",
     "sum_equals", "balance", "total_band", "row_count_band",
-    "group_unique",
+    "group_unique", "group_sum_equals", "group_count_band",
 ))
+# Kinds that accept an optional row filter (filter_column plus
+# filter_values): only matching rows count toward the aggregate.
+FILTERABLE_KINDS = frozenset(("sum_equals", "balance", "total_band"))
+MAX_FILTER_VALUES = 10
+# Failing groups each produce a violation so error counts stay
+# exact against the per-group check count; the retained-violation
+# cap bounds how many are listed, with truncation disclosed.
 COMPARE_OPS = frozenset(("lte", "gte", "eq"))
 MAX_TOLERANCE = 1_000_000_000
 # Aggregate constants (expected totals, band bounds) stay under the
@@ -293,7 +302,7 @@ def validate_contract(contract, *, name=None, check_patterns=False):
 def cross_rule_columns(rule):
     """Column names a cross-field rule references, in reading order."""
     kind = rule.get("kind") if isinstance(rule, dict) else None
-    if kind in ("date_order", "compare", "balance"):
+    if kind in ("date_order", "compare"):
         return [rule.get("left"), rule.get("right")]
     if kind == "product":
         return [rule.get("left"), rule.get("right"), rule.get("result")]
@@ -303,12 +312,24 @@ def cross_rule_columns(rule):
         names = [rule.get("column")]
         if rule.get("expected_column") is not None:
             names.append(rule.get("expected_column"))
-        return names
-    if kind == "total_band":
-        return [rule.get("column")]
-    if kind == "group_unique":
+    elif kind == "total_band":
+        names = [rule.get("column")]
+    elif kind == "balance":
+        names = [rule.get("left"), rule.get("right")]
+    elif kind == "group_unique":
         return [rule.get("column"), rule.get("group_by")]
-    return []
+    elif kind == "group_sum_equals":
+        names = [rule.get("column"), rule.get("group_by")]
+        if rule.get("expected_column") is not None:
+            names.append(rule.get("expected_column"))
+        return names
+    elif kind == "group_count_band":
+        return [rule.get("group_by")]
+    else:
+        return []
+    if rule.get("filter_column") is not None:
+        names.append(rule.get("filter_column"))
+    return names
 
 
 def _validate_tolerance(rule, key, maximum):
@@ -367,6 +388,65 @@ def _validate_band(rule, low_key, high_key, label):
         raise ValueError(f"{label} minimum is above its maximum.")
 
 
+def _validate_filter(rule, columns):
+    """Optional row filter on sum, balance, and total-band rules.
+
+    filter_column plus filter_values: only rows whose filter cell
+    exactly matches one of the values count toward the aggregate.
+    A value outside the filter column's allowed list is dead on
+    arrival (no clean row can match), so it is rejected at save
+    like a required-if trigger.
+    """
+    kind = rule.get("kind")
+    filter_column = rule.get("filter_column")
+    filter_values = rule.get("filter_values")
+    if filter_column is None and filter_values is None:
+        return
+    if kind not in FILTERABLE_KINDS:
+        raise ValueError(
+            "Only sum, balance, and total band rules can count "
+            "filtered rows."
+        )
+    if (filter_column is None) != (filter_values is None):
+        raise ValueError(
+            "A filtered rule needs both a filter column and the "
+            "values that count."
+        )
+    if (
+        not isinstance(filter_values, list)
+        or not 1 <= len(filter_values) <= MAX_FILTER_VALUES
+        or any(
+            not isinstance(value, str)
+            or not value
+            or len(value) > MAX_ALLOWED_VALUE
+            for value in filter_values
+        )
+        or len(set(filter_values)) != len(filter_values)
+    ):
+        raise ValueError(
+            f"Filter values must be 1 to {MAX_FILTER_VALUES} "
+            f"different values of 1 to {MAX_ALLOWED_VALUE} "
+            "characters."
+        )
+    allowed = next(
+        (
+            column.get("allowed")
+            for column in columns
+            if isinstance(column, dict)
+            and column.get("name") == filter_column
+        ),
+        None,
+    )
+    if allowed:
+        dead = [v for v in filter_values if v not in allowed]
+        if dead:
+            raise ValueError(
+                f"Filter value {dead[0]!r} is not one of "
+                f"{filter_column!r}'s allowed values, so no clean "
+                "row could ever count."
+            )
+
+
 def _validate_cross_rules(contract, columns):
     rules = contract.get("cross_rules")
     if rules is None:
@@ -389,7 +469,8 @@ def _validate_cross_rules(contract, columns):
             raise ValueError(
                 "Cross-field rule kind must be date_order, compare, "
                 "product, required_if, sum_equals, balance, "
-                "total_band, row_count_band, or group_unique."
+                "total_band, row_count_band, group_unique, "
+                "group_sum_equals, or group_count_band."
             )
         if rule.get("severity") is not None and rule["severity"] not in SEVERITIES:
             raise ValueError(
@@ -401,6 +482,7 @@ def _validate_cross_rules(contract, columns):
                 raise ValueError(
                     f"Cross-field rule references unknown column {name!r}."
                 )
+        _validate_filter(rule, columns)
         if kind == "date_order":
             left, right = names
             if left == right:
@@ -477,7 +559,12 @@ def _validate_cross_rules(contract, columns):
                     "could never fire on a clean row."
                 )
         elif kind == "sum_equals":
-            _require_numeric(types, names, "Sum rule")
+            _require_numeric(
+                types,
+                [name for name in names
+                 if name != rule.get("filter_column")],
+                "Sum rule",
+            )
             expected = rule.get("expected")
             expected_column = rule.get("expected_column")
             if (expected is None) == (expected_column is None):
@@ -494,15 +581,17 @@ def _validate_cross_rules(contract, columns):
                 )
             _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
         elif kind == "balance":
-            left, right = names
+            left, right = rule.get("left"), rule.get("right")
             if left == right:
                 raise ValueError(
                     "A balance rule needs two different columns."
                 )
-            _require_numeric(types, names, "Balance rule")
+            _require_numeric(types, [left, right], "Balance rule")
             _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
         elif kind == "total_band":
-            _require_numeric(types, names, "Total band rule")
+            _require_numeric(
+                types, [rule.get("column")], "Total band rule"
+            )
             _validate_band(rule, "min", "max", "Total band rule")
         elif kind == "row_count_band":
             for key in ("min_rows", "max_rows"):
@@ -541,6 +630,66 @@ def _validate_cross_rules(contract, columns):
             if column == group_by:
                 raise ValueError(
                     "A group-unique rule needs two different columns."
+                )
+        elif kind == "group_sum_equals":
+            column, group_by = rule.get("column"), rule.get("group_by")
+            if column == group_by:
+                raise ValueError(
+                    "A group sum rule needs two different columns "
+                    "for the summed values and the group."
+                )
+            _require_numeric(
+                types,
+                [name for name in names if name != group_by],
+                "Group sum rule",
+            )
+            expected = rule.get("expected")
+            expected_column = rule.get("expected_column")
+            if (expected is None) == (expected_column is None):
+                raise ValueError(
+                    "A group sum rule needs exactly one expected "
+                    "subtotal: a number every group must reach, or "
+                    "a column holding each group's subtotal."
+                )
+            if expected is not None:
+                _validate_aggregate_value(rule, "expected")
+            elif expected_column in (column, group_by):
+                raise ValueError(
+                    "A group sum subtotal column must be different "
+                    "from the summed column and the group column."
+                )
+            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
+        elif kind == "group_count_band":
+            for key in ("min_rows", "max_rows"):
+                value = rule.get(key)
+                if value is None:
+                    continue
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or not 0 <= value <= MAX_ROWS
+                ):
+                    raise ValueError(
+                        f"Group count rule {key} must be a whole "
+                        f"number from 0 to {MAX_ROWS:,}."
+                    )
+            if rule.get("min_rows") is None and rule.get("max_rows") is None:
+                raise ValueError(
+                    "A group count rule needs a minimum, a maximum, "
+                    "or both."
+                )
+            if rule.get("min_rows") == 0 and rule.get("max_rows") is None:
+                raise ValueError(
+                    "A group count minimum of 0 checks nothing; "
+                    "give a real minimum or a maximum."
+                )
+            if (
+                rule.get("min_rows") is not None
+                and rule.get("max_rows") is not None
+                and rule["min_rows"] > rule["max_rows"]
+            ):
+                raise ValueError(
+                    "Group count rule minimum is above its maximum."
                 )
         marker = json.dumps(
             {
@@ -610,11 +759,13 @@ def _describe_cross_rule(rule):
                 f"{rule.get('column')} sums to "
                 f"{_show_rule_number(rule.get('expected'))}"
             )
+        text += _filter_words(rule)
         if rule.get("tolerance"):
             text += f" (tolerance {rule['tolerance']:g})"
         return text
     if kind == "balance":
         text = f"{rule.get('left')} and {rule.get('right')} sums balance"
+        text += _filter_words(rule)
         if rule.get("tolerance"):
             text += f" (tolerance {rule['tolerance']:g})"
         return text
@@ -622,6 +773,7 @@ def _describe_cross_rule(rule):
         return (
             f"{rule.get('column')} total "
             f"{_band_words(rule.get('min'), rule.get('max'))}"
+            f"{_filter_words(rule)}"
         )
     if kind == "row_count_band":
         return (
@@ -633,7 +785,40 @@ def _describe_cross_rule(rule):
             f"{rule.get('column')} unique within "
             f"{rule.get('group_by')}"
         )
+    if kind == "group_sum_equals":
+        if rule.get("expected_column") is not None:
+            text = (
+                f"{rule.get('column')} sums to the "
+                f"{rule.get('expected_column')} subtotal within "
+                f"each {rule.get('group_by')}"
+            )
+        else:
+            text = (
+                f"{rule.get('column')} sums to "
+                f"{_show_rule_number(rule.get('expected'))} within "
+                f"each {rule.get('group_by')}"
+            )
+        if rule.get("tolerance"):
+            text += f" (tolerance {rule['tolerance']:g})"
+        return text
+    if kind == "group_count_band":
+        return (
+            f"rows per {rule.get('group_by')} "
+            f"{_band_words(rule.get('min_rows'), rule.get('max_rows'))}"
+        )
     return "cross-field rule"
+
+
+def _filter_words(rule):
+    """Plain words for a rule's row filter, or empty when unfiltered."""
+    column = rule.get("filter_column")
+    values = rule.get("filter_values") or []
+    if column is None or not values:
+        return ""
+    if len(values) == 1:
+        return f" counting only rows where {column} is {values[0]!r}"
+    shown = ", ".join(repr(value) for value in values)
+    return f" counting only rows where {column} is one of {shown}"
 
 
 def _show_rule_number(value):
@@ -1702,6 +1887,7 @@ def violation_metadata(result):
     metadata = counts.result()
     metadata.pop("violations")
     metadata["cross_skipped"] = result.get("cross_skipped", 0)
+    metadata["cross_filtered"] = result.get("cross_filtered", 0)
     if "violations_total" in result:
         metadata["violations_total"] = result["violations_total"]
         metadata["violations_truncated"] = result.get(
@@ -1945,10 +2131,237 @@ def _excluded_note(excluded, column):
     )
 
 
+def _filtered_rows(rule, rows, columns, headers):
+    """Rows a filtered aggregate counts.
+
+    Returns (matched, filtered, skipped). Matching is exact string
+    equality on the delivered cell, the same rule required-if
+    triggers use. A well-formed cell that does not match is a
+    chosen exclusion, counted as filtered and disclosed separately
+    from skipped cells. A blank or type-invalid filter cell is
+    broken data, not a choice, so it counts as skipped; its own
+    required or type violation already flags it. Filtered rows
+    are never examined further, so their other cells cannot also
+    count as skipped.
+    """
+    filter_column = rule.get("filter_column")
+    if filter_column is None:
+        return rows, 0, 0
+    wanted = set(rule.get("filter_values") or [])
+    header = headers[filter_column]
+    filter_type = columns[filter_column].get("type", "string")
+    filter_format = columns[filter_column].get("date_format")
+    matched, filtered, skipped = [], 0, 0
+    for row in rows:
+        value = row.get(header, "")
+        if value == "" or not _type_is_valid(
+            value, filter_type, filter_format
+        ):
+            skipped += 1
+        elif value in wanted:
+            matched.append(row)
+        else:
+            filtered += 1
+    return matched, filtered, skipped
+
+
+def _filter_note(rule, filtered, matched=None):
+    if rule.get("filter_column") is None:
+        return ""
+    if matched == 0:
+        return (
+            "; no rows matched the filter, so nothing was "
+            "counted; check the filter spelling (matching is "
+            "exact, including capitalization) or whether this "
+            "delivery should contain matching rows"
+        )
+    rows_word = "row" if filtered == 1 else "rows"
+    return (
+        f"; only rows matching the filter counted, "
+        f"{filtered} {rows_word} did not match"
+    )
+
+
+def _group_rows(rows, header, group_column):
+    """Rows bucketed by group value, plus ungroupable row count.
+
+    A blank or type-invalid group cell cannot be attributed to a
+    group, so the row is not judged by the group rule; its own
+    required or type violation already flags it. Counted as
+    skipped so the exclusion is disclosed, never silent.
+    """
+    groups = {}
+    skipped = 0
+    for row in rows:
+        group = row.get(header, "")
+        if group == "" or not _type_is_valid(
+            group,
+            group_column.get("type", "string"),
+            group_column.get("date_format"),
+        ):
+            skipped += 1
+            continue
+        groups.setdefault(group, []).append(row)
+    return groups, skipped
+
+
+def _report_group_failures(failures, violations, kind, severity):
+    """Append one violation per failing group.
+
+    Each failure is (message, value, attributed column). Counts
+    stay exact against the per-group check count; the retained
+    violation cap bounds the listed rows, with truncation
+    disclosed on the result.
+    """
+    for message, value, attributed in failures:
+        violations.append(
+            _violation(None, attributed, kind, message, value, severity)
+        )
+
+
+def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
+    """Grouped aggregate: one check per group present in the file.
+
+    group_sum_equals sums a numeric column within each group and
+    compares it with a constant every group must reach, or with a
+    subtotal column repeating each group's expected sum on its
+    rows. A subtotal column that disagrees with itself inside a
+    group, or is blank or invalid on every row of the group, fails
+    that group visibly instead of skipping it. group_count_band
+    judges how many rows each group carries. Failing groups are
+    listed in group order, capped with a summary line; the check
+    count covers every group judged either way.
+    """
+    kind = rule["kind"]
+    group_by = rule["group_by"]
+    groups, skipped = _group_rows(
+        rows, headers[group_by], columns[group_by]
+    )
+    if not groups:
+        # A control that judged nothing must not look like a pass:
+        # every group cell was blank or invalid, or the file is
+        # empty. One check, one visible failure.
+        attributed = (
+            group_by if kind == "group_count_band" else rule["column"]
+        )
+        violations.append(
+            _violation(
+                None,
+                attributed,
+                kind,
+                f"No {group_by} groups could be judged, so this "
+                "grouped check could not run; every group cell "
+                "was blank or invalid, or the file has no rows",
+                None,
+                severity,
+            )
+        )
+        return 1, skipped, 0
+    failures = []
+    if kind == "group_count_band":
+        low, high = rule.get("min_rows"), rule.get("max_rows")
+        for group in sorted(groups):
+            count = len(groups[group])
+            if low is not None and count < low:
+                failures.append((
+                    f"{group_by} {group!r} has {count} "
+                    f"{'row' if count == 1 else 'rows'}, below the "
+                    f"expected minimum of {low} rows per group",
+                    str(count),
+                    group_by,
+                ))
+            elif high is not None and count > high:
+                failures.append((
+                    f"{group_by} {group!r} has {count} rows, above "
+                    f"the expected maximum of {high} rows per group",
+                    str(count),
+                    group_by,
+                ))
+        _report_group_failures(failures, violations, kind, severity)
+        return len(groups), skipped, 0
+
+    column = rule["column"]
+    expected_column = rule.get("expected_column")
+    tolerance = Decimal(str(rule.get("tolerance") or 0))
+    for group in sorted(groups):
+        group_rows = groups[group]
+        total, excluded = _column_total(
+            group_rows,
+            headers[column],
+            columns[column].get("type", "string"),
+        )
+        skipped += excluded
+        if expected_column is None:
+            expected = Decimal(str(rule["expected"]))
+            expected_words = f"expected {_show_decimal(expected)}"
+        else:
+            totals = set()
+            for row in group_rows:
+                value = row.get(headers[expected_column], "")
+                if value == "" or not _type_is_valid(
+                    value,
+                    columns[expected_column].get("type", "string"),
+                ):
+                    continue
+                number = _decimal(value)
+                if number is not None:
+                    totals.add(number.normalize())
+            if not totals:
+                failures.append((
+                    f"{expected_column} is blank or invalid on "
+                    f"every {group_by} {group!r} row, so that "
+                    f"group's {column} subtotal could not be checked",
+                    None,
+                    expected_column,
+                ))
+                continue
+            if len(totals) > 1:
+                shown = ", ".join(
+                    _show_decimal(value)
+                    for value in sorted(totals)[:3]
+                )
+                failures.append((
+                    f"{expected_column} must hold one subtotal for "
+                    f"{group_by} {group!r}, but it has "
+                    f"{len(totals)} different values ({shown})",
+                    None,
+                    expected_column,
+                ))
+                continue
+            expected = totals.pop()
+            expected_words = (
+                f"expected the {expected_column} subtotal "
+                f"{_show_decimal(expected)}"
+            )
+        with _exact_decimal(total, expected, tolerance):
+            difference = total - expected
+            failed = abs(difference) > tolerance
+        if failed:
+            message = (
+                f"{column} sums to {_show_decimal(total)} within "
+                f"{group_by} {group!r}, {expected_words}: "
+                f"{_show_decimal(abs(difference))} "
+                f"{'more' if difference > 0 else 'less'} than "
+                "expected"
+            )
+            if tolerance:
+                message += f" (tolerance {_show_decimal(tolerance)})"
+            message += _excluded_note(excluded, column)
+            failures.append((message, _show_decimal(total), column))
+    _report_group_failures(failures, violations, kind, severity)
+    return len(groups), skipped, 0
+
+
 def _evaluate_aggregate_rule(
-    rule, rows, columns, arrived, violations, severity="error"
+    rule, rows, columns, headers, violations, severity="error"
 ):
-    """One aggregate or group rule; returns (checks, skipped)."""
+    """One aggregate or group rule.
+
+    Returns (checks, skipped, filtered): checks judged, operand
+    cells excluded as blank or invalid, and rows excluded by the
+    rule's filter. Grouped rules judge once per group present.
+    """
+    arrived = [headers[name] for name in cross_rule_columns(rule)]
     kind = rule["kind"]
     if kind == "row_count_band":
         count = len(rows)
@@ -1971,7 +2384,7 @@ def _evaluate_aggregate_rule(
                     str(count), severity,
                 )
             )
-        return 1, 0
+        return 1, 0, 0
     if kind == "group_unique":
         column, group_by = rule["column"], rule["group_by"]
         seen = {}
@@ -2006,8 +2419,40 @@ def _evaluate_aggregate_rule(
                 )
             else:
                 seen[key] = row_idx + 1
-        return checks, 0
+        return checks, 0, 0
 
+    if kind in ("group_sum_equals", "group_count_band"):
+        return _evaluate_group_rule(
+            rule, rows, columns, headers, violations, severity
+        )
+
+    rows, filtered, filter_skipped = _filtered_rows(
+        rule, rows, columns, headers
+    )
+    if rule.get("filter_column") is not None and not rows:
+        # Zero matching rows: the control never ran. Balance would
+        # pass 0 = 0 and a band containing zero would pass, so a
+        # dead or mistyped filter must fail visibly on every kind.
+        attributed = (
+            rule["left"] if kind == "balance" else rule["column"]
+        )
+        violations.append(
+            _violation(
+                None,
+                attributed,
+                kind,
+                "No rows matched the filter "
+                f"({rule['filter_column']} is "
+                f"{' or '.join(repr(v) for v in rule['filter_values'])}"
+                "), so this whole-file check could not run; check "
+                "the filter spelling (matching is exact, including "
+                "capitalization) or whether this delivery should "
+                "contain matching rows",
+                None,
+                severity,
+            )
+        )
+        return 1, filter_skipped, filtered
     tolerance = Decimal(str(rule.get("tolerance") or 0))
     if kind == "balance":
         left, right = rule["left"], rule["right"]
@@ -2031,6 +2476,7 @@ def _evaluate_aggregate_rule(
                 message += f" (tolerance {_show_decimal(tolerance)})"
             message += _excluded_note(left_excluded, left)
             message += _excluded_note(right_excluded, right)
+            message += _filter_note(rule, filtered, len(rows))
             violations.append(
                 _violation(
                     None, left, "balance", message,
@@ -2038,7 +2484,7 @@ def _evaluate_aggregate_rule(
                     severity,
                 )
             )
-        return 1, left_excluded + right_excluded
+        return 1, left_excluded + right_excluded + filter_skipped, filtered
 
     column = rule["column"]
     total, excluded = _column_total(
@@ -2066,6 +2512,7 @@ def _evaluate_aggregate_rule(
             )
         if message:
             message += _excluded_note(excluded, column)
+            message += _filter_note(rule, filtered, len(rows))
             violations.append(
                 _violation(
                     None, column, "total_band", message,
@@ -2073,7 +2520,7 @@ def _evaluate_aggregate_rule(
                     severity,
                 )
             )
-        return 1, excluded
+        return 1, excluded + filter_skipped, filtered
 
     # sum_equals: a constant total, or a column holding the total on
     # every row (the header-total pattern). The total column must
@@ -2100,12 +2547,13 @@ def _evaluate_aggregate_rule(
                     expected_column,
                     "sum_equals",
                     f"{expected_column} is blank or invalid on every "
-                    f"row, so the {column} total could not be checked",
+                    f"row, so the {column} total could not be "
+                    f"checked{_filter_note(rule, filtered, len(rows))}",
                     None,
                     severity,
                 )
             )
-            return 1, excluded
+            return 1, excluded + filter_skipped, filtered
         if len(totals) > 1:
             shown = ", ".join(
                 _show_decimal(value) for value in sorted(totals)[:3]
@@ -2122,7 +2570,7 @@ def _evaluate_aggregate_rule(
                     severity,
                 )
             )
-            return 1, excluded
+            return 1, excluded + filter_skipped, filtered
         expected = totals.pop()
         expected_words = (
             f"expected the {expected_column} total "
@@ -2140,13 +2588,14 @@ def _evaluate_aggregate_rule(
         if tolerance:
             message += f" (tolerance {_show_decimal(tolerance)})"
         message += _excluded_note(excluded, column)
+        message += _filter_note(rule, filtered, len(rows))
         violations.append(
             _violation(
                 None, column, "sum_equals", message,
                 _show_decimal(total), severity,
             )
         )
-    return 1, excluded
+    return 1, excluded + filter_skipped, filtered
 
 
 def _evaluate_cross_rules(rows, contract, resolved, violations):
@@ -2178,11 +2627,17 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     total column holds no usable value fails visibly instead of
     skipping: a control that never ran must not look like a pass.
     Group-unique judges row by row like the
-    column unique rule, scoped to each group value.
+    column unique rule, scoped to each group value. Grouped
+    aggregates (group sum, group count band) judge once per group
+    present, so their check count is the number of groups, and
+    failing groups are listed up to a cap with a summary line.
+    Filtered aggregates count only rows whose filter cell matches
+    a listed value; rows that do not match are returned in the
+    filtered total, disclosed separately from skipped cells.
     """
     rules = contract.get("cross_rules") or []
     if not rules:
-        return 0, 0
+        return 0, 0, 0
     columns = {
         column["name"]: column
         for column in contract.get("columns", [])
@@ -2190,6 +2645,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
     }
     checks = 0
     skipped = 0
+    filtered = 0
     for rule in rules:
         names = cross_rule_columns(rule)
         arrived = [resolved.get(name) for name in names]
@@ -2202,12 +2658,17 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
         if kind in (
             "sum_equals", "balance", "total_band",
             "row_count_band", "group_unique",
+            "group_sum_equals", "group_count_band",
         ):
-            judged, rule_skipped = _evaluate_aggregate_rule(
-                rule, rows, columns, arrived, violations, severity
+            headers = dict(zip(names, arrived))
+            judged, rule_skipped, rule_filtered = (
+                _evaluate_aggregate_rule(
+                    rule, rows, columns, headers, violations, severity
+                )
             )
             checks += judged
             skipped += rule_skipped
+            filtered += rule_filtered
             continue
         for row_idx, row in enumerate(rows):
             row_num = row_idx + 1
@@ -2331,7 +2792,7 @@ def _evaluate_cross_rules(rows, contract, resolved, violations):
                             severity,
                         )
                     )
-    return checks, skipped
+    return checks, skipped, filtered
 
 
 def validate(
@@ -2600,7 +3061,7 @@ def validate(
     errors_before_cross = violations.errors
     warnings_before_cross = violations.warnings
     acknowledged_before_cross = violations.acknowledged_warnings
-    cross_checks, cross_skipped = _evaluate_cross_rules(
+    cross_checks, cross_skipped, cross_filtered = _evaluate_cross_rules(
         rows, contract, resolved, violations
     )
     checks_run += cross_checks
@@ -2649,6 +3110,10 @@ def validate(
         # Operand cells excluded from aggregate sums (blank or
         # type-invalid), counted per rule. Disclosed, never silent.
         "cross_skipped": cross_skipped,
+        # Rows excluded by aggregate rule filters, counted per
+        # rule. Chosen exclusions, disclosed separately from the
+        # blank or invalid cells in cross_skipped.
+        "cross_filtered": cross_filtered,
         "cross_warnings": warnings - warnings_before_cross,
         "cross_acknowledged_warnings": (
             acknowledged_warnings - acknowledged_before_cross

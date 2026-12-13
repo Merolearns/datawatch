@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-12",
         "title": "Organizing, visibility, and polish",
         "items": [
+            "Grouped and filtered aggregates: whole-file rules can "
+            "now judge each group on its own, so lines must sum to "
+            "each account's subtotal and every location must carry "
+            "a sane number of rows. Sum, balance, and total band "
+            "rules can also count only matching rows, such as paid "
+            "invoices only, with rows that did not match reported "
+            "separately from skipped cells.",
             "Aggregate rules: a contract can now judge the whole "
             "file, not just rows. Line items must sum to the invoice "
             "total (a typed total, or a total column that repeats "

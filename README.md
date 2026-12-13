@@ -127,10 +127,25 @@ DataWatch is live at <https://datawatch.40.160.149.104.nip.io/>.
   with itself is flagged), two columns balance (debits against
   credits), a total or the row count stays in an expected band
   (catches truncated or doubled deliveries), and a value is unique
-  within each group (one row per SKU per location). Aggregate
+  within each group (one row per SKU per location). Grouped rules
+  judge each group once: a column sums to a constant or to a
+  subtotal column within each group (lines against each account's
+  subtotal; a subtotal column that disagrees with itself inside a
+  group is flagged), and rows per group stay in a band. Groups are
+  judged as present in the file; a group missing entirely is not
+  checked, and a rule that can judge no group fails visibly.
+  Sum, balance, and total band rules can count only rows matching
+  a filter (filter column plus up to 10 values, exact match, such
+  as paid invoices only); rows that do not match are disclosed
+  separately in `cross_filtered`, never mixed into skipped cells
+  (a blank or invalid filter cell counts as skipped, not
+  filtered), zero matching rows fail visibly on every filtered
+  kind, and a filter value outside the filter column's allowed
+  list is rejected at save. Aggregate
   violations are file-level: no row is blamed, the clean/bad split is
   untouched, and the delivery still fails. Each aggregate rule counts
-  as one check. Sums follow spreadsheet SUM semantics with exact
+  as one check, grouped rules one check per group judged. Sums follow
+  spreadsheet SUM semantics with exact
   decimal arithmetic: blank and type-invalid cells are excluded, the
   violation message discloses how many, and the result counts them in
   `cross_skipped`. A total column blank on every row fails visibly
@@ -570,7 +585,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1101 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1144 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
