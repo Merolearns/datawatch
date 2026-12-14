@@ -218,14 +218,14 @@ def init_db(db_path) -> None:
             );
 
             CREATE TABLE IF NOT EXISTS support_drafts (
+                id INTEGER PRIMARY KEY,
                 operator_user_id INTEGER NOT NULL,
                 message_id INTEGER NOT NULL,
                 kind TEXT NOT NULL,
                 body TEXT NOT NULL,
                 final INTEGER NOT NULL DEFAULT 0,
                 corrects_note_id INTEGER,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (operator_user_id, message_id, kind)
+                created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS pending_contracts (

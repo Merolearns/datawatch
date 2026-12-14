@@ -4,7 +4,12 @@
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
 {% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
-may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded.</p>{% endif %}
+may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded.</p>{% elif done == "draft_restored" %}<p class="note">Older draft version restored into the form. The version it replaced is kept below as an older version.</p>{% endif %}
+{% if draft_left %}<p class="note">That post cleared only
+the draft version that was in the form. Another parked
+version of the same text remains below, unsent: check it
+before sending anything else, so the user does not get a
+near-duplicate.</p>{% endif %}
 {% if note_full %}<p class="error" role="alert">That conversation
 has reached its limit of {{ max_thread_notes }} internal notes,
 so the note was not saved.</p>{% endif %}
@@ -43,8 +48,30 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
+    <input type="hidden" name="draft_id" value="{{ d.id }}">
     <p><button type="submit" class="btn">Discard this draft</button></p>
   </form>
+  {% for old in d.older %}
+  <p class="muted">Other parked unsent
+  {% if d.kind == "reply" %}reply version (would be sent to
+  the user){% else %}internal note version (never shown to
+  the user){% endif %} from
+  {{ old.created_at[:16].replace("T", " ") }} UTC
+  ({{ old.body|length }} characters, expires
+  {{ old.expires }}): {{ old.body }}</p>
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=d.message_id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ d.kind }}">
+    <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <button type="submit" class="btn">Restore this version</button>
+  </form>
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ d.kind }}">
+    <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <button type="submit" class="btn">Discard this version</button>
+  </form>
+  {% endfor %}
 </section>
 {% endfor %}
 {% for m in messages %}
@@ -55,15 +82,7 @@ to see the latest order from the first page.</p>
   {% for r in m.replies %}
   <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %}{% if r.final %} final reply{% elif r.was_final %} final reply (later reopened){% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
-  {% for n in m.notes %}
-  {% if n.id == n.chain_root and n.chain_ids|length > 1 %}
-  <p class="muted">Correction chain: {% for cid in n.chain_ids %}#{{ cid }}{% if not loop.last %} then {% endif %}{% endfor %}.
-  Current version{% if n.chain_current_ids|length > 1 %}s{% endif %}:
-  {% for cid in n.chain_current_ids %}note #{{ cid }}{% if not loop.last %}, {% endif %}{% endfor %};
-  corrected notes are superseded.{% if n.chain_current_ids|length > 1 %}
-  More than one current note means the corrections
-  branched; check whether they fix different errors.{% endif %}</p>
-  {% endif %}
+  {% macro note_block(m, n) %}
   <p class="muted{% if n.corrects_note_id %} note-correction{% endif %}">Internal note by {{ n.author or "an operator (before authorship was recorded)" }}
   (#{{ n.id }}, {{ n.created_at[:10] }}, never shown to the user){% if n.corrects_note_id %},
   correcting note #{{ n.corrects_note_id }}{% for t in m.notes if t.id == n.corrects_note_id %}
@@ -84,13 +103,37 @@ to see the latest order from the first page.</p>
         {% endfor %}
       </select>
     </label>
+    <label>Reason for changing the link (optional,
+    internal only, never shown to the user)
+      <input type="text" name="reason" maxlength="200"
+        placeholder="For example: corrected the wrong note">
+    </label>
     <button type="submit" class="btn">Update link</button></p>
   </form>
   {% endif %}
+  {% endmacro %}
+  {% for n in m.chains %}
+  <p class="muted">Correction chain: {% for cid in n.chain_ids %}#{{ cid }}{% if not loop.last %} then {% endif %}{% endfor %}.
+  Current version{% if n.chain_current_ids|length > 1 %}s{% endif %}:
+  {% for cid in n.chain_current_ids %}note #{{ cid }}{% if not loop.last %}, {% endif %}{% endfor %};
+  corrected notes are superseded and collapsed below.
+  Latest correction {{ n.chain_latest_at[:10] }} by
+  {{ n.chain_latest_author or "an operator" }}.{% if n.chain_current_ids|length > 1 %}
+  More than one current note means the corrections
+  branched; check whether they fix different errors.{% endif %}</p>
   {% endfor %}
+  {% for n in m.visible_notes %}{{ note_block(m, n) }}{% endfor %}
+  {% if m.superseded_notes %}
+  <details>
+    <summary>Superseded notes ({{ m.superseded_notes|length }}):
+    replaced by newer corrections, originals unchanged</summary>
+    {% for n in m.superseded_notes %}{{ note_block(m, n) }}{% endfor %}
+  </details>
+  {% endif %}
   {% for e in m.events %}
   <p class="muted">{% if e.event == "closed" %}Closed with a final reply by {{ e.actor or "an operator" }}{%
   elif e.event == "reopened" %}Reopened by {{ e.actor or "an operator" }}{%
+  elif e.event == "note_link" %}Correction link changed by {{ e.actor or "an operator" }}{%
   else %}{{ e.event }} by {{ e.actor or "an operator" }}{% endif %}
   ({{ e.created_at[:10] }}){% if e.detail %}: {{ e.detail }}{% endif %}.</p>
   {% endfor %}
@@ -100,17 +143,47 @@ to see the latest order from the first page.</p>
   operator note (never shown to the user){% endif %} from the
   changed-thread warning was restored{% if kind == "note" or not m.closed_at %}
   in the matching form below{% endif %}. It has not been
-  sent. It is saved privately on the server only for you
-  until you post or discard it, and expires seven days
-  after {{ d.created_at[:10] }}.</p>
+  sent. This is the version parked
+  {{ d.created_at[:16].replace("T", " ") }} UTC; it is
+  saved privately on the server only for you until you
+  post or discard it, and expires {{ d.expires }}.
+  Restoring another version refreshes its expiry.</p>
   {% if kind == "reply" and m.closed_at %}
   <p>{{ d.body }}</p>
   {% endif %}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="draft_id" value="{{ d.id }}">
     <p><button type="submit" class="btn">Discard restored {{ kind }}</button></p>
   </form>
+  {% if m.draft_older.get(kind, [])|length + 1 >= draft_version_cap %}
+  <p class="muted">Keeping the newest {{ draft_version_cap }}
+  versions; parking another version drops the oldest.</p>
+  {% endif %}
+  {% for old in m.draft_older.get(kind, []) %}
+  <p class="muted">Other parked unsent
+  {% if kind == "reply" %}reply version (would be sent to
+  the user){% else %}internal note version (never shown to
+  the user){% endif %} from
+  {{ old.created_at[:16].replace("T", " ") }} UTC
+  ({{ old.body|length }} characters, expires
+  {{ old.expires }}), kept because it differs from the
+  version in the form. It will not be sent unless you
+  restore it: {{ old.body }}</p>
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=m.id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <button type="submit" class="btn">Restore this version instead</button>
+  </form>
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <button type="submit" class="btn">Discard this version</button>
+  </form>
+  {% endfor %}
   {% endfor %}
   {% if m.closed_at %}
   <p class="muted">This conversation is closed. The user can
@@ -135,6 +208,7 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="final" value="1">
     <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
+    {% if m.drafts.reply %}<input type="hidden" name="draft_id" value="{{ m.drafts.reply.id }}">{% endif %}
     <p><label>Final reply (closes the conversation)
       <textarea name="body" rows="3" maxlength="4000" required>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
     </label></p>
@@ -144,6 +218,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
+    {% if m.drafts.reply %}<input type="hidden" name="draft_id" value="{{ m.drafts.reply.id }}">{% endif %}
     <p><label>Reply
       <textarea name="body" rows="3" maxlength="4000" required>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
     </label></p>
@@ -157,6 +232,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_note', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
+    {% if m.drafts.note %}<input type="hidden" name="draft_id" value="{{ m.drafts.note.id }}">{% endif %}
     <p class="muted">Notes cannot be edited; add a correction note instead.</p>
     {% if m.notes %}
     <p><label>This note corrects (optional)

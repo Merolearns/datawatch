@@ -108,24 +108,56 @@ def _connect(db_path):
         """
     )
     # Unsent operator text parked from the stale-thread
-    # warning (track BK): server-side, one draft per operator,
-    # thread, and kind, so going back to re-read never loses
-    # the words. Redacted before storage like every support
-    # write; never shown to the user or exported.
+    # warning (track BK): server-side, so going back to
+    # re-read never loses the words. Track BL keeps several
+    # versions per operator, thread, and kind, so two tabs
+    # parking different text no longer overwrite each other.
+    # Redacted before storage like every support write; never
+    # shown to the user or exported.
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS support_drafts (
+            id INTEGER PRIMARY KEY,
             operator_user_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL,
             kind TEXT NOT NULL,
             body TEXT NOT NULL,
             final INTEGER NOT NULL DEFAULT 0,
             corrects_note_id INTEGER,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (operator_user_id, message_id, kind)
+            created_at TEXT NOT NULL
         )
         """
     )
+    draft_cols = [r[1] for r in conn.execute(
+        "PRAGMA table_info(support_drafts)")]
+    if "id" not in draft_cols:
+        # BK-era table keyed by (operator, message, kind):
+        # rebuild with a row id so versions can coexist.
+        conn.execute(
+            "ALTER TABLE support_drafts"
+            " RENAME TO support_drafts_bk")
+        conn.execute(
+            """
+            CREATE TABLE support_drafts (
+                id INTEGER PRIMARY KEY,
+                operator_user_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                body TEXT NOT NULL,
+                final INTEGER NOT NULL DEFAULT 0,
+                corrects_note_id INTEGER,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO support_drafts"
+            " (operator_user_id, message_id, kind, body,"
+            " final, corrects_note_id, created_at)"
+            " SELECT operator_user_id, message_id, kind, body,"
+            " final, corrects_note_id, created_at"
+            " FROM support_drafts_bk")
+        conn.execute("DROP TABLE support_drafts_bk")
     # Track BG columns on databases created before them.
     for table, column, ddl in (
         ("support_messages", "closed_at", "TEXT"),
@@ -307,7 +339,10 @@ def _annotate_notes(notes):
         current_ids = [n["id"] for n in tree
                        if not n["corrected_by"]] \
             if len(chain) > 1 else []
+        latest = max(tree, key=lambda n: n["id"])
         for n in tree:
+            n["chain_latest_author"] = latest["author"]
+            n["chain_latest_at"] = latest["created_at"]
             n["chain_root"] = root_id
             n["chain_ids"] = chain
             n["chain_current_ids"] = current_ids
@@ -565,41 +600,127 @@ def _stale_warning(conn, message_id, form):
     }
 
 DRAFT_MAX_AGE_DAYS = 7
+# Versions kept per operator, thread, and kind (track BL):
+# enough for a few tabs, bounded so parking cannot grow the
+# table without limit. Oldest versions drop first.
+DRAFT_VERSION_CAP = 5
 
 
 def _save_draft(conn, operator_user_id, message_id, kind, body,
                 final=False, corrects_note_id=None):
+    """Park one draft version (track BL).
+
+    Parking text that differs from the newest version keeps
+    both, so two tabs no longer overwrite each other.
+    Re-parking identical text only refreshes its timestamp.
+    Versions past the cap drop oldest first.
+    """
+    body = redact_secrets(body)
+    final_flag = 1 if final else 0
+    newest = conn.execute(
+        "SELECT id, body, final, corrects_note_id"
+        " FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (operator_user_id, message_id, kind),
+    ).fetchone()
+    if newest is not None and newest["body"] == body \
+            and newest["final"] == final_flag \
+            and newest["corrects_note_id"] == corrects_note_id:
+        conn.execute(
+            "UPDATE support_drafts SET created_at=? WHERE id=?",
+            (_now().isoformat(), newest["id"]))
+        return
     conn.execute(
-        "INSERT OR REPLACE INTO support_drafts"
+        "INSERT INTO support_drafts"
         " (operator_user_id, message_id, kind, body, final,"
         " corrects_note_id, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (operator_user_id, message_id, kind,
-         redact_secrets(body), 1 if final else 0,
+        (operator_user_id, message_id, kind, body, final_flag,
          corrects_note_id, _now().isoformat()),
+    )
+    conn.execute(
+        "DELETE FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND id NOT IN (SELECT id FROM support_drafts"
+        "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  ORDER BY created_at DESC, id DESC LIMIT ?)",
+        (operator_user_id, message_id, kind,
+         operator_user_id, message_id, kind,
+         DRAFT_VERSION_CAP),
     )
 
 
-def _clear_draft(conn, operator_user_id, message_id, kind):
+def _clear_draft(conn, operator_user_id, message_id, kind,
+                 draft_id=None):
+    """Clear one draft version (track BL).
+
+    Posting clears only the version that was restored into
+    the form, never a newer version parked from another tab
+    meanwhile. A form rendered before versioning carries no
+    draft id and clears the newest version only.
+    """
+    if draft_id is not None:
+        conn.execute(
+            "DELETE FROM support_drafts"
+            " WHERE id=? AND operator_user_id=?"
+            " AND message_id=? AND kind=?",
+            (draft_id, operator_user_id, message_id, kind),
+        )
+        return
     conn.execute(
-        "DELETE FROM support_drafts"
-        " WHERE operator_user_id=? AND message_id=? AND kind=?",
+        "DELETE FROM support_drafts WHERE id ="
+        " (SELECT id FROM support_drafts"
+        "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  ORDER BY created_at DESC, id DESC LIMIT 1)",
         (operator_user_id, message_id, kind),
     )
 
 
+def _draft_versions_left(conn, operator_user_id, message_id,
+                         kind):
+    return conn.execute(
+        "SELECT COUNT(*) FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?",
+        (operator_user_id, message_id, kind),
+    ).fetchone()[0]
+
+
+def _form_draft_id():
+    raw = request.form.get("draft_id", "").strip()
+    try:
+        return int(raw) if raw else None
+    except ValueError:
+        return None
+
+
 def _operator_drafts(conn, operator_user_id):
-    """Live drafts for this operator, expired ones dropped."""
+    """Live draft versions, newest first per thread and kind.
+
+    Expired versions are dropped. The first entry for each
+    (message, kind) is the version restored into the form;
+    the rest are older versions the operator can pick.
+    """
     cutoff = (_now() - datetime.timedelta(
         days=DRAFT_MAX_AGE_DAYS)).isoformat()
     conn.execute(
         "DELETE FROM support_drafts WHERE created_at < ?",
         (cutoff,))
-    return [dict(r) for r in conn.execute(
-        "SELECT message_id, kind, body, final, corrects_note_id,"
-        " created_at FROM support_drafts"
-        " WHERE operator_user_id=? ORDER BY message_id, kind",
+    drafts = [dict(r) for r in conn.execute(
+        "SELECT id, message_id, kind, body, final,"
+        " corrects_note_id, created_at FROM support_drafts"
+        " WHERE operator_user_id=?"
+        " ORDER BY message_id, kind, created_at DESC, id DESC",
         (operator_user_id,))]
+    for d in drafts:
+        try:
+            parked = datetime.datetime.fromisoformat(
+                d["created_at"])
+            d["expires"] = (parked + datetime.timedelta(
+                days=DRAFT_MAX_AGE_DAYS)).date().isoformat()
+        except ValueError:
+            d["expires"] = ""
+    return drafts
 
 
 @bp.route("/support", methods=["GET", "POST"])
@@ -666,7 +787,8 @@ def support():
         m["events"] = [
             {"event": e["event"], "detail": e["detail"],
              "created_at": e["created_at"]}
-            for e in events[m["id"]]]
+            for e in events[m["id"]]
+            if e["event"] in ("closed", "reopened")]
         m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     return render_template(
         "support.html", error=error, sent=sent, full=full,
@@ -789,17 +911,41 @@ def admin_support():
     for note_list in notes.values():
         _annotate_notes(note_list)
     drafts_by_message = {}
+    older_by_message = {}
     for d in drafts:
-        drafts_by_message.setdefault(d["message_id"], {})[
-            d["kind"]] = d
+        kinds = drafts_by_message.setdefault(d["message_id"], {})
+        if d["kind"] in kinds:
+            older_by_message.setdefault(
+                d["message_id"], {}).setdefault(
+                    d["kind"], []).append(d)
+        else:
+            kinds[d["kind"]] = d
     shown_ids = {m["id"] for m in rows}
-    orphan_drafts = [d for d in drafts
-                     if d["message_id"] not in shown_ids]
+    orphan_drafts = []
+    for mid, kinds in drafts_by_message.items():
+        if mid in shown_ids:
+            continue
+        for kind, d in kinds.items():
+            d = dict(d)
+            d["older"] = older_by_message.get(mid, {}).get(
+                kind, [])
+            orphan_drafts.append(d)
     for m in rows:
         m["replies"] = replies[m["id"]]
         m["notes"] = notes[m["id"]]
+        # Superseded notes collapse behind a disclosure
+        # (track BL); current and standalone notes stay
+        # visible. Chain summaries stay visible either way.
+        m["visible_notes"] = [n for n in m["notes"]
+                              if not n["is_superseded"]]
+        m["superseded_notes"] = [n for n in m["notes"]
+                                 if n["is_superseded"]]
+        m["chains"] = [n for n in m["notes"]
+                       if n["id"] == n["chain_root"]
+                       and len(n["chain_ids"]) > 1]
         m["events"] = events[m["id"]]
         m["drafts"] = drafts_by_message.get(m["id"], {})
+        m["draft_older"] = older_by_message.get(m["id"], {})
         m["thread_version"] = versions[m["id"]]
         m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     next_cursor = None
@@ -824,6 +970,8 @@ def admin_support():
         snap_invalid=snap_invalid,
         orphan_drafts=orphan_drafts,
         bad_link=request.args.get("bad_link") == "1",
+        draft_left=request.args.get("draft_left") == "1",
+        draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
         max_thread_replies=MAX_THREAD_REPLIES,
         max_thread_notes=MAX_THREAD_NOTES,
@@ -885,22 +1033,34 @@ def admin_support_reply(message_id):
                         conn, message_id, "closed",
                         operator["username"] if operator else None)
                     _clear_draft(conn, session.get("user_id"),
-                                 message_id, "reply")
+                                 message_id, "reply",
+                                 _form_draft_id())
                     store._audit(
                         conn, "support_thread_closed",
                         "Support conversation closed with final reply",
                         actor_user_id=session.get("user_id"),
                         message_id=message_id,
                     )
+                    left = _draft_versions_left(
+                        conn, session.get("user_id"),
+                        message_id, "reply")
                     conn.commit()
-                    return _admin_back(done="final")
+                    return _admin_back(
+                        done="final",
+                        draft_left=1 if left else None)
                 if not _insert_reply_capped(
                         conn, message_id, "operator", body):
                     return _admin_back(full=1)
                 _clear_draft(conn, session.get("user_id"),
-                             message_id, "reply")
+                             message_id, "reply",
+                             _form_draft_id())
+                left = _draft_versions_left(
+                    conn, session.get("user_id"),
+                    message_id, "reply")
                 conn.commit()
-                return _admin_back(done="reply")
+                return _admin_back(
+                    done="reply",
+                    draft_left=1 if left else None)
     return _admin_back()
 
 
@@ -965,7 +1125,8 @@ def admin_support_note(message_id):
                 )
                 if cur.rowcount == 1:
                     _clear_draft(conn, session.get("user_id"),
-                                 message_id, "note")
+                                 message_id, "note",
+                                 _form_draft_id())
                     store._audit(
                         conn, "support_note_added",
                         "Internal support note added",
@@ -973,8 +1134,13 @@ def admin_support_note(message_id):
                         message_id=message_id, note_id=cur.lastrowid,
                         corrects_note_id=corrects_note_id,
                     )
+                    left = _draft_versions_left(
+                        conn, session.get("user_id"),
+                        message_id, "note")
                     conn.commit()
-                    return _admin_back(done="note")
+                    return _admin_back(
+                        done="note",
+                        draft_left=1 if left else None)
                 conn.commit()
                 return _admin_back(note_full=1)
     return _admin_back()
@@ -1041,6 +1207,20 @@ def admin_support_note_corrects(message_id, note_id):
             " WHERE id=? AND message_id=?",
             (target, note_id, message_id),
         )
+        reason = redact_secrets(
+            request.form.get("reason", "").strip()[:200])
+        operator = store.get_user_by_id(
+            _db(), session.get("user_id"))
+        detail = "note #%d now corrects %s" % (
+            note_id,
+            "note #%d" % target if target is not None
+            else "no earlier note")
+        detail += ": " + (reason if reason
+                           else "no reason given")
+        _record_event(
+            conn, message_id, "note_link",
+            operator["username"] if operator else None,
+            detail=detail)
         store._audit(
             conn, "support_note_correction_changed",
             "Internal support note correction link changed",
@@ -1048,6 +1228,10 @@ def admin_support_note_corrects(message_id, note_id):
             message_id=message_id, note_id=note_id,
             old_corrects_note_id=note["corrects_note_id"],
             new_corrects_note_id=target,
+            # Audit metadata carries ids and booleans only;
+            # the reason text lives in the admin history
+            # event above, never in the audit log.
+            reason_given=bool(reason),
         )
         conn.commit()
     return _admin_back(done="note_link")
@@ -1099,9 +1283,36 @@ def admin_support_draft_discard(message_id):
         kind = "reply"
     with _connect(_db()) as conn:
         _clear_draft(conn, session.get("user_id"),
-                     message_id, kind)
+                     message_id, kind, _form_draft_id())
         conn.commit()
     return _admin_back(done="draft_discarded")
+
+
+@bp.route("/admin/support/<int:message_id>/draft-restore",
+          methods=["POST"])
+@_admin_required
+def admin_support_draft_restore(message_id):
+    """Restore an older draft version (track BL).
+
+    Picking a version makes it the newest, so it is the one
+    restored into the form; the version it replaced stays
+    listed as an older version, nothing is overwritten.
+    """
+    kind = request.form.get("kind", "reply")
+    if kind not in ("reply", "note"):
+        kind = "reply"
+    draft_id = _form_draft_id()
+    if draft_id is not None:
+        with _connect(_db()) as conn:
+            conn.execute(
+                "UPDATE support_drafts SET created_at=?"
+                " WHERE id=? AND operator_user_id=?"
+                " AND message_id=? AND kind=?",
+                (_now().isoformat(), draft_id,
+                 session.get("user_id"), message_id, kind),
+            )
+            conn.commit()
+    return _admin_back(done="draft_restored")
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])
