@@ -912,6 +912,34 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
     return True, evicted
 
 
+def _park_both_kinds(conn, operator_user_id, message_id, kind):
+    """Park unsaved text from both boxes (track BU).
+
+    Restoring or undoing one kind reloads the page, so
+    unsaved text in the other kind box would be lost too.
+    The form carries current_body for the restored kind and
+    other_body for the other kind. Returns (displaced,
+    evicted): displaced is None, the one kind parked, or
+    "both" when both boxes had unsaved text.
+    """
+    other = "note" if kind == "reply" else "reply"
+    parked, evicted = _park_displaced(
+        conn, operator_user_id, message_id, kind,
+        request.form.get("current_body", ""))
+    other_parked, other_evicted = _park_displaced(
+        conn, operator_user_id, message_id, other,
+        request.form.get("other_body", ""))
+    if parked and other_parked:
+        displaced = "both"
+    elif parked:
+        displaced = kind
+    elif other_parked:
+        displaced = other
+    else:
+        displaced = None
+    return displaced, evicted + other_evicted
+
+
 def purge_expired_drafts(db_path, now=None):
     """Delete expired drafts of every operator (track BQ).
 
@@ -1621,9 +1649,8 @@ def admin_support_draft_undiscard(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     with _connect(_db()) as conn:
-        parked, park_evicted = _park_displaced(
-            conn, session.get("user_id"), message_id, kind,
-            request.form.get("current_body", ""))
+        displaced, park_evicted = _park_both_kinds(
+            conn, session.get("user_id"), message_id, kind)
         restored, evicted, expired = _undiscard_draft(
             conn, session.get("user_id"), message_id, kind,
             _form_draft_id())
@@ -1632,11 +1659,11 @@ def admin_support_draft_undiscard(message_id):
         return _admin_back(
             done="draft_undo_expired" if expired
             else "draft_undo_gone",
-            draft_displaced=kind if parked else None)
+            draft_displaced=displaced)
     return _admin_back(
         done="draft_undiscarded",
         draft_evicted=1 if (evicted or park_evicted) else None,
-        draft_displaced=kind if parked else None)
+        draft_displaced=displaced)
 
 
 @bp.route("/admin/support/<int:message_id>/draft-restore",
@@ -1653,7 +1680,7 @@ def admin_support_draft_restore(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     draft_id = _form_draft_id()
-    parked = False
+    displaced = None
     evicted = 0
     if draft_id is not None:
         with _connect(_db()) as conn:
@@ -1666,9 +1693,8 @@ def admin_support_draft_restore(message_id):
                  message_id, kind)).fetchone()
             if live is None:
                 return _admin_back(done="draft_undo_gone")
-            parked, evicted = _park_displaced(
-                conn, session.get("user_id"), message_id, kind,
-                request.form.get("current_body", ""))
+            displaced, evicted = _park_both_kinds(
+                conn, session.get("user_id"), message_id, kind)
             # Parking may have evicted the target itself when
             # the cap was full; the version the operator
             # picked still wins and becomes the newest.
@@ -1710,7 +1736,7 @@ def admin_support_draft_restore(message_id):
     return _admin_back(
         done="draft_restored",
         draft_evicted=1 if evicted else None,
-        draft_displaced=kind if parked else None)
+        draft_displaced=displaced)
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])

@@ -1523,6 +1523,13 @@ async function keyboardRecovery(sessionId) {
       'el.closest("form").action.includes("/reply")');
     await pressCtrlA(sessionId);
     await typeText(sessionId, "Typed in the reply box, unparked.");
+    // Cross-kind (track BU): unsaved note text must park
+    // too when a reply version is restored.
+    hit = await tabUntil(sessionId,
+      'el.tagName === "TEXTAREA" && el.name === "body" && ' +
+      'el.closest("form").action.includes("/note")');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "Typed in the note box, unparked.");
     hit = await tabUntil(sessionId,
       'el.tagName === "BUTTON" && el.textContent.trim() === ' +
       '"Restore this version instead"');
@@ -1540,12 +1547,25 @@ async function keyboardRecovery(sessionId) {
       state.body.includes("nothing you typed was lost") &&
         state.body.includes(
           "Typed in the reply box, unparked.") &&
+        state.body.includes(
+          "Typed in the note box, unparked.") &&
+        state.body.includes(
+          "reply box and the note box") &&
         state.reply === "Older parked reply version.",
       "reply box " + JSON.stringify(state.reply) +
         " typed-present " + state.body.includes(
           "Typed in the reply box, unparked.") +
         " notice " + state.body.includes(
           "nothing you typed was lost"));
+
+    // Admin tab-stop bound (track BU): grouped restore
+    // forms keep one preserve disclosure per kind list, so
+    // the seeded admin page stays within its bound.
+    await evaluate(sessionId, AUDIT_JS);
+    const adminTabs = await tabTraversal(sessionId, 400);
+    await step("admin-tab-stops",
+      adminTabs.length >= 15 && adminTabs.length <= 80,
+      adminTabs.length + " tab stops on admin support");
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });

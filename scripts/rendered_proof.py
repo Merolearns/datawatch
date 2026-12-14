@@ -739,6 +739,8 @@ RECOVERY_STEPS = [
     "lockout-other-account-signs-in",
     # Track BS: admin restore parks typed reply text.
     "admin-displacement-parked",
+    # Track BU: admin page tab stops within bound.
+    "admin-tab-stops",
 ]
 
 

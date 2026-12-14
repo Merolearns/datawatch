@@ -66,7 +66,7 @@ def test_carry_field_is_a_nojs_disclosure(app_client):
         r'<textarea name="current_body"[^>]*'
         r'data-current-body="reply">', page)
     assert 'type="hidden" name="current_body"' not in page
-    assert "saved as another reply draft version" in page
+    assert "saved as another draft version" in page
     assert "not sent" in page
 
 
