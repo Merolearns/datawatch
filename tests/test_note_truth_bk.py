@@ -244,13 +244,15 @@ def test_stale_go_back_note_draft_and_discard(app_client):
     # Drafts never reach the account export.
     export = store.export_account(db, user_id(db))
     assert "parked correction" not in str(export)
-    # Discard removes it for good.
+    # Discard removes it from the form; track BM keeps it
+    # recoverable in the undo panel for a short window.
     page = client.post(
         f"/admin/support/{mid}/draft-discard",
         data={"kind": "note"},
         follow_redirects=True).get_data(as_text=True)
     assert "Unsent draft discarded" in page
-    assert "parked correction" not in page
+    assert "Undo discard" in page
+    assert "parked correction" in page
     # A fresh draft is deleted with the account.
     client.post(
         f"/admin/support/{mid}/stale-back",
