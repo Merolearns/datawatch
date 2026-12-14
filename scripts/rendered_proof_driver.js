@@ -855,6 +855,14 @@ async function keyboardTask(sessionId) {
  * forward and backwards through the first stops. */
 async function crisisAudit(sessionId, name) {
   await evaluate(sessionId, AUDIT_JS);
+  // Start from the first inventoried stop: blurring a focused
+  // heading leaves the sequential starting point mid-page, and
+  // headless Tab past the last stop exits to body instead of
+  // wrapping, so a mid-page start misses the recovery links.
+  await evaluate(sessionId,
+    "(() => { const el = document.querySelector(" +
+    "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
+    "return true; })()");
   const tabs = await tabTraversal(sessionId, 400);
   // Full reverse walk from the last stop (track BD reviewer
   // fix): the first-12 mirror left later controls untested.
