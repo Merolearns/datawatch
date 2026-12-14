@@ -231,3 +231,32 @@ def test_bk_era_draft_table_migrates(app_client):
     park(client, mid, "new parked text")
     assert [b for _, b in draft_rows(db)] == [
         "new parked text", "old parked text"]
+
+
+def test_draft_versions_scoped_to_operator(app_client):
+    app, client, db = app_client
+    register(client)
+    make_admin(db)
+    mid = seed_message(db, user_id(db))
+    park(client, mid, "private parked text")
+    draft_id = draft_rows(db)[0][0]
+    # A second operator cannot restore or discard it by id.
+    other = app.test_client()
+    register(other, username="second")
+    make_admin(db, username="second")
+    for route in ("draft-restore", "draft-discard"):
+        other.post(
+            f"/admin/support/{mid}/{route}",
+            data={"kind": "reply", "draft_id": str(draft_id)},
+            follow_redirects=True)
+    assert [b for _, b in draft_rows(db)] == [
+        "private parked text"]
+    page = other.get("/admin/support").get_data(as_text=True)
+    assert "private parked text" not in page
+    # An old form without draft_id posting different text
+    # leaves the unseen parked version alone.
+    client.post(f"/admin/support/{mid}/reply",
+                data={"body": "something else entirely"},
+                follow_redirects=True)
+    assert [b for _, b in draft_rows(db)] == [
+        "private parked text"]

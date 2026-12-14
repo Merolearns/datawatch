@@ -113,11 +113,13 @@ def _connect(db_path):
     # versions per operator, thread, and kind, so two tabs
     # parking different text no longer overwrite each other.
     # Redacted before storage like every support write; never
-    # shown to the user or exported.
+    # shown to the user or exported. AUTOINCREMENT so a
+    # deleted version id is never reused by a later draft
+    # that a stale form could then clear by mistake.
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS support_drafts (
-            id INTEGER PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             operator_user_id INTEGER NOT NULL,
             message_id INTEGER NOT NULL,
             kind TEXT NOT NULL,
@@ -139,7 +141,7 @@ def _connect(db_path):
         conn.execute(
             """
             CREATE TABLE support_drafts (
-                id INTEGER PRIMARY KEY,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 operator_user_id INTEGER NOT NULL,
                 message_id INTEGER NOT NULL,
                 kind TEXT NOT NULL,
@@ -652,13 +654,15 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
 
 
 def _clear_draft(conn, operator_user_id, message_id, kind,
-                 draft_id=None):
+                 draft_id=None, posted_body=None):
     """Clear one draft version (track BL).
 
     Posting clears only the version that was restored into
     the form, never a newer version parked from another tab
     meanwhile. A form rendered before versioning carries no
-    draft id and clears the newest version only.
+    draft id; it clears a version only when its body matches
+    what was posted, so an unseen parked version survives.
+    Discard always names its version.
     """
     if draft_id is not None:
         conn.execute(
@@ -668,12 +672,27 @@ def _clear_draft(conn, operator_user_id, message_id, kind,
             (draft_id, operator_user_id, message_id, kind),
         )
         return
+    if posted_body is None:
+        # Explicit discard from a pre-versioning form: the
+        # operator named the thread and kind, so the newest
+        # version goes.
+        conn.execute(
+            "DELETE FROM support_drafts WHERE id ="
+            " (SELECT id FROM support_drafts"
+            "  WHERE operator_user_id=? AND message_id=?"
+            "  AND kind=?"
+            "  ORDER BY created_at DESC, id DESC LIMIT 1)",
+            (operator_user_id, message_id, kind),
+        )
+        return
     conn.execute(
         "DELETE FROM support_drafts WHERE id ="
         " (SELECT id FROM support_drafts"
         "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  AND body=?"
         "  ORDER BY created_at DESC, id DESC LIMIT 1)",
-        (operator_user_id, message_id, kind),
+        (operator_user_id, message_id, kind,
+         redact_secrets(posted_body)),
     )
 
 
@@ -1034,7 +1053,7 @@ def admin_support_reply(message_id):
                         operator["username"] if operator else None)
                     _clear_draft(conn, session.get("user_id"),
                                  message_id, "reply",
-                                 _form_draft_id())
+                                 _form_draft_id(), body)
                     store._audit(
                         conn, "support_thread_closed",
                         "Support conversation closed with final reply",
@@ -1053,7 +1072,7 @@ def admin_support_reply(message_id):
                     return _admin_back(full=1)
                 _clear_draft(conn, session.get("user_id"),
                              message_id, "reply",
-                             _form_draft_id())
+                             _form_draft_id(), body)
                 left = _draft_versions_left(
                     conn, session.get("user_id"),
                     message_id, "reply")
@@ -1126,7 +1145,7 @@ def admin_support_note(message_id):
                 if cur.rowcount == 1:
                     _clear_draft(conn, session.get("user_id"),
                                  message_id, "note",
-                                 _form_draft_id())
+                                 _form_draft_id(), body)
                     store._audit(
                         conn, "support_note_added",
                         "Internal support note added",
@@ -1207,8 +1226,8 @@ def admin_support_note_corrects(message_id, note_id):
             " WHERE id=? AND message_id=?",
             (target, note_id, message_id),
         )
-        reason = redact_secrets(
-            request.form.get("reason", "").strip()[:200])
+        reason = redact_secrets(" ".join(
+            request.form.get("reason", "").split())[:200])
         operator = store.get_user_by_id(
             _db(), session.get("user_id"))
         detail = "note #%d now corrects %s" % (

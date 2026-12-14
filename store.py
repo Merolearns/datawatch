@@ -218,7 +218,7 @@ def init_db(db_path) -> None:
             );
 
             CREATE TABLE IF NOT EXISTS support_drafts (
-                id INTEGER PRIMARY KEY,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 operator_user_id INTEGER NOT NULL,
                 message_id INTEGER NOT NULL,
                 kind TEXT NOT NULL,
