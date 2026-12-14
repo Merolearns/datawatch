@@ -217,6 +217,17 @@ def init_db(db_path) -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS support_drafts (
+                operator_user_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                body TEXT NOT NULL,
+                final INTEGER NOT NULL DEFAULT 0,
+                corrects_note_id INTEGER,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (operator_user_id, message_id, kind)
+            );
+
             CREATE TABLE IF NOT EXISTS pending_contracts (
                 token TEXT PRIMARY KEY,
                 contract_json TEXT NOT NULL,
@@ -8176,6 +8187,20 @@ def delete_account(db_path, user_id) -> bool:
                     " (SELECT id FROM support_messages"
                     " WHERE user_id = ?)",
                     (user_id,),
+                )
+            # Parked unsent operator drafts go with the
+            # conversation, and with the operator account.
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='support_drafts'"
+            ).fetchone():
+                conn.execute(
+                    "DELETE FROM support_drafts"
+                    " WHERE operator_user_id = ?"
+                    " OR message_id IN"
+                    " (SELECT id FROM support_messages"
+                    " WHERE user_id = ?)",
+                    (user_id, user_id),
                 )
             conn.execute(
                 "DELETE FROM support_messages WHERE user_id = ?", (user_id,)

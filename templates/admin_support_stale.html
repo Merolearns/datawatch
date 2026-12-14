@@ -7,7 +7,9 @@ conversation &ldquo;{{ stale.subject }}&rdquo; changed after
 the page loaded{% if stale.closed_at %} and is now closed{%
 elif stale.handled_at %} and is now marked handled{% endif %}.
 Review what is new, then confirm to post anyway or go back
-and re-read the thread.</p>
+and re-read the thread. Going back keeps your text: it is
+restored into the form on the thread page, saved only for
+you until you post or discard it.</p>
 {% for r in stale.new_replies %}
 <p class="muted">New {% if r.author == "operator" %}operator{%
 else %}user{% endif %} reply{% if r.final %} (final){% endif %}
@@ -35,7 +37,9 @@ closed state changed.</p>
   {% if corrects_note_id %}<input type="hidden" name="corrects_note_id" value="{{ corrects_note_id }}">{% endif %}
   <input type="hidden" name="thread_version" value="{{ stale.current_version }}">
   <input type="hidden" name="confirm_stale" value="1">
+  <input type="hidden" name="kind" value="{{ kind }}">
   <p><button type="submit" class="btn">Post anyway</button>
-  <a href="{{ url_for('pilot.admin_support') }}">Go back and re-read</a></p>
+  <button type="submit" class="btn"
+    formaction="{{ url_for('pilot.admin_support_stale_back', message_id=message_id, cursor=cursor, snap=snap) }}">Go back and re-read (keeps your text)</button></p>
 </form>
 {% endblock %}

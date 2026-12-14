@@ -107,6 +107,25 @@ def _connect(db_path):
         )
         """
     )
+    # Unsent operator text parked from the stale-thread
+    # warning (track BK): server-side, one draft per operator,
+    # thread, and kind, so going back to re-read never loses
+    # the words. Redacted before storage like every support
+    # write; never shown to the user or exported.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS support_drafts (
+            operator_user_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            body TEXT NOT NULL,
+            final INTEGER NOT NULL DEFAULT 0,
+            corrects_note_id INTEGER,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (operator_user_id, message_id, kind)
+        )
+        """
+    )
     # Track BG columns on databases created before them.
     for table, column, ddl in (
         ("support_messages", "closed_at", "TEXT"),
@@ -250,6 +269,50 @@ def _notes(conn, message_ids):
     ):
         grouped[row["message_id"]].append(dict(row))
     return grouped
+
+
+def _annotate_notes(notes):
+    """Correction chains with a current-truth pointer (BK).
+
+    Notes linked by corrects_note_id form a tree rooted at
+    the original note. A note nobody corrected is the
+    current version of its branch; a corrected note is
+    superseded. Branching corrections each keep their own
+    current note, because two corrections of one note may
+    fix different errors and neither silently replaces the
+    other. Standalone notes get no label. Mutates the note
+    dicts in place.
+    """
+    by_id = {n["id"]: n for n in notes}
+
+    def root_of(note):
+        seen = set()
+        cur = note
+        while cur["corrects_note_id"] in by_id \
+                and cur["id"] not in seen:
+            seen.add(cur["id"])
+            cur = by_id[cur["corrects_note_id"]]
+        return cur["id"]
+
+    trees = {}
+    for n in notes:
+        n["corrected_by"] = []
+        trees.setdefault(root_of(n), []).append(n)
+    for n in notes:
+        target = by_id.get(n["corrects_note_id"])
+        if target is not None:
+            target["corrected_by"].append(n["id"])
+    for root_id, tree in trees.items():
+        chain = sorted(n["id"] for n in tree)
+        current_ids = [n["id"] for n in tree
+                       if not n["corrected_by"]] \
+            if len(chain) > 1 else []
+        for n in tree:
+            n["chain_root"] = root_id
+            n["chain_ids"] = chain
+            n["chain_current_ids"] = current_ids
+            n["is_current"] = n["id"] in current_ids
+            n["is_superseded"] = bool(n["corrected_by"])
 
 
 def _cursor_sig(handled, activity, mid):
@@ -432,11 +495,19 @@ def _thread_version(conn, message_id):
         "SELECT COALESCE(MAX(id), 0) FROM support_events"
         " WHERE message_id=?", (message_id,),
     ).fetchone()[0]
-    return "%d.%d.%d.%d.%d" % (
+    # Correction links can change without a new note (track
+    # BK retarget), so fold the link state in too: count of
+    # linked notes and the sum of their targets.
+    link_count, link_sum = conn.execute(
+        "SELECT COUNT(corrects_note_id),"
+        " COALESCE(SUM(corrects_note_id), 0)"
+        " FROM support_notes WHERE message_id=?", (message_id,),
+    ).fetchone()
+    return "%d.%d.%d.%d.%d.%d" % (
         last_reply, last_note,
         1 if row["handled_at"] else 0,
         1 if row["closed_at"] else 0,
-        last_event)
+        last_event, link_count * 1000003 + link_sum)
 
 
 def _stale_warning(conn, message_id, form):
@@ -450,6 +521,11 @@ def _stale_warning(conn, message_id, form):
         return None
     current = _thread_version(conn, message_id)
     if current is None or current == seen:
+        return None
+    # Forms rendered before the link digest joined the
+    # version carry five parts; matching on those five is
+    # still current, not stale.
+    if seen.count(".") == 4 and current.rsplit(".", 1)[0] == seen:
         return None
     # A confirmed post rechecks too: if the thread changed
     # again after the warning page loaded, warn again with
@@ -487,6 +563,44 @@ def _stale_warning(conn, message_id, form):
         "new_events": new_events,
         "current_version": current,
     }
+
+DRAFT_MAX_AGE_DAYS = 7
+
+
+def _save_draft(conn, operator_user_id, message_id, kind, body,
+                final=False, corrects_note_id=None):
+    conn.execute(
+        "INSERT OR REPLACE INTO support_drafts"
+        " (operator_user_id, message_id, kind, body, final,"
+        " corrects_note_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (operator_user_id, message_id, kind,
+         redact_secrets(body), 1 if final else 0,
+         corrects_note_id, _now().isoformat()),
+    )
+
+
+def _clear_draft(conn, operator_user_id, message_id, kind):
+    conn.execute(
+        "DELETE FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?",
+        (operator_user_id, message_id, kind),
+    )
+
+
+def _operator_drafts(conn, operator_user_id):
+    """Live drafts for this operator, expired ones dropped."""
+    cutoff = (_now() - datetime.timedelta(
+        days=DRAFT_MAX_AGE_DAYS)).isoformat()
+    conn.execute(
+        "DELETE FROM support_drafts WHERE created_at < ?",
+        (cutoff,))
+    return [dict(r) for r in conn.execute(
+        "SELECT message_id, kind, body, final, corrects_note_id,"
+        " created_at FROM support_drafts"
+        " WHERE operator_user_id=? ORDER BY message_id, kind",
+        (operator_user_id,))]
+
 
 @bp.route("/support", methods=["GET", "POST"])
 @_login_required
@@ -546,7 +660,13 @@ def support():
         events = _events(conn, [m["id"] for m in mine])
     for m in mine:
         m["replies"] = replies[m["id"]]
-        m["events"] = events[m["id"]]
+        # Thread history for the user (track BK): close and
+        # reopen dates and the reopen reason, never operator
+        # names and never notes.
+        m["events"] = [
+            {"event": e["event"], "detail": e["detail"],
+             "created_at": e["created_at"]}
+            for e in events[m["id"]]]
         m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     return render_template(
         "support.html", error=error, sent=sent, full=full,
@@ -664,10 +784,22 @@ def admin_support():
         events = _events(conn, [m["id"] for m in rows])
         versions = {m["id"]: _thread_version(conn, m["id"])
                     for m in rows}
+        drafts = _operator_drafts(conn, session.get("user_id"))
+        conn.commit()
+    for note_list in notes.values():
+        _annotate_notes(note_list)
+    drafts_by_message = {}
+    for d in drafts:
+        drafts_by_message.setdefault(d["message_id"], {})[
+            d["kind"]] = d
+    shown_ids = {m["id"] for m in rows}
+    orphan_drafts = [d for d in drafts
+                     if d["message_id"] not in shown_ids]
     for m in rows:
         m["replies"] = replies[m["id"]]
         m["notes"] = notes[m["id"]]
         m["events"] = events[m["id"]]
+        m["drafts"] = drafts_by_message.get(m["id"], {})
         m["thread_version"] = versions[m["id"]]
         m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     next_cursor = None
@@ -690,6 +822,8 @@ def admin_support():
         bad_corrects=request.args.get("bad_corrects") == "1",
         not_closed=request.args.get("not_closed") == "1",
         snap_invalid=snap_invalid,
+        orphan_drafts=orphan_drafts,
+        bad_link=request.args.get("bad_link") == "1",
         done=request.args.get("done", ""),
         max_thread_replies=MAX_THREAD_REPLIES,
         max_thread_notes=MAX_THREAD_NOTES,
@@ -733,6 +867,9 @@ def admin_support_reply(message_id):
                         "admin_support_stale.html", stale=stale,
                         message_id=message_id, body=body,
                         final=final, corrects_note_id="",
+                        kind="reply",
+                        cursor=request.args.get("cursor", ""),
+                        snap=request.args.get("snap", ""),
                         action=url_for(
                             "pilot.admin_support_reply",
                             message_id=message_id,
@@ -747,6 +884,8 @@ def admin_support_reply(message_id):
                     _record_event(
                         conn, message_id, "closed",
                         operator["username"] if operator else None)
+                    _clear_draft(conn, session.get("user_id"),
+                                 message_id, "reply")
                     store._audit(
                         conn, "support_thread_closed",
                         "Support conversation closed with final reply",
@@ -758,6 +897,8 @@ def admin_support_reply(message_id):
                 if not _insert_reply_capped(
                         conn, message_id, "operator", body):
                     return _admin_back(full=1)
+                _clear_draft(conn, session.get("user_id"),
+                             message_id, "reply")
                 conn.commit()
                 return _admin_back(done="reply")
     return _admin_back()
@@ -798,7 +939,9 @@ def admin_support_note(message_id):
                     return render_template(
                         "admin_support_stale.html", stale=stale,
                         message_id=message_id, body=body,
-                        final=False,
+                        final=False, kind="note",
+                        cursor=request.args.get("cursor", ""),
+                        snap=request.args.get("snap", ""),
                         corrects_note_id=corrects_raw,
                         action=url_for(
                             "pilot.admin_support_note",
@@ -821,6 +964,8 @@ def admin_support_note(message_id):
                      MAX_THREAD_NOTES),
                 )
                 if cur.rowcount == 1:
+                    _clear_draft(conn, session.get("user_id"),
+                                 message_id, "note")
                     store._audit(
                         conn, "support_note_added",
                         "Internal support note added",
@@ -833,6 +978,130 @@ def admin_support_note(message_id):
                 conn.commit()
                 return _admin_back(note_full=1)
     return _admin_back()
+
+
+@bp.route("/admin/support/<int:message_id>/note/<int:note_id>/corrects",
+          methods=["POST"])
+@_admin_required
+def admin_support_note_corrects(message_id, note_id):
+    """Unlink or retarget a correction note (track BK).
+
+    The note text never changes; only which earlier note it
+    corrects. The target must be another note on the same
+    thread, and the link must not form a cycle. Every change
+    is audited with the old and new target ids, no body.
+    """
+    raw = request.form.get("corrects_note_id", "").strip()
+    target = None
+    if raw:
+        try:
+            target = int(raw)
+        except ValueError:
+            return _admin_back(bad_link=1)
+    with _connect(_db()) as conn:
+        # Immediate transaction: the cycle walk and the
+        # update cannot race another operator retargeting
+        # the same chain into a circle.
+        conn.execute("BEGIN IMMEDIATE")
+        seen_version = request.form.get("thread_version", "")
+        if seen_version and seen_version != _thread_version(
+                conn, message_id):
+            conn.rollback()
+            return _admin_back(bad_link=1)
+        note = conn.execute(
+            "SELECT corrects_note_id FROM support_notes"
+            " WHERE id=? AND message_id=?",
+            (note_id, message_id),
+        ).fetchone()
+        if note is None:
+            abort(404)
+        if target is not None:
+            if target == note_id:
+                return _admin_back(bad_link=1)
+            # Walk the target chain: reaching this note would
+            # close a cycle and break the chain view.
+            seen = set()
+            cur = target
+            while cur is not None and cur not in seen:
+                if cur == note_id:
+                    return _admin_back(bad_link=1)
+                seen.add(cur)
+                row = conn.execute(
+                    "SELECT corrects_note_id FROM support_notes"
+                    " WHERE id=? AND message_id=?",
+                    (cur, message_id),
+                ).fetchone()
+                if row is None:
+                    return _admin_back(bad_link=1)
+                cur = row["corrects_note_id"]
+        if note["corrects_note_id"] == target:
+            return _admin_back(done="note_link")
+        conn.execute(
+            "UPDATE support_notes SET corrects_note_id=?"
+            " WHERE id=? AND message_id=?",
+            (target, note_id, message_id),
+        )
+        store._audit(
+            conn, "support_note_correction_changed",
+            "Internal support note correction link changed",
+            actor_user_id=session.get("user_id"),
+            message_id=message_id, note_id=note_id,
+            old_corrects_note_id=note["corrects_note_id"],
+            new_corrects_note_id=target,
+        )
+        conn.commit()
+    return _admin_back(done="note_link")
+
+
+@bp.route("/admin/support/<int:message_id>/stale-back",
+          methods=["POST"])
+@_admin_required
+def admin_support_stale_back(message_id):
+    """Park unsent text and return to the thread (track BK).
+
+    The stale warning go-back used to discard the operator
+    text. It is now saved as a private draft for this
+    operator and restored into the form on the admin page,
+    where it stays until posted or discarded.
+    """
+    body = request.form.get("body", "").strip()
+    kind = request.form.get("kind", "reply")
+    if kind not in ("reply", "note"):
+        kind = "reply"
+    corrects_note_id = None
+    raw = request.form.get("corrects_note_id", "").strip()
+    if raw:
+        try:
+            corrects_note_id = int(raw)
+        except ValueError:
+            corrects_note_id = None
+    if body and len(body) <= MAX_BODY:
+        with _connect(_db()) as conn:
+            if conn.execute(
+                "SELECT 1 FROM support_messages WHERE id=?",
+                (message_id,),
+            ).fetchone():
+                _save_draft(
+                    conn, session.get("user_id"), message_id,
+                    kind, body,
+                    final=request.form.get("final") == "1",
+                    corrects_note_id=corrects_note_id)
+                conn.commit()
+    return _admin_back()
+
+
+@bp.route("/admin/support/<int:message_id>/draft-discard",
+          methods=["POST"])
+@_admin_required
+def admin_support_draft_discard(message_id):
+    kind = request.form.get("kind", "reply")
+    if kind not in ("reply", "note"):
+        kind = "reply"
+    with _connect(_db()) as conn:
+        _clear_draft(conn, session.get("user_id"),
+                     message_id, kind)
+        conn.commit()
+    return _admin_back(done="draft_discarded")
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])

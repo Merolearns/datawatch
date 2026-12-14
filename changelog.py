@@ -55,6 +55,10 @@ ENTRIES = [
             "you can add follow-ups again, the reopening "
             "is labeled on your support page, and the "
             "close stays in the operator history.",
+            "Your support page now shows the full close "
+            "and reopen history of each conversation with "
+            "dates, including the reason when one was "
+            "given for reopening.",
             "Your support messages now page newest first "
             "with counts, so older conversations stay "
             "reachable. A conversation holds at most 50 "
