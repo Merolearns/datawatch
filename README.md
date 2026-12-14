@@ -467,6 +467,7 @@ Environment variables:
 | `DATAWATCH_SECRET_PREVIOUS_KEY_ID` | Label matching `DATAWATCH_SECRET_PREVIOUS`, the value `DATAWATCH_SECRET_KEY_ID` had before rotation. Defaults to `previous`. While a previous secret is configured, the app refuses to start on an invalid label here too. |
 | `DATAWATCH_SECRET_PREVIOUS_SINCE` | Rotation date (`YYYY-MM-DD`) for `DATAWATCH_SECRET_PREVIOUS`. Startup warns when the previous secret is over seven days old and refuses after fourteen days unless the override below is set. An invalid or future date refuses startup. |
 | `DATAWATCH_SECRET_PREVIOUS_OVERRIDE` | Set to `1` only to keep a previous secret past fourteen days. Startup still warns. Remove it with the previous pair. |
+| `DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL` | Last day (`YYYY-MM-DD`) the override may hold the rotation window open. Past it, startup refusal and the live verification cutoff return. An invalid date refuses startup. Remove it with the override. |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_PUBLIC_ORIGIN` | Public HTTPS origin, with no path, query, fragment, or trailing slash. Used for share and report links. |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
@@ -502,10 +503,21 @@ previous secret is over seven days old and refuses after fourteen
 days unless `DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1` (exactly `1`) is
 set, and a previous secret equal to the current one refuses startup
 because changing only the label is not a rotation. Set a calendar
-reminder for the removal date when you rotate, since the warning
-only appears at startup and on the admin ops page at `/admin/ops`,
-which shows the key ids in use, the previous secret age, and the
-remove-by date, never secret values. Cleanup removes
+reminder for the removal date when you rotate. The fourteen-day
+limit is also live: past it, the previous secret stops verifying
+form tokens and fingerprints in the running process, not only at
+the next restart, and one plain log line a day says so. If the
+rotation date was never recorded, the first sighting of the
+previous secret is stored (a hash only) and starts the same
+clocks: seven days of grace to record the date, overdue on the
+admin ops page after that, and verification stops fourteen days
+after first sighting. The override can carry an expiry date,
+`DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL`; past it the refusal
+and the live cutoff return, so a forgotten override cannot hold
+the window open forever. The admin ops page at `/admin/ops`
+shows the key ids in use, the previous secret age, the
+remove-by date, and whether it still verifies, never secret
+values. Cleanup removes
 `DATAWATCH_SECRET_PREVIOUS`, `DATAWATCH_SECRET_PREVIOUS_KEY_ID`,
 `DATAWATCH_SECRET_PREVIOUS_SINCE`, and any override together, then
 restart and confirm `/admin/ops` shows no previous secret, so the
@@ -805,7 +817,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1593 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1602 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

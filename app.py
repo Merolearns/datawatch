@@ -1417,6 +1417,63 @@ def _measurement_hooks(app):
                 + (f"{age} days" if age is not None
                    else "unknown (record the rotation "
                    "date)"))
+            if age is None:
+                # No recorded date (track BP): the stored
+                # first sighting starts a grace clock, and
+                # past it the previous secret is overdue
+                # here and stops verifying at fourteen
+                # days from that sighting.
+                first_seen = \
+                    store.record_previous_secret_sighting(
+                        app.config["DB_PATH"],
+                        app.config["SECRET_KEY_PREVIOUS"],
+                        app.config.get(
+                            "SECRET_KEY_PREVIOUS_ID",
+                            store.DEFAULT_PREVIOUS_KEY_ID))
+                seen_age = \
+                    store.previous_secret_age_days(
+                        first_seen)
+                lines.append(
+                    "Rotation date unknown; previous "
+                    "secret first observed: "
+                    + first_seen
+                    + f" ({seen_age} days ago). This is "
+                    "not the rotation date.")
+                seen_date = store.parse_previous_since(
+                    first_seen)
+                if seen_date is not None:
+                    lines.append(
+                        "Verification stops and startup "
+                        "refuses after: "
+                        + (seen_date.date()
+                           + datetime.timedelta(
+                               days=store
+                               .PREVIOUS_SECRET_REFUSE_DAYS)
+                           ).isoformat()
+                        + " UTC unless the rotation date "
+                        "is recorded or the override is "
+                        "set. Forms opened before rotation "
+                        "then need a reload; remove the "
+                        "previous secret from the "
+                        "environment to finish.")
+                if seen_age is not None and seen_age > \
+                        store.PREVIOUS_SECRET_SIGHTING_GRACE_DAYS:
+                    lines.append(
+                        "Status: OVERDUE, no rotation "
+                        "date recorded past the "
+                        f"{store.PREVIOUS_SECRET_SIGHTING_GRACE_DAYS}"
+                        "-day grace. Record "
+                        "DATAWATCH_SECRET_PREVIOUS_SINCE "
+                        "or remove the previous secret; "
+                        "it stops verifying fourteen "
+                        "days after first sighting.")
+                else:
+                    lines.append(
+                        "Status: in grace, record "
+                        "DATAWATCH_SECRET_PREVIOUS_SINCE "
+                        "within "
+                        f"{store.PREVIOUS_SECRET_SIGHTING_GRACE_DAYS}"
+                        " days of first sighting.")
             since_date = store.parse_previous_since(since)
             if since_date is not None:
                 remove_by = since_date.date() + \
@@ -1442,13 +1499,45 @@ def _measurement_hooks(app):
                            else "in window"))
             lines.append(
                 "Current and previous values differ: yes")
+            override_until = app.config.get(
+                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL", "")
+            override_on = \
+                store.previous_override_effective(
+                    app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE"),
+                    override_until)
             lines.append(
                 "Previous secret override: "
                 + ("ON, active exception, remove with "
                    "the previous secret"
+                   + (f"; expires {override_until}"
+                      if override_until else
+                      "; no expiry recorded, set "
+                      "DATAWATCH_SECRET_PREVIOUS_"
+                      "OVERRIDE_UNTIL")
+                   if override_on
+                   else "EXPIRED on " + override_until
+                   + ", refusal and live cutoff apply"
                    if app.config.get(
                        "SECRET_KEY_PREVIOUS_OVERRIDE")
+                   and override_until
                    else "off"))
+            lines.append(
+                "Previous secret verifying now: "
+                + ("yes" if store
+                   .previous_secret_for_verification(
+                       app.config["DB_PATH"],
+                       app.config["SECRET_KEY_PREVIOUS"],
+                       since,
+                       override=app.config.get(
+                           "SECRET_KEY_PREVIOUS_OVERRIDE",
+                           False),
+                       override_until=override_until,
+                       previous_key_id=app.config.get(
+                           "SECRET_KEY_PREVIOUS_ID",
+                           store.DEFAULT_PREVIOUS_KEY_ID))
+                   else "no, past the fourteen-day "
+                   "limit in this running process"))
             lines.append(
                 "Cleanup removes DATAWATCH_SECRET_"
                 "PREVIOUS, DATAWATCH_SECRET_PREVIOUS_"
@@ -1462,7 +1551,10 @@ def _measurement_hooks(app):
             if app.config.get(
                     "SECRET_KEY_PREVIOUS_SINCE") or \
                     app.config.get(
-                        "SECRET_KEY_PREVIOUS_OVERRIDE"):
+                        "SECRET_KEY_PREVIOUS_OVERRIDE") or \
+                    app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE_"
+                        "UNTIL"):
                 lines.append(
                     "Leftover previous-secret date or "
                     "override is set without a previous "
@@ -1539,6 +1631,13 @@ def create_app(db_path=None):
         os.environ.get(
             "DATAWATCH_SECRET_PREVIOUS_OVERRIDE",
             "").strip() == "1"
+    # Optional override expiry (track BP): past this date
+    # the override stops holding the window open, at
+    # startup and in the live verification check.
+    app.config["SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"] = \
+        os.environ.get(
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL",
+            "").strip()
     config_error = store.key_config_error(
         app.config["SECRET_KEY_ID"],
         app.config["SECRET_KEY_PREVIOUS"],
@@ -1555,7 +1654,9 @@ def create_app(db_path=None):
             app.config["SECRET_KEY_PREVIOUS"],
             app.config["SECRET_KEY_PREVIOUS_SINCE"],
             override=app.config[
-                "SECRET_KEY_PREVIOUS_OVERRIDE"])
+                "SECRET_KEY_PREVIOUS_OVERRIDE"],
+            override_until=app.config[
+                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"])
     if guard_error:
         raise RuntimeError(
             "Refusing to start: " + guard_error)
@@ -1563,7 +1664,9 @@ def create_app(db_path=None):
         app.logger.warning("%s", guard_warning)
     if not app.config["SECRET_KEY_PREVIOUS"] and (
             app.config["SECRET_KEY_PREVIOUS_SINCE"]
-            or app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]):
+            or app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]
+            or app.config[
+                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"]):
         app.logger.warning(
             "DATAWATCH_SECRET_PREVIOUS_SINCE or "
             "DATAWATCH_SECRET_PREVIOUS_OVERRIDE is set "
@@ -1579,6 +1682,21 @@ def create_app(db_path=None):
             "id, its date, and the override together as "
             "soon as the window ends.")
     app.config["DB_PATH"] = db_path
+    if app.config["SECRET_KEY_PREVIOUS"]:
+        # Record the first sighting at startup, not first
+        # token use, so a dormant previous secret does not
+        # get a fresh clock when first exercised (track BP
+        # review). Best effort: verification fails closed
+        # without a date if this cannot be recorded.
+        try:
+            store.record_previous_secret_sighting(
+                db_path,
+                app.config["SECRET_KEY_PREVIOUS"],
+                app.config["SECRET_KEY_PREVIOUS_ID"])
+        except Exception:
+            app.logger.warning(
+                "previous secret sighting could not be "
+                "recorded at startup")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     # Static assets are referenced through versioned URLs (static_url),
     # so they can cache for a year; a changed file gets a new URL.
@@ -2275,9 +2393,26 @@ def create_app(db_path=None):
         )
 
     def _secret_ring_kwargs():
+        # Live cutoff (track BP): past fourteen days the
+        # previous secret stops verifying in this running
+        # process too, not only at the next restart.
         return {
             "previous_secret":
-                app.config.get("SECRET_KEY_PREVIOUS", ""),
+                store.previous_secret_for_verification(
+                    app.config["DB_PATH"],
+                    app.config.get(
+                        "SECRET_KEY_PREVIOUS", ""),
+                    app.config.get(
+                        "SECRET_KEY_PREVIOUS_SINCE", ""),
+                    override=app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE",
+                        False),
+                    override_until=app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE_"
+                        "UNTIL", ""),
+                    previous_key_id=app.config.get(
+                        "SECRET_KEY_PREVIOUS_ID",
+                        store.DEFAULT_PREVIOUS_KEY_ID)),
             "key_id": app.config.get(
                 "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
             "previous_key_id": app.config.get(

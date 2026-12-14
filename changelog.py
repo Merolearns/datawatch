@@ -12,6 +12,14 @@ ENTRIES = [
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
             "Operator safety: a previous secret left "
+            "configured past fourteen days now stops "
+            "verifying form tokens in the running app, "
+            "not only at restart. If the rotation date "
+            "was never recorded, the first sighting "
+            "starts the same clock, and an override can "
+            "carry an expiry date after which the limit "
+            "applies again.",
+            "Operator safety: a previous secret left "
             "configured past its rotation window now "
             "warns at startup and then refuses, and a "
             "rotation that reuses the same secret value "
