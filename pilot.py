@@ -1263,6 +1263,21 @@ def admin_support():
                     d["kind"], []).append(d)
         else:
             kinds[d["kind"]] = d
+    # Group discarded drafts per conversation and kind
+    # (track BW): one undo form and one preserve-text
+    # disclosure serve every version in the group, so each
+    # discarded version no longer adds a summary tab stop.
+    discarded_groups = []
+    groups_by_key = {}
+    for d in discarded_drafts:
+        key = (d["message_id"], d["kind"])
+        group = groups_by_key.get(key)
+        if group is None:
+            group = {"message_id": d["message_id"],
+                     "kind": d["kind"], "drafts": []}
+            groups_by_key[key] = group
+            discarded_groups.append(group)
+        group["drafts"].append(d)
     shown_ids = {m["id"] for m in rows}
     orphan_drafts = []
     for mid, kinds in drafts_by_message.items():
@@ -1318,7 +1333,7 @@ def admin_support():
         draft_displaced=request.args.get(
             "draft_displaced") or "",
         draft_kept=request.args.get("draft_kept") or "",
-        discarded_drafts=discarded_drafts,
+        discarded_groups=discarded_groups,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
