@@ -1597,6 +1597,13 @@ async function keyboardRecovery(sessionId) {
     // forms keep one preserve disclosure per kind list, so
     // the seeded admin page stays within its bound.
     await evaluate(sessionId, AUDIT_JS);
+    // Start from the first inventoried stop: focus sits in
+    // the reply box after the stale-paste step, and headless
+    // Tab past the last stop exits instead of wrapping.
+    await evaluate(sessionId,
+      "(() => { const el = document.querySelector(" +
+      "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
+      "return true; })()");
     const adminTabs = await tabTraversal(sessionId, 400);
     await step("admin-tab-stops",
       adminTabs.length >= 15 && adminTabs.length <= 80,
