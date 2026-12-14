@@ -788,9 +788,27 @@ def create_dataset(db_path, user_id, name, contract) -> int:
 
 
 CREATE_TOKEN_MAX_AGE = 7 * 24 * 3600
+INVALID_CREATE_TOKEN_LIMIT = 10
+INVALID_CREATE_TOKEN_WINDOW = 900
 
 
-def issue_create_token(secret, user_id):
+def _create_token_sig(secret, user_id, epoch, issued, raw):
+    # Epoch-bound tokens (track BI) use a v2 domain so a token
+    # issued before a password change, which bumps the account
+    # session version folded into the epoch, no longer
+    # validates as an unclaimed create capability. Tokens
+    # issued without an epoch keep the original signature so
+    # direct store callers and tests are unchanged.
+    if epoch:
+        message = f"v2:{user_id}:{epoch}:{issued}:{raw}"
+    else:
+        message = f"{user_id}:{issued}:{raw}"
+    return hmac.new(
+        secret.encode(), message.encode(), hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def issue_create_token(secret, user_id, epoch=""):
     """Server-issued one-time create token, signed for this
     user, so a token planted in a draft or form by someone
     else can never bind a later submission (token fixation).
@@ -802,14 +820,11 @@ def issue_create_token(secret, user_id):
     """
     issued = int(time.time())
     raw = secrets.token_urlsafe(24)
-    sig = hmac.new(
-        secret.encode(), f"{user_id}:{issued}:{raw}".encode(),
-        hashlib.sha256,
-    ).hexdigest()[:32]
+    sig = _create_token_sig(secret, user_id, epoch, issued, raw)
     return f"{issued}.{raw}.{sig}"
 
 
-def valid_create_token(secret, user_id, token):
+def valid_create_token(secret, user_id, token, epoch=""):
     """The token itself when its signature checks out for this
     user and it was issued within seven days, else ""
     (treated as no token: creates normally with no duplicate
@@ -823,22 +838,101 @@ def valid_create_token(secret, user_id, token):
     if not 0 <= int(time.time()) - int(issued) \
             <= CREATE_TOKEN_MAX_AGE:
         return ""
-    want = hmac.new(
-        secret.encode(), f"{user_id}:{issued}:{raw}".encode(),
-        hashlib.sha256,
-    ).hexdigest()[:32]
+    want = _create_token_sig(secret, user_id, epoch, issued, raw)
     return token if hmac.compare_digest(sig, want) else ""
 
 
-def _create_fingerprint(payload):
-    return hashlib.sha256(json.dumps(
+def create_token_claimed(db_path, user_id, token):
+    """True when this token already created a dataset for the
+    user. Possession of the 192-bit raw token is the proof, so
+    a claimed token still replays after a password change
+    invalidates its epoch-bound signature; only unclaimed
+    tokens die with the epoch."""
+    if not token or len(token) > 200:
+        return False
+    with _connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
+            "user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, "
+            "dataset_id INTEGER NOT NULL, created_at TEXT NOT NULL, "
+            "fingerprint TEXT, "
+            "PRIMARY KEY (user_id, token_hash))"
+        )
+        row = conn.execute(
+            "SELECT 1 FROM builder_create_tokens "
+            "WHERE user_id = ? AND token_hash = ?",
+            (user_id, hashlib.sha256(token.encode()).hexdigest()),
+        ).fetchone()
+    return row is not None
+
+
+def record_invalid_create_token(db_path, user_id):
+    """Record one invalid or unsigned create-token attempt and
+    return the count inside the window. Only the account and
+    time are stored, never the token value. Callers refuse
+    plainly once the count passes the limit."""
+    now = time.time()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS "
+            "create_token_invalid_attempts ("
+            "user_id INTEGER NOT NULL, attempted_at REAL NOT NULL)"
+        )
+        conn.execute(
+            "DELETE FROM create_token_invalid_attempts "
+            "WHERE user_id = ? AND attempted_at <= ?",
+            (user_id, now - INVALID_CREATE_TOKEN_WINDOW),
+        )
+        count = conn.execute(
+            "SELECT COUNT(*) FROM create_token_invalid_attempts "
+            "WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()[0]
+        # Attempts past the limit are not recorded, so retrying
+        # during a refusal never extends the wait.
+        if count <= INVALID_CREATE_TOKEN_LIMIT:
+            conn.execute(
+                "INSERT INTO create_token_invalid_attempts "
+                "(user_id, attempted_at) VALUES (?, ?)",
+                (user_id, now),
+            )
+            count += 1
+        return count
+
+
+def _canonical_payload(payload):
+    return json.dumps(
         payload, sort_keys=True, separators=(",", ":"),
-    ).encode()).hexdigest()
+    )
+
+
+def _create_fingerprint(payload):
+    """Legacy unkeyed fingerprint. Kept only so claims recorded
+    before track BI still replay during their seven-day
+    window; new claims store the keyed form and the legacy
+    values age out with their claims."""
+    return hashlib.sha256(
+        _canonical_payload(payload).encode()).hexdigest()
+
+
+def _keyed_create_fingerprint(secret, kind, user_id, payload):
+    """HMAC fingerprint, domain-separated per form kind and
+    bound to the account, so a leaked database does not let
+    anyone test guessed contract contents against stored
+    fingerprints offline or correlate identical payloads
+    across accounts."""
+    return "v1:" + hmac.new(
+        secret.encode(),
+        f"datawatch-create-fingerprint:v1:{kind}:{user_id}:"
+        f"{_canonical_payload(payload)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _claim_create_token(conn, user_id, token, fingerprint,
                         kind="builder", source_id=None,
-                        result_name=None):
+                        result_name=None, legacy_fingerprint=None):
     """Look up a claimed create token inside the caller's
     immediate transaction. Returns (dataset_id, state) with
     state replay, mismatch, gone, or expired when the token
@@ -891,7 +985,10 @@ def _claim_create_token(conn, user_id, token, fingerprint,
             and row[5] != result_name:
         return row[0], "mismatch"
     if fingerprint is not None and row[1] is not None \
-            and row[1] != fingerprint:
+            and not hmac.compare_digest(row[1], fingerprint) \
+            and not (legacy_fingerprint is not None
+                     and hmac.compare_digest(
+                         row[1], legacy_fingerprint)):
         return row[0], "mismatch"
     return row[0], "replay"
 
@@ -912,7 +1009,7 @@ def _record_create_token(conn, user_id, token, dataset_id,
 
 
 def create_dataset_once(db_path, user_id, name, contract, token,
-                        kind="builder"):
+                        kind="builder", secret=None):
     """Create a dataset at most once per form token.
 
     Returns (dataset_id, state) where state is "created",
@@ -938,11 +1035,16 @@ def create_dataset_once(db_path, user_id, name, contract, token,
     payload = {"name": name, "contract": contract}
     if kind != "builder":
         payload = {"kind": kind, **payload}
-    fingerprint = _create_fingerprint(payload)
+    legacy = _create_fingerprint(payload)
+    fingerprint = (
+        _keyed_create_fingerprint(secret, kind, user_id, payload)
+        if secret else legacy
+    )
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         claimed = _claim_create_token(
-            conn, user_id, token, fingerprint, kind)
+            conn, user_id, token, fingerprint, kind,
+            legacy_fingerprint=legacy)
         if claimed is not None:
             return claimed
         dataset_id = _insert_dataset(
@@ -6866,7 +6968,8 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
         )
 
 
-def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
+def clone_dataset_once(db_path, dataset_id, user_id, new_name, token,
+                       secret=None):
     """Clone at most once per form token, with the same
     created/replay/mismatch/gone semantics as
     create_dataset_once. Returns (new_id, state), or
@@ -6898,13 +7001,20 @@ def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
                 return claimed
             return None, "missing"
         name, contract, pattern_blocked = payload
-        fingerprint = _create_fingerprint({
+        clone_payload = {
             "kind": "clone", "source": dataset_id,
             "name": name, "contract": contract,
-        })
+        }
+        legacy = _create_fingerprint(clone_payload)
+        fingerprint = (
+            _keyed_create_fingerprint(
+                secret, "clone", user_id, clone_payload)
+            if secret else legacy
+        )
         claimed = _claim_create_token(
             conn, user_id, token, fingerprint, "clone",
-            source_id=dataset_id, result_name=name)
+            source_id=dataset_id, result_name=name,
+            legacy_fingerprint=legacy)
         if claimed is not None:
             return claimed
         new_id = _insert_dataset(
@@ -7058,6 +7168,14 @@ def _init_recurring(conn):
             result_name TEXT,
             PRIMARY KEY (user_id, token_hash)
         );
+
+        CREATE TABLE IF NOT EXISTS create_token_invalid_attempts (
+            user_id INTEGER NOT NULL,
+            attempted_at REAL NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS create_token_invalid_attempts_user
+            ON create_token_invalid_attempts(user_id, attempted_at);
 
         CREATE TABLE IF NOT EXISTS api_keys (
             id INTEGER PRIMARY KEY,
@@ -7995,6 +8113,15 @@ def delete_account(db_path, user_id) -> bool:
             "DELETE FROM builder_create_tokens WHERE user_id = ?",
             (user_id,),
         )
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='create_token_invalid_attempts'"
+        ).fetchone():
+            conn.execute(
+                "DELETE FROM create_token_invalid_attempts"
+                " WHERE user_id = ?",
+                (user_id,),
+            )
         conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
         if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table'"

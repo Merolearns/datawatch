@@ -329,17 +329,71 @@ def register_routes(
             diff=diff,
         )
 
+    def _stale_legit_clone_token(raw_token):
+        secret = current_app.config["SECRET_KEY"]
+        user_id = session["user_id"]
+        if store.valid_create_token(secret, user_id, raw_token):
+            return True
+        epoch = session.get("session_epoch", "")
+        current = session.get("session_version", 0)
+        if not isinstance(current, int):
+            return False
+        for version in range(current - 1,
+                             max(-1, current - 11), -1):
+            if store.valid_create_token(
+                    secret, user_id, raw_token,
+                    epoch=f"{epoch}:{version}"):
+                return True
+        return False
+
     @app.route("/datasets/<int:dataset_id>/clone", methods=["POST"])
     @login_required
     def dataset_clone(dataset_id):
+        raw_token = request.form.get("create_token", "")
+        epoch = (
+            f"{session.get('session_epoch', '')}:"
+            f"{session.get('session_version', 0)}"
+        )
         token = store.valid_create_token(
             current_app.config["SECRET_KEY"], session["user_id"],
-            request.form.get("create_token", ""),
+            raw_token, epoch=epoch,
         )
+        unverified = False
+        if raw_token and not token:
+            if store.create_token_claimed(
+                    db_path, session["user_id"], raw_token):
+                # Claimed before a password change: the replay
+                # still answers, only unclaimed tokens die.
+                token = raw_token
+            elif _stale_legit_clone_token(raw_token):
+                # Genuinely issued under an older password
+                # generation: a stale tab, not an attack.
+                unverified = True
+                current_app.logger.info(
+                    "event=stale_epoch_create_token user_id=%s",
+                    session["user_id"])
+            else:
+                unverified = True
+                count = store.record_invalid_create_token(
+                    db_path, session["user_id"])
+                current_app.logger.warning(
+                    "event=invalid_create_token user_id=%s "
+                    "count=%s", session["user_id"], count)
+                if count > store.INVALID_CREATE_TOKEN_LIMIT:
+                    return render_dataset(
+                        owned(dataset_id),
+                        "This account has submitted too many "
+                        "forms that could not be verified, "
+                        "so this clone was not made and "
+                        "nothing was cloned. Wait 15 "
+                        "minutes, then reload this page and "
+                        "submit the clone again.",
+                    ), 429
         try:
             new_id, create_state = store.clone_dataset_once(
                 db_path, dataset_id, session["user_id"],
                 request.form.get("new_name"), token,
+                secret=current_app.config["SECRET_KEY"],
             )
         except ValueError as exc:
             return render_dataset(owned(dataset_id), str(exc)), 400
@@ -352,6 +406,15 @@ def register_routes(
             # The source is gone, so there is no dataset page
             # to re-render; a plain conflict page still says
             # nothing was created and where to go next.
+            created = store.get_dataset(db_path, new_id)
+            if created is not None and \
+                    created["user_id"] == session["user_id"]:
+                link = (
+                    url_for("dataset_detail", dataset_id=new_id),
+                    f"Open \u201c{created['name']}\u201d",
+                )
+            else:
+                link = ("/", "Return to your datasets")
             return render_template(
                 "error.html", status=409,
                 title="That clone form cannot be reused",
@@ -361,7 +424,7 @@ def register_routes(
                     "so nothing was cloned or restored. "
                     "Check your dashboard for the copy it "
                     "created."),
-                link=("/", "Return to your datasets"),
+                link=link,
                 focus_heading=True,
             ), 409
         if create_state == "expired":
@@ -386,6 +449,10 @@ def register_routes(
                 f"/datasets/{new_id}), or submit the clone "
                 "again to create a separate copy; the first "
                 "copy stays as it is either way.",
+                error_link=(
+                    url_for("dataset_detail", dataset_id=new_id),
+                    f"Open \u201c{original['name']}\u201d",
+                ),
             ), 409
         if create_state == "gone":
             return render_dataset(
@@ -400,6 +467,10 @@ def register_routes(
             return redirect(url_for(
                 "dataset_detail", dataset_id=new_id,
                 notice="already-cloned"))
+        if unverified:
+            return redirect(url_for(
+                "dataset_detail", dataset_id=new_id,
+                notice="unverified-form"))
         return redirect(url_for("dataset_detail", dataset_id=new_id))
 
     @app.route("/datasets/<int:dataset_id>/delete", methods=["GET", "POST"])

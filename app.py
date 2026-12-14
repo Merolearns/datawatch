@@ -1543,7 +1543,8 @@ def create_app(db_path=None):
         return jsonify({"status": "ok"})
 
     def _render_dashboard(
-        error=None, status=200, search="", status_filter="all", tag_filter=""
+        error=None, status=200, search="", status_filter="all", tag_filter="",
+        error_link=None,
     ):
         if status_filter not in health.STATUS_FILTERS:
             status_filter = "all"
@@ -1595,6 +1596,7 @@ def create_app(db_path=None):
             recent_alerts=recent_alerts,
             sample_dataset=sample_dataset,
             sample_run=sample_run,
+            error_link=error_link,
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
@@ -1739,13 +1741,22 @@ def create_app(db_path=None):
         contract, error = _parse_contract_import(text)
         if error:
             return _render_dashboard(f"Could not import contract: {error}", 400)
+        token, refused, unverified = _resolve_create_token(
+            request.form.get("create_token", ""))
+        if refused:
+            return _render_dashboard(
+                "This account has submitted too many forms "
+                "that could not be verified, so this import "
+                "was not run and nothing was imported. Wait "
+                "15 minutes, then reload this page and "
+                "submit the import again.",
+                429,
+            )
         try:
             dataset_id, create_state = store.create_dataset_once(
                 db_path, session["user_id"], contract["name"],
-                contract,
-                _valid_create_token(
-                    request.form.get("create_token", "")),
-                kind="import",
+                contract, token, kind="import",
+                secret=app.config["SECRET_KEY"],
             )
         except store.QuotaExceeded as exc:
             return _render_dashboard(str(exc), 400)
@@ -1761,6 +1772,11 @@ def create_app(db_path=None):
                 "import again to create a separate dataset; "
                 "the first dataset stays as it is either way.",
                 409,
+                error_link=(
+                    url_for("dataset_detail",
+                            dataset_id=dataset_id),
+                    f"Open \u201c{original['name']}\u201d",
+                ),
             )
         if create_state == "expired":
             return _render_dashboard(
@@ -1784,6 +1800,10 @@ def create_app(db_path=None):
             return redirect(url_for(
                 "dataset_detail", dataset_id=dataset_id,
                 notice="already-imported"))
+        if unverified:
+            return redirect(url_for(
+                "dataset_detail", dataset_id=dataset_id,
+                notice="unverified-form"))
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     signup_lock = threading.Lock()
@@ -2038,13 +2058,80 @@ def create_app(db_path=None):
         # to the wrong field is worse than none.
         return None
 
+    def _token_epoch():
+        # Folding the session version in means a password
+        # change, which bumps it, invalidates every unclaimed
+        # token issued before the change.
+        return (
+            f"{session.get('session_epoch', '')}:"
+            f"{session.get('session_version', 0)}"
+        )
+
     def _issue_create_token():
         return store.issue_create_token(
-            app.config["SECRET_KEY"], session["user_id"])
+            app.config["SECRET_KEY"], session["user_id"],
+            epoch=_token_epoch())
 
     def _valid_create_token(token):
         return store.valid_create_token(
-            app.config["SECRET_KEY"], session["user_id"], token)
+            app.config["SECRET_KEY"], session["user_id"], token,
+            epoch=_token_epoch())
+
+    def _stale_legit_create_token(raw):
+        """True when the token was genuinely issued to this
+        account but under an older password generation (or
+        before epoch binding existed). Such a stale tab is
+        legitimate use, not an attack: it creates without
+        duplicate protection and never counts toward the
+        invalid-token limit."""
+        secret = app.config["SECRET_KEY"]
+        user_id = session["user_id"]
+        if store.valid_create_token(secret, user_id, raw):
+            return True
+        epoch = session.get("session_epoch", "")
+        current = session.get("session_version", 0)
+        if not isinstance(current, int):
+            return False
+        for version in range(current - 1,
+                             max(-1, current - 11), -1):
+            if store.valid_create_token(
+                    secret, user_id, raw,
+                    epoch=f"{epoch}:{version}"):
+                return True
+        return False
+
+    def _resolve_create_token(raw):
+        """(token, refused, unverified) for a submitted token.
+
+        A missing token keeps the old fail-open behavior for
+        cached forms. A valid token passes. A token that
+        already created a dataset still passes, so replays
+        survive a password change. A genuinely issued but
+        stale token creates without protection and is flagged
+        unverified so the landing page can say the form was
+        out of date. Anything else present but invalid or
+        unsigned is logged without its value and counted per
+        account; past the limit the caller refuses plainly
+        instead of creating."""
+        if not raw:
+            return "", False, False
+        valid = _valid_create_token(raw)
+        if valid:
+            return valid, False, False
+        if store.create_token_claimed(
+                db_path, session["user_id"], raw):
+            return raw, False, False
+        if _stale_legit_create_token(raw):
+            app.logger.info(
+                "event=stale_epoch_create_token user_id=%s",
+                session["user_id"])
+            return "", False, True
+        count = store.record_invalid_create_token(
+            db_path, session["user_id"])
+        app.logger.warning(
+            "event=invalid_create_token user_id=%s count=%s",
+            session["user_id"], count)
+        return "", count > store.INVALID_CREATE_TOKEN_LIMIT, True
 
     def _render_dataset_new(
         error=None,
@@ -2060,6 +2147,7 @@ def create_app(db_path=None):
         template_variant="full",
         example_slug="",
         status=200,
+        error_link=None,
         create_token=None,
     ):
         if template_variant not in checker.TEMPLATE_VARIANTS:
@@ -2068,6 +2156,7 @@ def create_app(db_path=None):
         return render_template(
             "dataset_new.html",
             error=error,
+            error_link=error_link,
             error_target=_builder_error_target(error, columns),
             prefill=columns,
             prefill_rules=_rule_rows(prefill_rules),
@@ -2321,12 +2410,32 @@ def create_app(db_path=None):
                 create_token=request.form.get("create_token") or None,
             )
 
+        token, refused, unverified = _resolve_create_token(
+            request.form.get("create_token", ""))
+        if refused:
+            return _render_dataset_new(
+                error=(
+                    "This account has submitted too many "
+                    "forms that could not be verified, so "
+                    "this dataset was not created. Your "
+                    "entries are kept below. Wait 15 "
+                    "minutes, then submit this form again."
+                ),
+                prefill=_builder_prefill(request.form),
+                prefill_rules=_builder_rule_prefill(request.form),
+                prefill_lists=_builder_list_prefill(request.form),
+                dataset_name=dataset_name,
+                contract_origin=contract_origin,
+                template_slug=template_slug,
+                template_variant=template_variant,
+                example_slug=example_slug,
+                status=429,
+            )
         try:
             dataset_id, create_state = store.create_dataset_once(
                 db_path, session["user_id"], contract["name"],
-                contract,
-                _valid_create_token(
-                    request.form.get("create_token", "")),
+                contract, token,
+                secret=app.config["SECRET_KEY"],
             )
         except store.QuotaExceeded as exc:
             return _render_dataset_new(
@@ -2375,8 +2484,18 @@ def create_app(db_path=None):
                     "values below, or leave this page to "
                     "cancel."
                 )
+            error_link = None
+            if create_state == "mismatch":
+                original = store.get_dataset(db_path, dataset_id)
+                if original is not None:
+                    error_link = (
+                        url_for("dataset_detail",
+                                dataset_id=dataset_id),
+                        f"Open \u201c{original['name']}\u201d",
+                    )
             return _render_dataset_new(
                 error=error,
+                error_link=error_link,
                 prefill=_builder_prefill(request.form),
                 prefill_rules=_builder_rule_prefill(request.form),
                 prefill_lists=_builder_list_prefill(request.form),
@@ -2394,11 +2513,15 @@ def create_app(db_path=None):
             return redirect(url_for(
                 "dataset_detail", dataset_id=dataset_id,
                 notice="already-created"))
+        if unverified:
+            return redirect(url_for(
+                "dataset_detail", dataset_id=dataset_id,
+                notice="unverified-form"))
         return redirect(
             url_for("dataset_detail", dataset_id=dataset_id))
 
     def _render_dataset(dataset, error=None, alert_prefill=None,
-                        notice=None):
+                        notice=None, error_link=None):
         try:
             engine.validate_contract(dataset["contract"])
         except ValueError as exc:
@@ -2520,6 +2643,7 @@ def create_app(db_path=None):
             max_tags=store.MAX_TAGS_PER_DATASET,
             clone_token=_issue_create_token(),
             error=error,
+            error_link=error_link,
             notice=notice,
         )
 
@@ -2557,6 +2681,16 @@ def create_app(db_path=None):
                 "save were not applied. Need a separate copy? "
                 "Clone this dataset below or start a new one "
                 "from the dashboard."
+            )
+        if request.args.get("notice") == "unverified-form":
+            notice = (
+                "Saved. The form you submitted was out of "
+                "date, so it could not be checked for a "
+                "duplicate submit. If you meant to retry an "
+                "earlier save, check your dashboard for a "
+                "copy before creating another. Reloading "
+                "the form before the next create avoids "
+                "this."
             )
         if request.args.get("notice") == "unchanged":
             notice = (

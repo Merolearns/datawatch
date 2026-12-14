@@ -19,6 +19,7 @@
 <section class="error error-summary" id="error-summary" tabindex="-1" autofocus role="alert" aria-labelledby="error-summary-heading">
   <h2 id="error-summary-heading">There is a problem</h2>
   <p>{{ error }}</p>
+  {% if error_link %}<p><a class="btn" href="{{ error_link[0] }}">{{ error_link[1] }}</a></p>{% endif %}
   {% if error_target %}<p><a href="#{{ error_target }}">Go to the field that needs fixing</a></p>{% endif %}
 </section>
 {% endif %}

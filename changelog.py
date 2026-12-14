@@ -11,6 +11,19 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "The one-time form tokens behind dataset "
+            "creation, contract import, and clone are "
+            "hardened: the stored fingerprint of what was "
+            "submitted is now a keyed hash, repeated "
+            "invalid tokens are logged and then refused "
+            "plainly for 15 minutes, and changing your "
+            "password invalidates form tokens issued "
+            "before the change while a replay of an "
+            "already-created dataset still lands on it. "
+            "When a changed retry conflicts with the "
+            "dataset an earlier submit created, the "
+            "conflict page now links straight to that "
+            "dataset with a button.",
             "Keyboard checks now prove the hard session "
             "paths too: changing your password in another "
             "session signs this browser out on the server "

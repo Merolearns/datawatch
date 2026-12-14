@@ -168,6 +168,7 @@
 {% endif %}
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
+{% if error_link %}<p><a class="btn" href="{{ error_link[0] }}">{{ error_link[1] }}</a></p>{% endif %}
 {% endif %}
 <form method="post" action="/datasets/{{ dataset.id }}/run" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

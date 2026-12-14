@@ -13,6 +13,7 @@
 
   {% if error %}
   <p class="error" role="alert">{{ error }}</p>
+  {% if error_link %}<p><a class="btn" href="{{ error_link[0] }}">{{ error_link[1] }}</a></p>{% endif %}
   {% endif %}
 
   {% if not total_datasets %}
