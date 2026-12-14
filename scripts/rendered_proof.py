@@ -763,7 +763,8 @@ def crisis_defects(recovery):
             if required not in elements:
                 defects.append(
                     f"crisis {name}: required stop "
-                    f"{required!r} not keyboard-reachable")
+                    f"{required!r} not keyboard-reachable; "
+                    f"saw {entry.get('elements')}")
         reverse = entry.get("reverse")
         if not reverse:
             defects.append(
