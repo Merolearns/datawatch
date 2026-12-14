@@ -78,23 +78,48 @@ def test_double_submit_creates_one_dataset(authed):
     assert "were not applied" in page
 
 
-def test_lost_response_retry_with_changed_name_replays(authed):
+def test_edited_retry_is_conflict_not_silent_loss(authed):
     token = _token_from_builder(authed)
     first = authed.post(
         "/datasets/new",
         data=dict(FORM, create_token=token),
         follow_redirects=False)
     assert first.status_code == 302
-    # The retry resubmits the same form; even if the name was
-    # edited in between, the token names the original create.
+    # Edited retry: nothing created or changed, edited values
+    # shown back with a fresh token for an explicit create.
     retry = authed.post(
         "/datasets/new",
         data=dict(FORM, create_token=token,
+                  dataset_name="renamed-retry"))
+    assert retry.status_code == 409
+    page = retry.get_data(as_text=True)
+    assert "already submitted" in page
+    assert "were not saved" in page
+    assert "renamed-retry" in page
+    assert len(_dataset_ids(authed)) == 1
+    fresh = re.search(
+        r'name="create_token" value="([^"]+)"', page).group(1)
+    assert fresh != token
+    created = authed.post(
+        "/datasets/new",
+        data=dict(FORM, create_token=fresh,
                   dataset_name="renamed-retry"),
         follow_redirects=False)
-    assert retry.location.split("?")[0] == \
-        first.location.split("?")[0]
-    assert len(_dataset_ids(authed)) == 1
+    assert created.status_code == 302
+    assert len(_dataset_ids(authed)) == 2
+
+
+def test_unsigned_token_never_binds(authed):
+    # A planted or invented token is ignored, so it cannot
+    # force later submissions back to the first dataset.
+    for _ in range(2):
+        resp = authed.post(
+            "/datasets/new",
+            data=dict(FORM, create_token="planted-token-value"),
+            follow_redirects=False)
+        assert resp.status_code == 302
+        assert "already-created" not in resp.location
+    assert len(_dataset_ids(authed)) == 2
 
 
 def test_fresh_token_creates_second_dataset(authed):
@@ -154,7 +179,7 @@ def test_token_is_per_user(authed, client):
     assert len(_dataset_ids(other)) == 1
 
 
-def test_replay_after_delete_creates_afresh(authed):
+def test_replay_after_delete_never_auto_recreates(authed):
     token = _token_from_builder(authed)
     first = authed.post(
         "/datasets/new",
@@ -166,10 +191,19 @@ def test_replay_after_delete_creates_afresh(authed):
     assert _dataset_ids(authed) == []
     replay = authed.post(
         "/datasets/new",
-        data=dict(FORM, create_token=token),
+        data=dict(FORM, create_token=token))
+    assert replay.status_code == 409
+    page = replay.get_data(as_text=True)
+    assert "has since been deleted" in page
+    assert "nothing was restored" in page
+    assert _dataset_ids(authed) == []
+    fresh = re.search(
+        r'name="create_token" value="([^"]+)"', page).group(1)
+    created = authed.post(
+        "/datasets/new",
+        data=dict(FORM, create_token=fresh),
         follow_redirects=False)
-    assert replay.status_code == 302
-    assert "already-created" not in replay.location
+    assert created.status_code == 302
     assert len(_dataset_ids(authed)) == 1
 
 
@@ -183,10 +217,19 @@ def _harness():
     return module
 
 
+REQUIRED = {
+    "expired-form": ["a [Return to your datasets]"],
+    "lockout": ["a [Forgot your password?]"],
+    "draft-banner": ["button [Restore draft]",
+                     "button [Discard draft]"],
+}
+
+
 def _crisis(name, stops, forward=(0, 1, 2, 3)):
     return {
         "name": name,
         "tabStops": stops,
+        "elements": REQUIRED[name],
         "reverse": {
             "forward": list(forward),
             "backward": list(forward[-2::-1]),
@@ -196,9 +239,9 @@ def _crisis(name, stops, forward=(0, 1, 2, 3)):
 
 def _recovery():
     return {"steps": [], "crisis": [
-        _crisis("expired-form", 9),
-        _crisis("lockout", 17),
-        _crisis("draft-banner", 143),
+        _crisis("expired-form", 8),
+        _crisis("lockout", 11),
+        _crisis("draft-banner", 112),
     ]}
 
 
@@ -227,6 +270,14 @@ def test_crisis_bound_and_reverse_failures():
     assert any("lockout" in d and "does not reverse" in d
                for d in defects)
     assert any("draft-banner" in d and "did not run" in d
+               for d in defects)
+    recovery = _recovery()
+    recovery["crisis"][0]["tabStops"] = 3
+    recovery["crisis"][1]["elements"] = []
+    defects = _harness().crisis_defects(recovery)
+    assert any("expired-form" in d and "floor" in d
+               for d in defects)
+    assert any("lockout" in d and "required stop" in d
                for d in defects)
 
 

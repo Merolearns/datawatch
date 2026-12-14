@@ -27,7 +27,8 @@
     return Array.prototype.filter.call(
       form.querySelectorAll("input[name], select[name], textarea[name]"),
       function (el) {
-        return el.name !== "csrf_token" && el.type !== "file" &&
+        return el.name !== "csrf_token" &&
+          el.name !== "create_token" && el.type !== "file" &&
           el.type !== "submit" && el.type !== "button";
       });
   }

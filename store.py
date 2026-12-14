@@ -775,16 +775,31 @@ def create_dataset(db_path, user_id, name, contract) -> int:
 def create_dataset_once(db_path, user_id, name, contract, token):
     """Create a dataset at most once per builder form token.
 
-    Returns (dataset_id, replayed). A double submit, or a retry
-    after the success response was lost, replays to the dataset
-    the first submit created instead of making a second copy.
-    Only the token hash is stored. Tokens older than seven days
-    are pruned, so a replay after that creates afresh.
+    Returns (dataset_id, state) where state is "created",
+    "replay", "mismatch", or "gone". A double submit, or a
+    retry after the success response was lost, replays to the
+    dataset the first submit created instead of making a
+    second copy. A retry whose fields were edited since the
+    first save is a mismatch: nothing is created or changed,
+    so the caller can show the edited values back with an
+    explicit choice. If the original dataset was deleted,
+    the state is gone and nothing is recreated automatically.
+    Only the token hash and a payload fingerprint are stored.
+    The seven-day window starts at first successful creation,
+    never slides, and is checked at lookup, not only by prune.
+    Token claim, dataset creation, and quota consumption share
+    one immediate transaction, so concurrent submits cannot
+    both create; validation and quota failures happen before
+    or roll back with the claim, so they never burn the token.
     """
     token = (token or "").strip()
     if not token:
-        return create_dataset(db_path, user_id, name, contract), False
+        return create_dataset(db_path, user_id, name, contract), "created"
     token_hash = hashlib.sha256(token.encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps(
+        {"name": name, "contract": contract},
+        sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
     now = datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=7)).isoformat()
     with _connect(db_path) as conn:
@@ -793,41 +808,42 @@ def create_dataset_once(db_path, user_id, name, contract, token):
             "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
             "user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, "
             "dataset_id INTEGER NOT NULL, created_at TEXT NOT NULL, "
+            "fingerprint TEXT, "
             "PRIMARY KEY (user_id, token_hash))"
         )
+        _add_column_if_missing(
+            conn, "builder_create_tokens", "fingerprint", "TEXT")
         conn.execute(
             "DELETE FROM builder_create_tokens WHERE created_at <= ?",
             (cutoff,),
         )
         row = conn.execute(
-            "SELECT dataset_id FROM builder_create_tokens "
-            "WHERE user_id = ? AND token_hash = ?",
-            (user_id, token_hash),
+            "SELECT dataset_id, fingerprint FROM builder_create_tokens "
+            "WHERE user_id = ? AND token_hash = ? "
+            "AND created_at > ?",
+            (user_id, token_hash, cutoff),
         ).fetchone()
         if row is not None:
             alive = conn.execute(
                 "SELECT 1 FROM datasets WHERE id = ? AND user_id = ?",
                 (row[0], user_id),
             ).fetchone()
-            if alive is not None:
-                return row[0], True
-            # The original was deleted since; the replay is a
-            # fresh create, not a redirect to a missing page.
-            conn.execute(
-                "DELETE FROM builder_create_tokens "
-                "WHERE user_id = ? AND token_hash = ?",
-                (user_id, token_hash),
-            )
+            if alive is None:
+                return row[0], "gone"
+            if row[1] is not None and row[1] != fingerprint:
+                return row[0], "mismatch"
+            return row[0], "replay"
         dataset_id = _insert_dataset(
             conn, user_id, name, contract, user_id, "contract_created"
         )
         conn.execute(
             "INSERT INTO builder_create_tokens "
-            "(user_id, token_hash, dataset_id, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            (user_id, token_hash, dataset_id, now.isoformat()),
+            "(user_id, token_hash, dataset_id, created_at, "
+            "fingerprint) VALUES (?, ?, ?, ?, ?)",
+            (user_id, token_hash, dataset_id, now.isoformat(),
+             fingerprint),
         )
-        return dataset_id, False
+        return dataset_id, "created"
 
 
 def _token_key(token):
@@ -6860,6 +6876,7 @@ def _init_recurring(conn):
             token_hash TEXT NOT NULL,
             dataset_id INTEGER NOT NULL,
             created_at TEXT NOT NULL,
+            fingerprint TEXT,
             PRIMARY KEY (user_id, token_hash)
         );
 

@@ -846,8 +846,10 @@ async function keyboardTask(sessionId) {
 async function crisisAudit(sessionId, name) {
   await evaluate(sessionId, AUDIT_JS);
   const tabs = await tabTraversal(sessionId, 400);
+  // Full reverse walk from the last stop (track BD reviewer
+  // fix): the first-12 mirror left later controls untested.
   const forward = tabs.map((t) => t.proofId)
-    .filter((id) => id !== null).slice(0, 12);
+    .filter((id) => id !== null);
   let reverse = null;
   if (forward.length >= 3) {
     await evaluate(sessionId,
@@ -861,7 +863,10 @@ async function crisisAudit(sessionId, name) {
     }
     reverse = { forward, backward };
   }
-  return { name, tabStops: tabs.length, reverse };
+  return {
+    name, tabStops: tabs.length, reverse,
+    elements: tabs.map((t) => t.element),
+  };
 }
 
 /* Keyboard failure recovery (track AZ). The messy paths a

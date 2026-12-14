@@ -126,7 +126,15 @@ REVERSE_PAGES = ["builder", "run", "login", "dataset"]
 # Crisis states (track BD): states reached mid-recovery, not
 # by URL, with recorded tab-stop bounds like audited pages.
 CRISIS_BOUNDS = {
-    "expired-form": 12, "lockout": 16, "draft-banner": 128,
+    "expired-form": (6, 12), "lockout": (9, 16),
+    "draft-banner": (100, 128),
+}
+# Recovery controls that must stay keyboard-reachable in each
+# crisis state; a bound alone rewards removing them.
+CRISIS_REQUIRED = {
+    "expired-form": ["Return to your datasets"],
+    "lockout": ["Forgot your password?"],
+    "draft-banner": ["Restore draft", "Discard draft"],
 }
 
 CONTRACT = {
@@ -731,7 +739,7 @@ def crisis_defects(recovery):
     crisis = (recovery or {}).get("crisis") or []
     by_name = {entry.get("name"): entry for entry in crisis}
     defects = []
-    for name, bound in CRISIS_BOUNDS.items():
+    for name, (low, bound) in CRISIS_BOUNDS.items():
         entry = by_name.get(name)
         if entry is None:
             defects.append(
@@ -745,6 +753,17 @@ def crisis_defects(recovery):
             defects.append(
                 f"crisis {name}: {stops} tab stops exceeds "
                 f"the recorded bound of {bound}")
+        elif stops < low:
+            defects.append(
+                f"crisis {name}: {stops} tab stops below "
+                f"the recorded floor of {low}; a recovery "
+                "control may have been removed")
+        elements = " ".join(entry.get("elements") or [])
+        for required in CRISIS_REQUIRED.get(name, []):
+            if required not in elements:
+                defects.append(
+                    f"crisis {name}: required stop "
+                    f"{required!r} not keyboard-reachable")
         reverse = entry.get("reverse")
         if not reverse:
             defects.append(

@@ -2,6 +2,7 @@ import csv
 import datetime
 import functools
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -1998,6 +1999,30 @@ def create_app(db_path=None):
         # to the wrong field is worse than none.
         return None
 
+    def _issue_create_token():
+        # Server-issued and signed for this user, so a token
+        # planted in a draft or form by someone else can never
+        # bind a later submission (token fixation). 192 bits
+        # of randomness; separate from the CSRF token.
+        raw = secrets.token_urlsafe(24)
+        sig = hmac.new(
+            app.config["SECRET_KEY"].encode(),
+            f"{session['user_id']}:{raw}".encode(),
+            hashlib.sha256,
+        ).hexdigest()[:32]
+        return f"{raw}.{sig}"
+
+    def _valid_create_token(token):
+        raw, dot, sig = (token or "").partition(".")
+        if not dot or not raw or not sig:
+            return ""
+        want = hmac.new(
+            app.config["SECRET_KEY"].encode(),
+            f"{session['user_id']}:{raw}".encode(),
+            hashlib.sha256,
+        ).hexdigest()[:32]
+        return token if hmac.compare_digest(sig, want) else ""
+
     def _render_dataset_new(
         error=None,
         prefill=None,
@@ -2036,7 +2061,7 @@ def create_app(db_path=None):
             examples=checker.EXAMPLES,
             example_slug=example_slug,
             example_draft=_example_draft(example_slug),
-            create_token=create_token or secrets.token_urlsafe(24),
+            create_token=create_token or _issue_create_token(),
         ), status
 
     @app.post("/datasets/new/infer")
@@ -2274,9 +2299,11 @@ def create_app(db_path=None):
             )
 
         try:
-            dataset_id, replayed = store.create_dataset_once(
+            dataset_id, create_state = store.create_dataset_once(
                 db_path, session["user_id"], contract["name"],
-                contract, request.form.get("create_token", ""),
+                contract,
+                _valid_create_token(
+                    request.form.get("create_token", "")),
             )
         except store.QuotaExceeded as exc:
             return _render_dataset_new(
@@ -2292,10 +2319,46 @@ def create_app(db_path=None):
                 create_token=request.form.get("create_token") or None,
                 status=400,
             )
+        if create_state in ("mismatch", "gone"):
+            # Edited retry or deleted original: nothing was
+            # created or changed. Show the edited values back
+            # with a fresh token so creating a separate
+            # dataset is an explicit submit, never automatic.
+            if create_state == "mismatch":
+                original = store.get_dataset(db_path, dataset_id)
+                error = (
+                    "This form was already submitted and "
+                    f"created \u201c{original['name']}\u201d. "
+                    "The changes in this retry were not saved. "
+                    "Open that dataset from your dashboard, or "
+                    "submit this form again to create a "
+                    "separate dataset with the values below."
+                )
+            else:
+                error = (
+                    "This form created a dataset earlier, but "
+                    "that dataset has since been deleted, so "
+                    "nothing was restored. Submit this form "
+                    "again to create a new dataset with the "
+                    "values below, or leave this page to "
+                    "cancel."
+                )
+            return _render_dataset_new(
+                error=error,
+                prefill=_builder_prefill(request.form),
+                prefill_rules=_builder_rule_prefill(request.form),
+                prefill_lists=_builder_list_prefill(request.form),
+                dataset_name=dataset_name,
+                contract_origin=contract_origin,
+                template_slug=template_slug,
+                template_variant=template_variant,
+                example_slug=example_slug,
+                status=409,
+            )
         session["builder_saved_draft"] = (
             "datawatch-builder-draft:"
             + session["username"] + ":/datasets/new")
-        if replayed:
+        if create_state == "replay":
             return redirect(url_for(
                 "dataset_detail", dataset_id=dataset_id,
                 notice="already-created"))
