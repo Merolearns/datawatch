@@ -12,7 +12,10 @@ import threading
 import time
 from collections import deque
 
-from flask import Response, abort, redirect, render_template, request, session, url_for
+from flask import (
+    Response, abort, current_app, redirect, render_template,
+    request, session, url_for,
+)
 
 import auth
 import contract_diff
@@ -329,14 +332,45 @@ def register_routes(
     @app.route("/datasets/<int:dataset_id>/clone", methods=["POST"])
     @login_required
     def dataset_clone(dataset_id):
+        token = store.valid_create_token(
+            current_app.config["SECRET_KEY"], session["user_id"],
+            request.form.get("create_token", ""),
+        )
         try:
-            new_id = store.clone_dataset(
-                db_path, dataset_id, session["user_id"], request.form.get("new_name")
+            new_id, create_state = store.clone_dataset_once(
+                db_path, dataset_id, session["user_id"],
+                request.form.get("new_name"), token,
             )
         except ValueError as exc:
             return render_dataset(owned(dataset_id), str(exc)), 400
-        if new_id is None:
+        if create_state == "missing" or new_id is None:
             abort(404)
+        if create_state == "mismatch":
+            original = store.get_dataset(db_path, new_id)
+            return render_dataset(
+                owned(dataset_id),
+                "This clone form was already submitted and "
+                f"created \u201c{original['name']}\u201d. The "
+                "name or contract in this retry is different, "
+                "so nothing was cloned. Open that dataset "
+                f"from your dashboard (it is at "
+                f"/datasets/{new_id}), or submit the clone "
+                "again to create a separate copy; the first "
+                "copy stays as it is either way.",
+            ), 409
+        if create_state == "gone":
+            return render_dataset(
+                owned(dataset_id),
+                "This clone form created a dataset earlier, "
+                "but that dataset has since been deleted, so "
+                "nothing was restored. Submit the clone "
+                "again to create a new copy, or leave this "
+                "page to cancel.",
+            ), 409
+        if create_state == "replay":
+            return redirect(url_for(
+                "dataset_detail", dataset_id=new_id,
+                notice="already-cloned"))
         return redirect(url_for("dataset_detail", dataset_id=new_id))
 
     @app.route("/datasets/<int:dataset_id>/delete", methods=["GET", "POST"])

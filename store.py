@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import math
 import statistics
@@ -785,8 +786,108 @@ def create_dataset(db_path, user_id, name, contract) -> int:
         )
 
 
-def create_dataset_once(db_path, user_id, name, contract, token):
-    """Create a dataset at most once per builder form token.
+def issue_create_token(secret, user_id):
+    """Server-issued one-time create token, signed for this
+    user, so a token planted in a draft or form by someone
+    else can never bind a later submission (token fixation).
+    192 bits of randomness; separate from the CSRF token.
+    Shared by the builder, contract import, and clone forms.
+    """
+    raw = secrets.token_urlsafe(24)
+    sig = hmac.new(
+        secret.encode(), f"{user_id}:{raw}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    return f"{raw}.{sig}"
+
+
+def valid_create_token(secret, user_id, token):
+    """The token itself when its signature checks out for this
+    user, else "" (treated as no token: creates normally with
+    no duplicate protection, never binds)."""
+    raw, dot, sig = (token or "").partition(".")
+    if not dot or not raw or not sig:
+        return ""
+    want = hmac.new(
+        secret.encode(), f"{user_id}:{raw}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    return token if hmac.compare_digest(sig, want) else ""
+
+
+def _create_fingerprint(payload):
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
+
+
+def _claim_create_token(conn, user_id, token, fingerprint,
+                        kind="builder"):
+    """Look up a claimed create token inside the caller's
+    immediate transaction. Returns (dataset_id, state) with
+    state replay, mismatch, or gone when the token already
+    created a dataset, else None. The seven-day window starts
+    at first successful creation, never slides, and is
+    checked at lookup, not only by prune. Only the token
+    hash and a payload fingerprint are stored."""
+    cutoff = (datetime.now(timezone.utc)
+              - timedelta(days=7)).isoformat()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
+        "user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, "
+        "dataset_id INTEGER NOT NULL, created_at TEXT NOT NULL, "
+        "fingerprint TEXT, "
+        "PRIMARY KEY (user_id, token_hash))"
+    )
+    _add_column_if_missing(
+        conn, "builder_create_tokens", "fingerprint", "TEXT")
+    _add_column_if_missing(
+        conn, "builder_create_tokens", "kind", "TEXT")
+    conn.execute(
+        "DELETE FROM builder_create_tokens WHERE created_at <= ?",
+        (cutoff,),
+    )
+    row = conn.execute(
+        "SELECT dataset_id, fingerprint, kind "
+        "FROM builder_create_tokens "
+        "WHERE user_id = ? AND token_hash = ? "
+        "AND created_at > ?",
+        (user_id, hashlib.sha256(token.encode()).hexdigest(),
+         cutoff),
+    ).fetchone()
+    if row is None:
+        return None
+    alive = conn.execute(
+        "SELECT 1 FROM datasets WHERE id = ? AND user_id = ?",
+        (row[0], user_id),
+    ).fetchone()
+    if alive is None:
+        return row[0], "gone"
+    # Rows predating the kind column are builder claims.
+    if (row[2] or "builder") != kind:
+        return row[0], "mismatch"
+    if fingerprint is not None and row[1] is not None \
+            and row[1] != fingerprint:
+        return row[0], "mismatch"
+    return row[0], "replay"
+
+
+def _record_create_token(conn, user_id, token, dataset_id,
+                         fingerprint, kind="builder"):
+    conn.execute(
+        "INSERT INTO builder_create_tokens "
+        "(user_id, token_hash, dataset_id, created_at, "
+        "fingerprint, kind) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, hashlib.sha256(token.encode()).hexdigest(),
+         dataset_id,
+         datetime.now(timezone.utc).isoformat(), fingerprint,
+         kind),
+    )
+
+
+def create_dataset_once(db_path, user_id, name, contract, token,
+                        kind="builder"):
+    """Create a dataset at most once per form token.
 
     Returns (dataset_id, state) where state is "created",
     "replay", "mismatch", or "gone". A double submit, or a
@@ -797,65 +898,33 @@ def create_dataset_once(db_path, user_id, name, contract, token):
     so the caller can show the edited values back with an
     explicit choice. If the original dataset was deleted,
     the state is gone and nothing is recreated automatically.
-    Only the token hash and a payload fingerprint are stored.
-    The seven-day window starts at first successful creation,
-    never slides, and is checked at lookup, not only by prune.
     Token claim, dataset creation, and quota consumption share
     one immediate transaction, so concurrent submits cannot
     both create; validation and quota failures happen before
     or roll back with the claim, so they never burn the token.
+    The fingerprint carries the form kind (except the builder,
+    whose original fingerprint shape is kept so in-flight
+    tokens still replay), so a token from one form can never
+    replay as another.
     """
-    token = (token or "").strip()
     if not token:
         return create_dataset(db_path, user_id, name, contract), "created"
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
-    fingerprint = hashlib.sha256(json.dumps(
-        {"name": name, "contract": contract},
-        sort_keys=True, separators=(",", ":"),
-    ).encode()).hexdigest()
-    now = datetime.now(timezone.utc)
-    cutoff = (now - timedelta(days=7)).isoformat()
+    payload = {"name": name, "contract": contract}
+    if kind != "builder":
+        payload = {"kind": kind, **payload}
+    fingerprint = _create_fingerprint(payload)
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
-            "user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, "
-            "dataset_id INTEGER NOT NULL, created_at TEXT NOT NULL, "
-            "fingerprint TEXT, "
-            "PRIMARY KEY (user_id, token_hash))"
-        )
-        _add_column_if_missing(
-            conn, "builder_create_tokens", "fingerprint", "TEXT")
-        conn.execute(
-            "DELETE FROM builder_create_tokens WHERE created_at <= ?",
-            (cutoff,),
-        )
-        row = conn.execute(
-            "SELECT dataset_id, fingerprint FROM builder_create_tokens "
-            "WHERE user_id = ? AND token_hash = ? "
-            "AND created_at > ?",
-            (user_id, token_hash, cutoff),
-        ).fetchone()
-        if row is not None:
-            alive = conn.execute(
-                "SELECT 1 FROM datasets WHERE id = ? AND user_id = ?",
-                (row[0], user_id),
-            ).fetchone()
-            if alive is None:
-                return row[0], "gone"
-            if row[1] is not None and row[1] != fingerprint:
-                return row[0], "mismatch"
-            return row[0], "replay"
+        claimed = _claim_create_token(
+            conn, user_id, token, fingerprint, kind)
+        if claimed is not None:
+            return claimed
         dataset_id = _insert_dataset(
-            conn, user_id, name, contract, user_id, "contract_created"
+            conn, user_id, name, contract, user_id,
+            "contract_created",
         )
-        conn.execute(
-            "INSERT INTO builder_create_tokens "
-            "(user_id, token_hash, dataset_id, created_at, "
-            "fingerprint) VALUES (?, ?, ?, ?, ?)",
-            (user_id, token_hash, dataset_id, now.isoformat(),
-             fingerprint),
-        )
+        _record_create_token(
+            conn, user_id, token, dataset_id, fingerprint, kind)
         return dataset_id, "created"
 
 
@@ -6736,18 +6805,28 @@ def get_contract_version(db_path, version_id, user_id):
     return version
 
 
+def _clone_payload(conn, dataset_id, user_id, new_name):
+    """(name, contract, pattern_blocked) a clone would create,
+    or None when the user does not own the source."""
+    row = _owned_dataset(conn, dataset_id, user_id)
+    if row is None:
+        return None
+    name = (new_name or "").strip() or f"Copy of {row['name']}"[:engine.MAX_NAME]
+    contract = json.loads(row["contract_json"])
+    contract.pop("sample", None)
+    contract["name"] = name
+    return name, contract, row["pattern_blocked"]
+
+
 def clone_dataset(db_path, dataset_id, user_id, new_name=None):
     """Copy the current contract and pattern block into a new dataset.
     Returns the new id, or None when the user does not own the source."""
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
+        payload = _clone_payload(conn, dataset_id, user_id, new_name)
+        if payload is None:
             return None
-        name = (new_name or "").strip() or f"Copy of {row['name']}"[:engine.MAX_NAME]
-        contract = json.loads(row["contract_json"])
-        contract.pop("sample", None)
-        contract["name"] = name
+        name, contract, pattern_blocked = payload
         return _insert_dataset(
             conn,
             user_id,
@@ -6756,9 +6835,63 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
             user_id,
             "contract_cloned",
             change_summary=f"Cloned from dataset {dataset_id}",
-            pattern_blocked=row["pattern_blocked"],
+            pattern_blocked=pattern_blocked,
             source_dataset_id=dataset_id,
         )
+
+
+def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
+    """Clone at most once per form token, with the same
+    created/replay/mismatch/gone semantics as
+    create_dataset_once. Returns (new_id, state), or
+    (None, "missing") when the user does not own the source
+    and the token never claimed a clone. The fingerprint
+    covers the source, the resulting name, and the contract
+    as it stands at submit time, so an edited retry (a
+    different name, or a source edited since the first clone)
+    is a mismatch, never a silent second copy. A claimed
+    token replays even if the source was deleted since; a
+    deleted clone is gone and never auto-recreated.
+    """
+    if not token:
+        new_id = clone_dataset(db_path, dataset_id, user_id, new_name)
+        return new_id, "created" if new_id is not None else "missing"
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        payload = _clone_payload(conn, dataset_id, user_id, new_name)
+        if payload is None:
+            # Source gone or not owned: a claimed token still
+            # answers replay/mismatch/gone for its clone. The
+            # fingerprint cannot be recomputed without the
+            # source, so an alive clone replays as-is.
+            claimed = _claim_create_token(
+                conn, user_id, token, None, "clone")
+            if claimed is not None:
+                return claimed
+            return None, "missing"
+        name, contract, pattern_blocked = payload
+        fingerprint = _create_fingerprint({
+            "kind": "clone", "source": dataset_id,
+            "name": name, "contract": contract,
+        })
+        claimed = _claim_create_token(
+            conn, user_id, token, fingerprint, "clone")
+        if claimed is not None:
+            return claimed
+        new_id = _insert_dataset(
+            conn,
+            user_id,
+            name,
+            contract,
+            user_id,
+            "contract_cloned",
+            change_summary=f"Cloned from dataset {dataset_id}",
+            pattern_blocked=pattern_blocked,
+            source_dataset_id=dataset_id,
+        )
+        _record_create_token(
+            conn, user_id, token, new_id, fingerprint, "clone")
+        return new_id, "created"
 
 
 def _delete_dataset_rows(conn, dataset_id):
@@ -6890,6 +7023,7 @@ def _init_recurring(conn):
             dataset_id INTEGER NOT NULL,
             created_at TEXT NOT NULL,
             fingerprint TEXT,
+            kind TEXT,
             PRIMARY KEY (user_id, token_hash)
         );
 

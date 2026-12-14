@@ -240,6 +240,7 @@
   </p>
   <form method="post" action="/datasets/import-contract" enctype="multipart/form-data" class="check-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="create_token" value="{{ import_token or '' }}">
     <div class="field">
       <label for="contract_file">Contract JSON file</label>
       <input type="file" id="contract_file" name="contract_file" accept=".json,application/json">

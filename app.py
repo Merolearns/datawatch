@@ -2,7 +2,6 @@ import csv
 import datetime
 import functools
 import hashlib
-import hmac
 import io
 import json
 import logging
@@ -1598,6 +1597,7 @@ def create_app(db_path=None):
             sample_run=sample_run,
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
+            import_token=_issue_create_token(),
             error=error,
         ), status
 
@@ -1740,11 +1740,41 @@ def create_app(db_path=None):
         if error:
             return _render_dashboard(f"Could not import contract: {error}", 400)
         try:
-            dataset_id = store.create_dataset(
-                db_path, session["user_id"], contract["name"], contract
+            dataset_id, create_state = store.create_dataset_once(
+                db_path, session["user_id"], contract["name"],
+                contract,
+                _valid_create_token(
+                    request.form.get("create_token", "")),
+                kind="import",
             )
         except store.QuotaExceeded as exc:
             return _render_dashboard(str(exc), 400)
+        if create_state == "mismatch":
+            original = store.get_dataset(db_path, dataset_id)
+            return _render_dashboard(
+                "This import form was already submitted and "
+                f"created \u201c{original['name']}\u201d. The "
+                "contract in this retry is different, so "
+                "nothing was imported. Open that dataset "
+                f"from your dashboard (it is at "
+                f"/datasets/{dataset_id}), or submit the "
+                "import again to create a separate dataset; "
+                "the first dataset stays as it is either way.",
+                409,
+            )
+        if create_state == "gone":
+            return _render_dashboard(
+                "This import form created a dataset earlier, "
+                "but that dataset has since been deleted, so "
+                "nothing was restored. Submit the import "
+                "again to create a new dataset, or leave "
+                "this page to cancel.",
+                409,
+            )
+        if create_state == "replay":
+            return redirect(url_for(
+                "dataset_detail", dataset_id=dataset_id,
+                notice="already-imported"))
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
     signup_lock = threading.Lock()
@@ -2000,28 +2030,12 @@ def create_app(db_path=None):
         return None
 
     def _issue_create_token():
-        # Server-issued and signed for this user, so a token
-        # planted in a draft or form by someone else can never
-        # bind a later submission (token fixation). 192 bits
-        # of randomness; separate from the CSRF token.
-        raw = secrets.token_urlsafe(24)
-        sig = hmac.new(
-            app.config["SECRET_KEY"].encode(),
-            f"{session['user_id']}:{raw}".encode(),
-            hashlib.sha256,
-        ).hexdigest()[:32]
-        return f"{raw}.{sig}"
+        return store.issue_create_token(
+            app.config["SECRET_KEY"], session["user_id"])
 
     def _valid_create_token(token):
-        raw, dot, sig = (token or "").partition(".")
-        if not dot or not raw or not sig:
-            return ""
-        want = hmac.new(
-            app.config["SECRET_KEY"].encode(),
-            f"{session['user_id']}:{raw}".encode(),
-            hashlib.sha256,
-        ).hexdigest()[:32]
-        return token if hmac.compare_digest(sig, want) else ""
+        return store.valid_create_token(
+            app.config["SECRET_KEY"], session["user_id"], token)
 
     def _render_dataset_new(
         error=None,
@@ -2486,6 +2500,7 @@ def create_app(db_path=None):
             ),
             tags=store.list_dataset_tags(db_path, dataset["id"]),
             max_tags=store.MAX_TAGS_PER_DATASET,
+            clone_token=_issue_create_token(),
             error=error,
             notice=notice,
         )
@@ -2509,9 +2524,15 @@ def create_app(db_path=None):
                     "errors_above": suggestion["errors_above"],
                 }
         notice = None
-        if request.args.get("notice") == "already-created":
+        replay_verbs = {
+            "already-created": "Already saved",
+            "already-imported": "Already imported",
+            "already-cloned": "Already cloned",
+        }
+        replay_verb = replay_verbs.get(request.args.get("notice"))
+        if replay_verb:
             notice = (
-                f"Already saved. Your earlier submit created "
+                f"{replay_verb}. Your earlier submit created "
                 f"\u201c{dataset['name']}\u201d, so no duplicate "
                 "was made and you are viewing that saved "
                 "dataset. Any changes typed after that first "

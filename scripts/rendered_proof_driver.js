@@ -1369,6 +1369,57 @@ async function keyboardRecovery(sessionId) {
       "restored " + JSON.stringify(restored.name) +
         ", saved to " + path);
 
+    // Clone double submit (track BF): posting the same
+    // clone form twice (double click, or a retry after the
+    // success response was lost) must land on the one clone
+    // the first submit created, and the already-saved
+    // notice must take focus so keyboard users hear why.
+    const cloneReplay = await evaluate(sessionId, `(async () => {
+      const form = document.querySelector(
+        'form[action$="/clone"]');
+      if (!form) return { error: "no clone form" };
+      const body = new URLSearchParams(new FormData(form));
+      const post = () => fetch(form.action, {
+        method: "POST", body, redirect: "manual",
+        headers: { "Content-Type":
+          "application/x-www-form-urlencoded" },
+      }).then((res) => ({
+        status: res.status,
+        location: res.headers.get("location") || "",
+      }));
+      const first = await post();
+      const second = await post();
+      return { first, second };
+    })()`);
+    await step("clone-double-submit-replay",
+      cloneReplay.first && cloneReplay.second &&
+        cloneReplay.first.location &&
+        cloneReplay.second.location.split("?")[0] ===
+          cloneReplay.first.location.split("?")[0] &&
+        cloneReplay.second.location.includes(
+          "notice=already-created"),
+      JSON.stringify(cloneReplay));
+    if (cloneReplay.second && cloneReplay.second.location) {
+      await navigate(sessionId,
+        config.base + cloneReplay.second.location);
+      await waitFor(sessionId,
+        "document.activeElement && " +
+        "document.activeElement.id === 'page-notice'");
+      state = await evaluate(sessionId, `(() => ({
+        focusId: document.activeElement
+          ? document.activeElement.id : "",
+        notice: (document.getElementById("page-notice") || {})
+          .textContent || "",
+      }))()`);
+    } else {
+      state = { focusId: "", notice: "" };
+    }
+    await step("replay-notice-focus",
+      state.focusId === "page-notice" &&
+        state.notice.includes("no duplicate"),
+      "focus " + state.focusId + ", notice " +
+        JSON.stringify(state.notice.slice(0, 60)));
+
     // Login lockout: five wrong passwords lock the
     // (account, address) pair; even the correct password
     // is refused with a focused, plain message, the reset

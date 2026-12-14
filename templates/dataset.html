@@ -153,6 +153,7 @@
 <h3>Clone</h3>
 <form method="post" action="/datasets/{{ dataset.id }}/clone">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="create_token" value="{{ clone_token or '' }}">
   <p>
     <label for="new_name">New dataset name (optional)</label>
     <input type="text" id="new_name" name="new_name" maxlength="100" placeholder="Copy of {{ dataset.name }}">
@@ -163,7 +164,7 @@
 
 <h2 id="run-check">Run a check</h2>
 {% if notice %}
-<p class="note" role="status">{{ notice }}</p>
+<p class="note" role="status" id="page-notice" tabindex="-1" data-notice-focus="1">{{ notice }}</p>
 {% endif %}
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
