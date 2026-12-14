@@ -232,14 +232,17 @@ def test_ops_snooze_and_correction_forms(
     assert "Save correction" in body
     assert "not snoozed" in body
     response = client.post(
-        "/admin/ops/snooze", data={"days": "3"})
+        "/admin/ops/snooze",
+        data={"days": "3",
+              "password": "password123"})
     assert response.status_code == 302
     body = client.get("/admin/ops").get_data(as_text=True)
     assert "snoozed through" in body
     # Bad snooze length refuses.
     assert client.post(
         "/admin/ops/snooze",
-        data={"days": "2"}).status_code == 400
+        data={"days": "2",
+              "password": "password123"}).status_code == 400
     # Correction later than first sighting (today at
     # startup) is refused with the plain bound.
     future = (
@@ -248,7 +251,8 @@ def test_ops_snooze_and_correction_forms(
     response = client.post(
         "/admin/ops/correct-since",
         data={"corrected_since": future,
-              "reason": "typo"})
+              "reason": "typo",
+              "password": "password123"})
     assert response.status_code == 400
     # Non-admin cannot snooze.
     app.config["WTF_CSRF_ENABLED"] = False

@@ -1173,19 +1173,45 @@ def _ensure_audit_table(conn):
 
 def snooze_previous_secret_alert(
         db_path, previous_secret, previous_key_id=None,
-        days=1, actor_user_id=None, now=None):
+        days=1, actor_user_id=None, now=None,
+        since_text="", override=False, override_until=""):
     """Snooze the daily overdue alert for this previous
     secret (track BT). Returns the last snoozed date
     (YYYY-MM-DD), or "" for an invalid request. The
     fourteen-day cutoff is unaffected: snoozing silences
-    the reminder, never the retirement. Audited with the
-    day count only, never the secret value."""
+    the reminder, never the retirement. A snooze may not
+    cover the final two days before the cutoff unless
+    the override is in effect (track BV): those are the
+    last alerts that can still prompt removal in time.
+    Audited with the day count only, never the secret
+    value."""
     if not previous_secret or days not in \
             PREVIOUS_SECRET_ALERT_SNOOZE_DAYS:
         return ""
     moment = now or datetime.now(timezone.utc)
     until = (moment.date() + timedelta(days=days - 1)
              ).isoformat()
+    if not previous_override_effective(
+            override, override_until, now=moment):
+        corrected = corrected_previous_secret_since(
+            db_path, previous_secret)
+        basis_text = corrected or (since_text or "").strip()
+        first_seen = record_previous_secret_sighting(
+            db_path, previous_secret, previous_key_id,
+            now=moment)
+        candidates = [
+            parse_previous_since(text).date()
+            for text in (basis_text, first_seen)
+            if parse_previous_since(text) is not None]
+        if candidates:
+            basis = min(candidates)
+            final_start = basis + timedelta(
+                days=PREVIOUS_SECRET_REFUSE_DAYS - 1)
+            final_end = basis + timedelta(
+                days=PREVIOUS_SECRET_REFUSE_DAYS)
+            if moment.date() <= final_end and \
+                    until >= final_start.isoformat():
+                return ""
     digest = _previous_secret_hash(previous_secret)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
@@ -1352,6 +1378,19 @@ def corrected_previous_secret_since(db_path,
     return row[0] if row else ""
 
 
+def audit_ops_reauth_failure(db_path, actor_user_id,
+                             action):
+    """Audit a failed step-up password check on an admin
+    ops action (track BV). Action name only, never the
+    password or any secret value."""
+    with _connect(db_path) as conn:
+        _ensure_audit_table(conn)
+        _audit(
+            conn, "previous_secret_ops_reauth_failed",
+            "Admin ops step-up password check failed",
+            actor_user_id=actor_user_id, action=action)
+
+
 def recent_overdue_previous_secrets(db_path, now=None,
                                     within_days=3):
     """Sighted previous secrets configured recently and
@@ -1488,7 +1527,8 @@ def previous_secret_for_verification(
 
 def previous_secret_guard(previous_secret, since_text="",
                           override=False, now=None,
-                          override_until=""):
+                          override_until="",
+                          corrected_since=""):
     """(error, warning) for the previous-secret retirement
     guard (track BO). The rotation window is seven days,
     the longest token or claim life; a previous secret left
@@ -1502,7 +1542,11 @@ def previous_secret_guard(previous_secret, since_text="",
     warns and asks for the date to be recorded. The
     override may carry an expiry date (track BP): an
     unparseable expiry refuses, and past the expiry the
-    override no longer holds the window open."""
+    override no longer holds the window open. A recorded
+    correction newer than the environment date is judged
+    instead (track BV), so a restart does not refuse on
+    a date the operator already corrected; the mismatch
+    warning remains until the environment matches."""
     if not previous_secret:
         return "", ""
     until_text = (override_until or "").strip()
@@ -1517,6 +1561,21 @@ def previous_secret_guard(previous_secret, since_text="",
     override_on = previous_override_effective(
         override, until_text, now=now)
     text = (since_text or "").strip()
+    corrected = (corrected_since or "").strip()
+    mismatch = ""
+    if parse_previous_since(corrected) is not None and (
+            parse_previous_since(text) is None
+            or corrected > text):
+        mismatch = (
+            "DATAWATCH_SECRET_PREVIOUS_SINCE is "
+            + (text or "not set")
+            + " but a corrected rotation date of "
+            + corrected
+            + " is recorded, so startup judged the "
+            "corrected date. Fix "
+            "DATAWATCH_SECRET_PREVIOUS_SINCE to match "
+            "the correction.")
+        text = corrected
     if not text:
         return "", (
             "DATAWATCH_SECRET_PREVIOUS is configured but "
@@ -1572,8 +1631,9 @@ def previous_secret_guard(previous_secret, since_text="",
             "window. Remove the previous pair; startup "
             f"refuses after {PREVIOUS_SECRET_REFUSE_DAYS} "
             "days unless "
-            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1 is set.")
-    return "", ""
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1 is set."
+            + (" " + mismatch if mismatch else ""))
+    return "", mismatch
 
 
 def key_config_error(key_id, previous_secret="",
