@@ -183,7 +183,8 @@ def init_db(db_path) -> None:
                 subject TEXT NOT NULL,
                 body TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                handled_at TEXT
+                handled_at TEXT,
+                closed_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS support_replies (
@@ -191,12 +192,14 @@ def init_db(db_path) -> None:
                 message_id INTEGER NOT NULL,
                 author TEXT NOT NULL,
                 body TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                final INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS support_notes (
                 id INTEGER PRIMARY KEY,
                 message_id INTEGER NOT NULL,
+                author TEXT,
                 body TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
@@ -211,6 +214,16 @@ def init_db(db_path) -> None:
         # Migrate databases created before Phase 2: add the new columns
         # when they are missing. Existing data is left untouched.
         _add_column_if_missing(conn, "runs", "profile_json", "TEXT")
+        # Track BG: final-reply close, note authorship.
+        _add_column_if_missing(conn, "support_messages", "closed_at", "TEXT")
+        _add_column_if_missing(
+            conn, "support_replies", "final", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(conn, "support_notes", "author", "TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS"
+            " idx_support_one_final_reply"
+            " ON support_replies (message_id) WHERE final = 1"
+        )
         # Duplicate-delivery detection and header-alias arrivals.
         # content_hash is the SHA-256 of the normalized delivery (see
         # engine.content_hash); duplicate_of_run_id points at the
@@ -7625,7 +7638,7 @@ def export_account(db_path, user_id, since=None, until=None,
             support_messages = [
                 dict(row)
                 for row in conn.execute(
-                    "SELECT subject, body, created_at, handled_at"
+                    "SELECT subject, body, created_at, handled_at, closed_at"
                     " FROM support_messages WHERE user_id = ?"
                     + sup_clause
                     + " ORDER BY id DESC LIMIT ? OFFSET ?",
@@ -7652,7 +7665,7 @@ def export_account(db_path, user_id, since=None, until=None,
                 dict(row)
                 for row in conn.execute(
                     "SELECT m.subject AS message_subject, r.author,"
-                    " r.body, r.created_at FROM support_replies r"
+                    " r.body, r.created_at, r.final FROM support_replies r"
                     " JOIN support_messages m ON m.id = r.message_id"
                     " WHERE m.user_id = ?"
                     + sup_clause.replace("created_at", "r.created_at")

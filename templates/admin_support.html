@@ -3,55 +3,81 @@
 {% block content %}
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
-{% if done == "reply" %}<p class="note">Reply sent. The thread
+{% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
 may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% endif %}
 {% if note_full %}<p class="error" role="alert">That conversation
 has reached its limit of {{ max_thread_notes }} internal notes,
 so the note was not saved.</p>{% endif %}
 {% if full %}<p class="error" role="alert">That conversation
 has reached its limit of {{ max_thread_replies }} replies, so
-the reply was not sent. The user can start a new message.</p>{% endif %}
+the reply was not sent. Send one final reply to close it, or
+the user can start a new message.</p>{% endif %}
+{% if closed %}<p class="error" role="alert">That conversation
+is already closed, so nothing was sent.</p>{% endif %}
 <p class="muted">{{ total }} messages, {{ unhandled }} unhandled,
-unhandled first, then most recent activity.</p>
+unhandled first, then most recent activity. Order is pinned to
+a snapshot from {{ snap_time }}: new messages and replies do
+not move threads between pages while you page. Thread contents
+shown are current.{% if newer %} {{ newer }} new or updated
+conversation{{ "s" if newer != 1 }} since this snapshot.{% endif %}
+<a href="{{ url_for('pilot.admin_support') }}">Refresh snapshot</a>
+to see the latest order from the first page.</p>
 {% for m in messages %}
 <section class="panel">
   <h2>{{ m.subject }}</h2>
-  <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}</p>
+  <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}{% if m.closed_at %} - closed {{ m.closed_at[:10] }}{% endif %}</p>
   <p>{{ m.body }}</p>
   {% for r in m.replies %}
-  <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
+  <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %}{% if r.final %} final reply{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
   {% for n in m.notes %}
-  <p class="muted">Internal note ({{ n.created_at[:10] }}, never
-  shown to the user): {{ n.body }}</p>
+  <p class="muted">Internal note by {{ n.author or "an operator (before authorship was recorded)" }}
+  ({{ n.created_at[:10] }}, never shown to the user): {{ n.body }}</p>
   {% endfor %}
-  {% if m.thread_full %}
+  {% if m.closed_at %}
+  <p class="muted">This conversation is closed. The user can
+  start a new message. Internal notes still work.</p>
+  {% elif m.thread_full %}
   <p class="muted">This conversation has reached its limit of
-  {{ max_thread_replies }} replies; no more replies can be
-  added. Internal notes still work.</p>
+  {{ max_thread_replies }} replies. One final reply can still
+  be sent; it closes the conversation. Internal notes still
+  work.</p>
+  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="final" value="1">
+    <p><label>Final reply (closes the conversation)
+      <textarea name="body" rows="3" maxlength="4000" required></textarea>
+    </label></p>
+    <p><button type="submit" class="btn">Send final reply and close</button></p>
+  </form>
   {% else %}
-  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor) }}">
+  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <p><label>Reply
       <textarea name="body" rows="3" maxlength="4000" required></textarea>
     </label></p>
+    <p><label><input type="checkbox" name="final" value="1">
+    Final reply: close this conversation after sending.
+    Make sure it does not ask a question that needs an answer
+    in this conversation.</label></p>
     <p><button type="submit" class="btn">Send reply</button></p>
   </form>
   {% endif %}
-  <form method="post" action="{{ url_for('pilot.admin_support_note', message_id=m.id, cursor=cursor) }}">
+  <form method="post" action="{{ url_for('pilot.admin_support_note', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p class="muted">Notes cannot be edited; add a correction note instead.</p>
     <p><label>Internal note (never shown to the user)
       <textarea name="body" rows="2" maxlength="4000" required></textarea>
     </label></p>
     <p><button type="submit" class="btn">Add note</button></p>
   </form>
   {% if not m.handled_at %}
-  <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id, cursor=cursor) }}">
+  <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="btn">Mark handled</button>
   </form>
   {% endif %}
 </section>
 {% endfor %}
-<p>{% if cursor %}<a href="{{ url_for('pilot.admin_support') }}">First page</a> {% endif %}{% if next_cursor %}<a href="{{ url_for('pilot.admin_support', cursor=next_cursor) }}">Next page</a>{% endif %}</p>
+<p>{% if cursor %}<a href="{{ url_for('pilot.admin_support', snap=snap) }}">First page</a> {% endif %}{% if next_cursor %}<a href="{{ url_for('pilot.admin_support', cursor=next_cursor, snap=snap) }}">Next page</a>{% endif %}</p>
 {% endblock %}

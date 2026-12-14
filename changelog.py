@@ -31,6 +31,12 @@ ENTRIES = [
             "it is cleared only after a save succeeds. "
             "Backwards Shift+Tab traversal is checked "
             "on the login and dataset pages as well.",
+            "Support conversations can now be closed with "
+            "one final reply from the beta operator, even "
+            "after a conversation reaches its reply limit. "
+            "The final reply is labeled, and a closed "
+            "conversation asks you to start a new message "
+            "instead of adding follow-ups.",
             "Your support messages now page newest first "
             "with counts, so older conversations stay "
             "reachable. A conversation holds at most 50 "

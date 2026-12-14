@@ -58,7 +58,8 @@ def _connect(db_path):
             subject TEXT NOT NULL,
             body TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            handled_at TEXT
+            handled_at TEXT,
+            closed_at TEXT
         )
         """
     )
@@ -69,7 +70,8 @@ def _connect(db_path):
             message_id INTEGER NOT NULL,
             author TEXT NOT NULL,
             body TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            final INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -80,11 +82,23 @@ def _connect(db_path):
         CREATE TABLE IF NOT EXISTS support_notes (
             id INTEGER PRIMARY KEY,
             message_id INTEGER NOT NULL,
+            author TEXT,
             body TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
         """
     )
+    # Track BG columns on databases created before them.
+    for table, column, ddl in (
+        ("support_messages", "closed_at", "TEXT"),
+        ("support_replies", "final", "INTEGER NOT NULL DEFAULT 0"),
+        ("support_notes", "author", "TEXT"),
+    ):
+        cols = [r[1] for r in conn.execute(
+            "PRAGMA table_info(%s)" % table)]
+        if column not in cols:
+            conn.execute(
+                "ALTER TABLE %s ADD COLUMN %s %s" % (table, column, ddl))
     return conn
 
 
@@ -138,7 +152,7 @@ def _threads(conn, message_ids):
         return grouped
     marks = ",".join("?" for _ in message_ids)
     for row in conn.execute(
-        "SELECT id, message_id, author, body, created_at"
+        "SELECT id, message_id, author, body, created_at, final"
         " FROM support_replies WHERE message_id IN (%s)"
         " ORDER BY id" % marks,
         tuple(message_ids),
@@ -187,9 +201,12 @@ def _insert_reply_capped(conn, message_id, author, body):
         " (message_id, author, body, created_at)"
         " SELECT ?, ?, ?, ?"
         " WHERE (SELECT COUNT(*) FROM support_replies"
-        " WHERE message_id=?) < ?",
+        " WHERE message_id=?) < ?"
+        " AND EXISTS (SELECT 1 FROM support_messages"
+        " WHERE id=? AND closed_at IS NULL)",
         (message_id, author, redact_secrets(body),
-         _now().isoformat(), message_id, MAX_THREAD_REPLIES),
+         _now().isoformat(), message_id, MAX_THREAD_REPLIES,
+         message_id),
     )
     return cur.rowcount == 1
 
@@ -201,7 +218,7 @@ def _notes(conn, message_ids):
         return grouped
     marks = ",".join("?" for _ in message_ids)
     for row in conn.execute(
-        "SELECT id, message_id, body, created_at"
+        "SELECT id, message_id, author, body, created_at"
         " FROM support_notes WHERE message_id IN (%s)"
         " ORDER BY id" % marks,
         tuple(message_ids),
@@ -230,6 +247,79 @@ def _parse_cursor(raw):
     return handled, activity, mid
 
 
+def _parse_snapshot(raw):
+    """Admin paging snapshot: epoch, max message id, max reply id.
+
+    Pinning all three keeps page order stable while new
+    messages, replies, and handled marks arrive: activity and
+    handled state are judged as of the snapshot, so nothing
+    moves across a page boundary mid-paging. Returns None for
+    a missing or malformed snapshot.
+    """
+    if not raw:
+        return None
+    parts = raw.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        epoch, max_msg, max_reply = (int(p) for p in parts)
+    except ValueError:
+        return None
+    if epoch < 0 or max_msg < 0 or max_reply < 0:
+        return None
+    if max_msg > 2**63 - 1 or max_reply > 2**63 - 1:
+        return None
+    if epoch > int(_now().timestamp() * 1000) + 60000:
+        return None
+    return epoch, max_msg, max_reply
+
+
+def _make_snapshot(conn):
+    epoch = int(_now().timestamp() * 1000)
+    max_msg = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM support_messages"
+    ).fetchone()[0]
+    max_reply = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM support_replies"
+    ).fetchone()[0]
+    return epoch, max_msg, max_reply
+
+
+def _snapshot_arg(snap):
+    return "%d.%d.%d" % snap
+
+
+def _insert_final_reply(conn, message_id, body):
+    """One closing operator reply, allowed at the reply cap.
+
+    Conditional insert: only when the thread is not already
+    closed and carries no final reply, so a second final can
+    never slip in. Marks the thread handled and closed.
+    Returns True when inserted.
+    """
+    now = _now().isoformat()
+    cur = conn.execute(
+        "INSERT INTO support_replies"
+        " (message_id, author, body, created_at, final)"
+        " SELECT ?, 'operator', ?, ?, 1"
+        " WHERE EXISTS (SELECT 1 FROM support_messages"
+        " WHERE id=? AND closed_at IS NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM support_replies"
+        " WHERE message_id=? AND final=1)",
+        (message_id, redact_secrets(body), now,
+         message_id, message_id),
+    )
+    if cur.rowcount != 1:
+        return False
+    conn.execute(
+        "UPDATE support_messages"
+        " SET closed_at=?, handled_at=COALESCE(handled_at, ?)"
+        " WHERE id=?",
+        (now, now, message_id),
+    )
+    return True
+
+
 @bp.route("/support", methods=["GET", "POST"])
 @_login_required
 def support():
@@ -239,6 +329,7 @@ def support():
     body = ""
     sent = request.args.get("sent") == "1"
     full = request.args.get("full") == "1"
+    closed = request.args.get("closed") == "1"
     if request.method == "POST":
         subject = request.form.get("subject", "").strip()
         body = request.form.get("body", "").strip()
@@ -277,7 +368,7 @@ def support():
         # Newest first by id: ids never change, so pages stay
         # put while replies arrive on older threads.
         mine = [dict(r) for r in conn.execute(
-            "SELECT id, subject, body, created_at, handled_at"
+            "SELECT id, subject, body, created_at, handled_at, closed_at"
             " FROM support_messages"
             " WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
             (session["user_id"], USER_PAGE_SIZE,
@@ -289,6 +380,7 @@ def support():
         m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     return render_template(
         "support.html", error=error, sent=sent, full=full,
+        closed=closed,
         subject=subject, body=body,
         mine=mine, mine_total=mine_total,
         page=page, pages=pages,
@@ -304,11 +396,14 @@ def support_follow_up(message_id):
         return redirect(url_for("pilot.support", sent=0))
     with _connect(_db()) as conn:
         owned = conn.execute(
-            "SELECT 1 FROM support_messages WHERE id=? AND user_id=?",
+            "SELECT closed_at FROM support_messages"
+            " WHERE id=? AND user_id=?",
             (message_id, session["user_id"]),
         ).fetchone()
         if not owned:
             abort(404)
+        if owned["closed_at"]:
+            return redirect(url_for("pilot.support", closed=1))
         if _recent_support_writes(conn, session["user_id"]) \
                 >= MAX_SUPPORT_PER_HOUR:
             return redirect(url_for("pilot.support", sent=0))
@@ -326,51 +421,70 @@ def support_follow_up(message_id):
 @bp.route("/admin/support")
 @_admin_required
 def admin_support():
-    # Cursor pagination, not offsets: marking a thread handled
-    # moves it below every open thread, which under offsets
-    # shifts later pages and can skip an open thread. The
-    # cursor anchors on the last row shown (handled flag,
-    # latest reply id, message id), so the next page starts
-    # strictly after it whatever changed above.
+    # Snapshot paging (track BG) over cursor pagination: the
+    # snapshot pins the message and reply id ceilings and the
+    # moment handled state is judged at, so new activity
+    # cannot move a thread across a page boundary while the
+    # operator pages. Thread contents shown are current; only
+    # the ordering and membership are pinned. Refresh starts
+    # a new snapshot.
     cursor = _parse_cursor(request.args.get("cursor", ""))
+    snap = _parse_snapshot(request.args.get("snap", ""))
     with _connect(_db()) as conn:
+        if snap is None:
+            snap = _make_snapshot(conn)
+            cursor = None
+        epoch, max_msg, max_reply = snap
+        snap_iso = datetime.datetime.fromtimestamp(
+            epoch / 1000, datetime.timezone.utc).isoformat()
+        handled_expr = (
+            "(s.handled_at IS NOT NULL AND s.handled_at <= ?)")
+        activity_expr = (
+            "COALESCE((SELECT MAX(r.id) FROM support_replies r"
+            " WHERE r.message_id = s.id AND r.id <= ?), 0)")
         total = conn.execute(
-            "SELECT COUNT(*) FROM support_messages"
+            "SELECT COUNT(*) FROM support_messages WHERE id <= ?",
+            (max_msg,),
         ).fetchone()[0]
         unhandled = conn.execute(
             "SELECT COUNT(*) FROM support_messages"
-            " WHERE handled_at IS NULL"
+            " WHERE id <= ?"
+            " AND (handled_at IS NULL OR handled_at > ?)",
+            (max_msg, snap_iso),
         ).fetchone()[0]
-        where = ""
-        params = []
+        newer = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM support_messages"
+            " WHERE id > ?)"
+            " + (SELECT COUNT(DISTINCT message_id)"
+            " FROM support_replies WHERE id > ?)",
+            (max_msg, max_reply),
+        ).fetchone()[0]
+        where = " WHERE s.id <= ?"
+        params = [max_msg]
         if cursor is not None:
             handled, activity, mid = cursor
-            where = (
-                " WHERE (s.handled_at IS NOT NULL) > ?"
-                " OR ((s.handled_at IS NOT NULL) = ?"
-                " AND COALESCE((SELECT MAX(r.id)"
-                " FROM support_replies r"
-                " WHERE r.message_id = s.id), 0) < ?)"
-                " OR ((s.handled_at IS NOT NULL) = ?"
-                " AND COALESCE((SELECT MAX(r.id)"
-                " FROM support_replies r"
-                " WHERE r.message_id = s.id), 0) = ?"
-                " AND s.id < ?)"
+            where += (
+                " AND (" + handled_expr + " > ?"
+                " OR (" + handled_expr + " = ?"
+                " AND " + activity_expr + " < ?)"
+                " OR (" + handled_expr + " = ?"
+                " AND " + activity_expr + " = ?"
+                " AND s.id < ?))"
             )
-            params = [handled, handled, activity,
-                      handled, activity, mid]
+            params += [snap_iso, handled,
+                       snap_iso, handled, max_reply, activity,
+                       snap_iso, handled, max_reply, activity, mid]
         rows = [dict(r) for r in conn.execute(
             "SELECT s.id, s.subject, s.body, s.created_at,"
-            " s.handled_at, u.username,"
-            " (s.handled_at IS NOT NULL) AS handled_flag,"
-            " COALESCE((SELECT MAX(r.id) FROM support_replies r"
-            " WHERE r.message_id = s.id), 0) AS activity"
+            " s.handled_at, s.closed_at, u.username,"
+            " " + handled_expr + " AS handled_flag,"
+            " " + activity_expr + " AS activity"
             " FROM support_messages s"
             " JOIN users u ON u.id = s.user_id"
             + where +
             " ORDER BY handled_flag, activity DESC, s.id DESC"
             " LIMIT ?",
-            (*params, ADMIN_PAGE_SIZE + 1),
+            (snap_iso, max_reply, *params, ADMIN_PAGE_SIZE + 1),
         )]
         has_next = len(rows) > ADMIN_PAGE_SIZE
         rows = rows[:ADMIN_PAGE_SIZE]
@@ -387,10 +501,15 @@ def admin_support():
             last["handled_flag"], last["activity"], last["id"])
     return render_template(
         "admin_support.html", messages=rows,
-        total=total, unhandled=unhandled,
+        total=total, unhandled=unhandled, newer=newer,
         cursor=request.args.get("cursor", "") if cursor else "",
+        snap=_snapshot_arg(snap),
+        snap_time=datetime.datetime.fromtimestamp(
+            epoch / 1000, datetime.timezone.utc).strftime(
+                "%Y-%m-%d %H:%M UTC"),
         next_cursor=next_cursor,
         full=request.args.get("full") == "1",
+        closed=request.args.get("closed") == "1",
         note_full=request.args.get("note_full") == "1",
         done=request.args.get("done", ""),
         max_thread_replies=MAX_THREAD_REPLIES,
@@ -398,19 +517,20 @@ def admin_support():
     )
 
 
-def _admin_back(done=None):
-    """Return to the admin page the form was on, cursor intact.
-
-    The done flag confirms the action landed even when the
-    thread moved off the returned page (a reply bumps its
-    activity, a handled thread drops below the open ones).
-    """
+def _admin_back(done=None, **extra):
+    """Return to the admin page the form was on, snapshot and
+    cursor intact, so acting on a thread never reshuffles the
+    pages being worked through."""
     cursor = _parse_cursor(request.args.get("cursor", ""))
+    snap = _parse_snapshot(request.args.get("snap", ""))
     args = {}
+    if snap is not None:
+        args["snap"] = _snapshot_arg(snap)
     if cursor is not None:
         args["cursor"] = "%d.%d.%d" % cursor
     if done:
         args["done"] = done
+    args.update(extra)
     return redirect(url_for("pilot.admin_support", **args))
 
 
@@ -418,16 +538,30 @@ def _admin_back(done=None):
 @_admin_required
 def admin_support_reply(message_id):
     body = request.form.get("body", "").strip()
+    final = request.form.get("final") == "1"
     if body and len(body) <= MAX_BODY:
         with _connect(_db()) as conn:
-            if conn.execute(
-                "SELECT 1 FROM support_messages WHERE id=?",
+            row = conn.execute(
+                "SELECT closed_at FROM support_messages WHERE id=?",
                 (message_id,),
-            ).fetchone():
+            ).fetchone()
+            if row is not None:
+                if row["closed_at"]:
+                    return _admin_back(closed=1)
+                if final:
+                    if not _insert_final_reply(conn, message_id, body):
+                        return _admin_back(closed=1)
+                    store._audit(
+                        conn, "support_thread_closed",
+                        "Support conversation closed with final reply",
+                        actor_user_id=session.get("user_id"),
+                        message_id=message_id,
+                    )
+                    conn.commit()
+                    return _admin_back(done="final")
                 if not _insert_reply_capped(
                         conn, message_id, "operator", body):
-                    return redirect(url_for(
-                        "pilot.admin_support", full=1))
+                    return _admin_back(full=1)
                 conn.commit()
                 return _admin_back(done="reply")
     return _admin_back()
@@ -436,9 +570,15 @@ def admin_support_reply(message_id):
 @bp.route("/admin/support/<int:message_id>/note", methods=["POST"])
 @_admin_required
 def admin_support_note(message_id):
-    """Internal operator note: admin surfaces only, ever."""
+    """Internal operator note: admin surfaces only, ever.
+
+    Notes carry the operator username and an audit entry.
+    There is no edit: a correction is a new note, stated on
+    the page, so the record of what was thought when stands.
+    """
     body = request.form.get("body", "").strip()
     if body and len(body) <= MAX_BODY:
+        operator = store.get_user_by_id(_db(), session.get("user_id"))
         with _connect(_db()) as conn:
             if conn.execute(
                 "SELECT 1 FROM support_messages WHERE id=?",
@@ -446,19 +586,27 @@ def admin_support_note(message_id):
             ).fetchone():
                 cur = conn.execute(
                     "INSERT INTO support_notes"
-                    " (message_id, body, created_at)"
-                    " SELECT ?, ?, ?"
+                    " (message_id, author, body, created_at)"
+                    " SELECT ?, ?, ?, ?"
                     " WHERE (SELECT COUNT(*) FROM support_notes"
                     " WHERE message_id=?) < ?",
-                    (message_id, redact_secrets(body),
+                    (message_id,
+                     operator["username"] if operator else None,
+                     redact_secrets(body),
                      _now().isoformat(), message_id,
                      MAX_THREAD_NOTES),
                 )
-                conn.commit()
                 if cur.rowcount == 1:
+                    store._audit(
+                        conn, "support_note_added",
+                        "Internal support note added",
+                        actor_user_id=session.get("user_id"),
+                        message_id=message_id, note_id=cur.lastrowid,
+                    )
+                    conn.commit()
                     return _admin_back(done="note")
-                return redirect(url_for(
-                    "pilot.admin_support", note_full=1))
+                conn.commit()
+                return _admin_back(note_full=1)
     return _admin_back()
 
 
