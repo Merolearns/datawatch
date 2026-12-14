@@ -725,6 +725,10 @@ a.card:hover {
   align-items: center;
 }
 
+.note-correction {
+  margin-left: 2em;
+}
+
 .note {
   background: var(--surface);
   border-left: 3px solid var(--info);
