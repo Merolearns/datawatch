@@ -4,7 +4,7 @@
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
 {% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
-may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% endif %}
+may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% endif %}
 {% if note_full %}<p class="error" role="alert">That conversation
 has reached its limit of {{ max_thread_notes }} internal notes,
 so the note was not saved.</p>{% endif %}
@@ -14,6 +14,14 @@ the reply was not sent. Send one final reply to close it, or
 the user can start a new message.</p>{% endif %}
 {% if closed %}<p class="error" role="alert">That conversation
 is already closed, so nothing was sent.</p>{% endif %}
+{% if not_closed %}<p class="error" role="alert">That conversation
+is not closed, so it cannot be reopened.</p>{% endif %}
+{% if bad_corrects %}<p class="error" role="alert">The note
+chosen for correction does not belong to this conversation,
+so the note was not saved.</p>{% endif %}
+{% if snap_invalid %}<p class="error" role="alert">That
+paging link was invalid, so you are back at the first page
+with a fresh snapshot.</p>{% endif %}
 <p class="muted">{{ total }} messages, {{ unhandled }} unhandled,
 unhandled first, then most recent activity. Order is pinned to
 a snapshot from {{ snap_time }}: new messages and replies do
@@ -31,12 +39,31 @@ to see the latest order from the first page.</p>
   <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %}{% if r.final %} final reply{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
   {% for n in m.notes %}
-  <p class="muted">Internal note by {{ n.author or "an operator (before authorship was recorded)" }}
-  ({{ n.created_at[:10] }}, never shown to the user): {{ n.body }}</p>
+  <p class="muted"{% if n.corrects_note_id %} style="margin-left:2em"{% endif %}>Internal note by {{ n.author or "an operator (before authorship was recorded)" }}
+  (#{{ n.id }}, {{ n.created_at[:10] }}, never shown to the user){% if n.corrects_note_id %},
+  correcting note #{{ n.corrects_note_id }}{% for t in m.notes if t.id == n.corrects_note_id %}
+  (&ldquo;{{ t.body[:60] }}&rdquo;){% endfor %}{% endif %}: {{ n.body }}</p>
+  {% endfor %}
+  {% for e in m.events %}
+  <p class="muted">{% if e.event == "closed" %}Closed with a final reply by {{ e.actor or "an operator" }}{%
+  elif e.event == "reopened" %}Reopened by {{ e.actor or "an operator" }}{%
+  else %}{{ e.event }} by {{ e.actor or "an operator" }}{% endif %}
+  ({{ e.created_at[:10] }}){% if e.detail %}: {{ e.detail }}{% endif %}.</p>
   {% endfor %}
   {% if m.closed_at %}
   <p class="muted">This conversation is closed. The user can
-  start a new message. Internal notes still work.</p>
+  start a new message. Internal notes still work. If the
+  close was a mistake, reopen it: the user can add
+  follow-ups again and the close stays in the history
+  above.</p>
+  <form method="post" action="{{ url_for('pilot.admin_support_reopen', message_id=m.id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><label>Reason shown to the user (optional)
+      <input type="text" name="reason" maxlength="200"
+        placeholder="For example: closed in error">
+    </label></p>
+    <p><button type="submit" class="btn">Reopen conversation</button></p>
+  </form>
   {% elif m.thread_full %}
   <p class="muted">This conversation has reached its limit of
   {{ max_thread_replies }} replies. One final reply can still
@@ -45,6 +72,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="final" value="1">
+    <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
     <p><label>Final reply (closes the conversation)
       <textarea name="body" rows="3" maxlength="4000" required></textarea>
     </label></p>
@@ -53,6 +81,7 @@ to see the latest order from the first page.</p>
   {% else %}
   <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
     <p><label>Reply
       <textarea name="body" rows="3" maxlength="4000" required></textarea>
     </label></p>
@@ -65,8 +94,19 @@ to see the latest order from the first page.</p>
   {% endif %}
   <form method="post" action="{{ url_for('pilot.admin_support_note', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
     <p class="muted">Notes cannot be edited; add a correction note instead.</p>
-    <p><label>Internal note (never shown to the user)
+    {% if m.notes %}
+    <p><label>This note corrects (optional)
+      <select name="corrects_note_id">
+        <option value="">No earlier note</option>
+        {% for n in m.notes %}
+        <option value="{{ n.id }}">Note #{{ n.id }} by {{ n.author or "an operator" }} ({{ n.created_at[:10] }}): {{ n.body[:60] }}</option>
+        {% endfor %}
+      </select>
+    </label></p>
+    {% endif %}
+    <p><label>Internal note (internal only: never shown to the user, never in their export)
       <textarea name="body" rows="2" maxlength="4000" required></textarea>
     </label></p>
     <p><button type="submit" class="btn">Add note</button></p>
