@@ -74,7 +74,7 @@
             if ((kind === "note") === isNote) {
               // Only overwrite when the box has text, so a
               // manually pasted carry field survives.
-              if (boxes[i].value) carry.value = boxes[i].value;
+              if (boxes[i].value.trim()) carry.value = boxes[i].value;
               break;
             }
           }

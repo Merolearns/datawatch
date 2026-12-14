@@ -66,7 +66,7 @@ to see the latest order from the first page.</p>
     the user{% endif %}.</p>
     <p><label>Current text from the
     {% if kind == "reply" %}customer reply{% else %}internal note{% endif %} box
-    <textarea name="current_body" rows="3" maxlength="4000"
+    <textarea name="current_body" rows="3" maxlength="4000" autocomplete="off"
       data-current-body="{{ kind }}"></textarea></label></p>
   </details>
 {% endmacro %}
