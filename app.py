@@ -1877,7 +1877,7 @@ def create_app(db_path=None):
                     "auth.html",
                     mode="login",
                     username=username,
-                    error="Too many failed login attempts. Try again later.",
+                    error="Too many failed login attempts. Try again in 15 minutes.",
                 ), 429
             user = store.get_user(db_path, username)
             if user is None:
@@ -1910,8 +1910,17 @@ def create_app(db_path=None):
                 return redirect(
                     pending or _safe_next(request.args.get("next"))
                     or url_for("dashboard"))
+        notice = None
+        if request.method == "GET" and \
+                session.pop("session_invalidated", None):
+            notice = (
+                "You were signed out because your password "
+                "was changed or your session ended. Sign in "
+                "again; any builder draft in this browser "
+                "will be offered back.")
         return render_template(
             "auth.html", mode="login", error=error,
+            notice=notice,
             username=(store.normalize_identity(
                 request.form.get("username", ""))
                 if request.method == "POST" else ""))
@@ -2277,7 +2286,9 @@ def create_app(db_path=None):
                 example_slug=example_slug,
                 status=400,
             )
-        return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+        return redirect(
+            url_for("dataset_detail", dataset_id=dataset_id)
+            + "?builder_saved=1")
 
     def _render_dataset(dataset, error=None, alert_prefill=None,
                         notice=None):

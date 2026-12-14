@@ -844,6 +844,55 @@ async function keyboardTask(sessionId) {
  * acknowledge, and a session expiring mid-builder with the
  * draft restored after re-login. Focus is asserted after
  * every step, same as the happy-path task. */
+/* True server-side invalidation (track BC): sign in over
+ * plain HTTP as the same user (a second session, like
+ * another device) and change the password there. The
+ * session_version bump rejects this browser's session on
+ * its next request even though its cookie is untouched,
+ * which cookie clearing cannot prove. */
+async function rotatePasswordElsewhere(username, current, next) {
+  let cookie = "";
+  const capture = (res) => {
+    const set = res.headers.getSetCookie
+      ? res.headers.getSetCookie() : [];
+    for (const line of set) {
+      const pair = line.split(";")[0];
+      const name = pair.split("=")[0];
+      cookie = cookie.split("; ")
+        .filter((c) => c && !c.startsWith(name + "="))
+        .concat(pair).join("; ");
+    }
+  };
+  const csrfOf = (html) =>
+    (html.match(/name="csrf_token" value="([^"]+)"/) || [])[1];
+  const get = async (path) => {
+    const res = await fetch(config.base + path,
+      { headers: cookie ? { Cookie: cookie } : {} });
+    capture(res);
+    return res.text();
+  };
+  const post = async (path, fields) => {
+    const res = await fetch(config.base + path, {
+      method: "POST", redirect: "manual",
+      headers: { Cookie: cookie,
+        "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+    });
+    capture(res);
+    return { status: res.status, text: await res.text() };
+  };
+  let html = await get("/login");
+  await post("/login", { username, password: current,
+    csrf_token: csrfOf(html) });
+  html = await get("/account");
+  const res = await post("/account/password", {
+    current_password: current, new_password: next,
+    confirm_password: next, csrf_token: csrfOf(html),
+  });
+  return res.status === 200 &&
+    res.text.includes("Password changed");
+}
+
 async function keyboardRecovery(sessionId) {
   const steps = [];
   const step = async (name, ok, detail) => {
@@ -1055,6 +1104,290 @@ async function keyboardRecovery(sessionId) {
       state.focusId === "dataset_name",
       "dataset name " + JSON.stringify(state.name) +
         ", focus on " + state.focusId);
+    // Track BC: true expiry and lockout paths. The helpers
+    // below reuse the same keyboard acts as the steps above.
+    const keyboardLogin = async (username, password) => {
+      await tabUntil(sessionId, 'el.id === "username"');
+      await pressCtrlA(sessionId);
+      await typeText(sessionId, username);
+      await pressKey(sessionId, "Tab", "Tab", 9);
+      await pressCtrlA(sessionId);
+      await typeText(sessionId, password);
+      await tabUntil(sessionId,
+        'el.tagName === "BUTTON" && el.type === "submit"');
+      await pressKey(sessionId, "Enter", "Enter", 13);
+    };
+    const clearCookies = async () => {
+      await send("Network.enable", {}, sessionId);
+      await send("Network.clearBrowserCookies", {}, sessionId);
+    };
+    const draftState = () => evaluate(sessionId, `(() => ({
+      banner: !!document.querySelector(
+        'section[aria-label="Unsaved builder draft"]'),
+      name: (document.getElementById("dataset_name") || {})
+        .value || "",
+      keys: Object.keys(localStorage).filter((k) =>
+        k.startsWith("datawatch-builder-draft:")),
+    }))()`);
+    const restoreDraft = async () => {
+      const found = await tabUntil(sessionId,
+        'el.tagName === "BUTTON" && ' +
+        'el.textContent.trim() === "Restore draft"');
+      await pressKey(sessionId, "Enter", "Enter", 13);
+      await sleep(250);
+      const after = await evaluate(sessionId, `(() => ({
+        name: document.getElementById("dataset_name").value,
+        focusId: document.activeElement
+          ? document.activeElement.id : "",
+      }))()`);
+      return { found: found.found, ...after };
+    };
+
+    // True server-side invalidation mid-builder: the
+    // password changes in a second session, this browser's
+    // cookie stays intact, and the next builder request is
+    // rejected by the server, not by a missing cookie.
+    const rotated = config.password + "-rotated-proof";
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "True expiry draft");
+    await sleep(800);
+    let draftedBc = await evaluate(sessionId, `(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("datawatch-builder-draft:"))
+        .some((k) => localStorage.getItem(k)
+          .includes("True expiry draft")))()`);
+    await step("draft-before-invalidation", draftedBc,
+      "draft in localStorage " + draftedBc);
+    const rotatedOk = await rotatePasswordElsewhere(
+      config.taskUsername, config.password, rotated);
+    const cookieJar = await send("Network.getCookies",
+      { urls: [config.base] }, sessionId);
+    const cookieIntact = (cookieJar.cookies || [])
+      .some((c) => c.name === "session" && c.value);
+    await navigate(sessionId, config.base + "/datasets/new");
+    path = await evaluate(sessionId, "location.pathname");
+    const nextSearch = await evaluate(sessionId,
+      "location.search");
+    const signedOutNotice = await evaluate(sessionId,
+      "document.body.textContent.includes(" +
+      "'You were signed out')");
+    await step("true-session-invalidated",
+      rotatedOk && cookieIntact && path === "/login" &&
+        signedOutNotice &&
+        decodeURIComponent(nextSearch)
+          .includes("/datasets/new"),
+      "password rotated elsewhere " + rotatedOk +
+        ", session cookie intact " + cookieIntact +
+        ", signed-out notice " + signedOutNotice +
+        ", landed on " + path + nextSearch);
+    await keyboardLogin(config.taskUsername, rotated);
+    path = await waitPath(sessionId, "^/datasets/new$");
+    await step("relogin-after-invalidation",
+      path === "/datasets/new", "landed on " + path);
+    let restored = await restoreDraft();
+    await step("restore-after-invalidation",
+      restored.found &&
+        restored.name === "True expiry draft" &&
+        restored.focusId === "dataset_name",
+      "dataset name " + JSON.stringify(restored.name) +
+        ", focus on " + restored.focusId);
+
+    // Different user, same browser, no logout (the shared
+    // computer case): the draft is keyed to its owner, so
+    // the next user is never offered it, and it is still
+    // there when the owner returns.
+    await sleep(700);
+    await clearCookies();
+    await navigate(sessionId, config.base + "/login");
+    await keyboardLogin(config.username2, config.password);
+    path = await waitPath(sessionId, "^/$");
+    await navigate(sessionId, config.base + "/datasets/new");
+    await sleep(300);
+    state = await draftState();
+    const ownerKey = state.keys.some((k) =>
+      k.includes(":" + config.taskUsername + ":"));
+    await step("different-user-no-draft",
+      path === "/" && !state.banner &&
+        state.name !== "True expiry draft" && ownerKey,
+      "banner offered " + state.banner + ", builder name " +
+        JSON.stringify(state.name) +
+        ", owner draft kept " + ownerKey);
+    await clearCookies();
+    await navigate(sessionId,
+      config.base + "/login?next=/datasets/new");
+    await keyboardLogin(config.taskUsername, rotated);
+    path = await waitPath(sessionId, "^/datasets/new$");
+    restored = await restoreDraft();
+    await step("owner-draft-still-offered",
+      path === "/datasets/new" && restored.found &&
+        restored.name === "True expiry draft",
+      "dataset name " + JSON.stringify(restored.name));
+
+    // The 48-hour boundary, both sides: just inside is
+    // offered, just past is discarded and deleted.
+    await sleep(700);
+    const ageDraft = (msAgo) => evaluate(sessionId, `(() => {
+      const key = "datawatch-builder-draft:" +
+        ${JSON.stringify(config.taskUsername)} +
+        ":/datasets/new";
+      const raw = localStorage.getItem(key);
+      if (!raw) return false;
+      const draft = JSON.parse(raw);
+      draft.saved_at = new Date(Date.now() - ${msAgo})
+        .toISOString();
+      localStorage.setItem(key, JSON.stringify(draft));
+      return true;
+    })()`);
+    let aged = await ageDraft(48 * 3600 * 1000 - 5 * 60 * 1000);
+    await navigate(sessionId, config.base + "/datasets/new");
+    await sleep(300);
+    state = await draftState();
+    await step("draft-inside-48h", aged && state.banner,
+      "banner offered at 47h55m " + state.banner);
+    aged = await ageDraft(48 * 3600 * 1000 + 5 * 60 * 1000);
+    await navigate(sessionId, config.base + "/datasets/new");
+    await sleep(300);
+    state = await draftState();
+    await step("draft-past-48h-discarded",
+      aged && !state.banner &&
+        !state.keys.some((k) =>
+          k.includes(":" + config.taskUsername + ":")),
+      "banner offered at 48h05m " + state.banner +
+        ", draft keys left " + state.keys.length);
+
+    // Stale CSRF: the token no longer matches the session
+    // (form sat open past its lifetime). The submit must
+    // land on a focused, plain-language expired-form page,
+    // and the typed work must come back through the draft.
+    hit = await tabUntil(sessionId, 'el.id === "dataset_name"');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "Stale form draft");
+    await sleep(800);
+    await evaluate(sessionId, `(() => {
+      document.querySelector(
+        '#contract-builder input[name="csrf_token"]')
+        .value = "stale-token-proof";
+      return true;
+    })()`);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.name === "action" && ' +
+      'el.value === "save"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.getElementById('error-heading')");
+    await sleep(200);
+    state = await evaluate(sessionId, `(() => ({
+      focusId: document.activeElement
+        ? document.activeElement.id : "",
+      heading: document.getElementById("error-heading")
+        .textContent.trim(),
+      body: document.body.textContent
+        .replace(/\\s+/g, " "),
+    }))()`);
+    await step("stale-csrf-message",
+      state.focusId === "error-heading" &&
+        state.heading === "That form has expired" &&
+        state.body.includes("nothing changed") &&
+        state.body.includes("builder draft"),
+      "focus " + state.focusId + ", heading " +
+        JSON.stringify(state.heading));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.textContent.trim() === ' +
+      '"Return to your datasets"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/$");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && ' +
+      'el.getAttribute("href") === "/datasets/new"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/new$");
+    restored = await restoreDraft();
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.name === "action" && ' +
+      'el.value === "save"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/\\d+$");
+    await step("stale-csrf-recovery",
+      restored.found &&
+        restored.name === "Stale form draft" &&
+        /^\/datasets\/\d+$/.test(path),
+      "restored " + JSON.stringify(restored.name) +
+        ", saved to " + path);
+
+    // Login lockout: five wrong passwords lock the
+    // (account, address) pair; even the correct password
+    // is refused with a focused, plain message, the reset
+    // link is reachable by keyboard, and another account
+    // still signs in from the same browser.
+    await navigate(sessionId, config.base + "/");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Log out"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!document.querySelector('form[action$=logout]')");
+    await navigate(sessionId, config.base + "/login");
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await tabUntil(sessionId, 'el.id === "username"');
+      await pressCtrlA(sessionId);
+      await typeText(sessionId, config.lockoutUsername);
+      await pressKey(sessionId, "Tab", "Tab", 9);
+      await pressCtrlA(sessionId);
+      await typeText(sessionId, "wrong-password-proof");
+      await tabUntil(sessionId,
+        'el.tagName === "BUTTON" && el.type === "submit"');
+      await pressKey(sessionId, "Enter", "Enter", 13);
+      await waitFor(sessionId,
+        "!!document.getElementById('error-summary')");
+      await sleep(150);
+    }
+    await tabUntil(sessionId, 'el.id === "password"');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, config.password);
+    await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.getElementById('error-summary')");
+    // app.js focuses the summary on load; under load that
+    // can land after the element exists, so wait for the
+    // focus itself, not a fixed sleep.
+    await waitFor(sessionId,
+      "document.activeElement && " +
+      "document.activeElement.id === 'error-summary'");
+    state = await evaluate(sessionId, `(() => ({
+      focusId: document.activeElement
+        ? document.activeElement.id : "",
+      username: document.getElementById("username").value,
+      summary: document.getElementById("error-summary")
+        .textContent.replace(/\\s+/g, " ").trim(),
+      path: location.pathname,
+    }))()`);
+    await step("login-lockout-message",
+      state.path === "/login" &&
+        state.focusId === "error-summary" &&
+        state.username === config.lockoutUsername &&
+        state.summary.includes(
+          "Too many failed login attempts") &&
+        state.summary.includes("15 minutes"),
+      "focus " + state.focusId + ", summary " +
+        JSON.stringify(state.summary.slice(0, 90)));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.textContent.trim() === ' +
+      '"Forgot your password?"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/password-reset$");
+    const resetBody = await evaluate(sessionId,
+      "document.body.textContent.replace(/\\s+/g, ' ')");
+    await step("lockout-reset-link",
+      hit.found && path === "/password-reset" &&
+        resetBody.includes("Reset your password"),
+      "landed on " + path);
+    await navigate(sessionId, config.base + "/login");
+    await keyboardLogin(config.taskUsername, rotated);
+    path = await waitPath(sessionId, "^/$");
+    await step("lockout-other-account-signs-in",
+      path === "/", "landed on " + path);
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });
@@ -1095,12 +1428,14 @@ async function auditPage(sessionId, page, viewport) {
   // follows it, so the changed checked option is discarded.
   const radio = viewport.fullTabs
     ? await radioExercise(sessionId) : null;
-  // Shift+Tab reverse traversal (track AZ) on builder and
-  // run: focus the twelfth forward stop, then walk backwards
-  // and record the sequence for the classifier.
+  // Shift+Tab reverse traversal (tracks AZ/BC) on builder,
+  // run, login, and dataset: focus the twelfth forward stop,
+  // then walk backwards and record the sequence for the
+  // classifier.
   let reverse = null;
   if (viewport.fullTabs &&
-      (page.name === "builder" || page.name === "run")) {
+      ["builder", "run", "login", "dataset"]
+        .includes(page.name)) {
     const forward = tabs.map((t) => t.proofId)
       .filter((id) => id !== null).slice(0, 12);
     if (forward.length >= 6) {

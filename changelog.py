@@ -8,6 +8,32 @@ keeps the list dated and in descending order.
 
 ENTRIES = [
     {
+        "date": "2026-12-14",
+        "title": "Expired sessions, stale forms, and lockouts",
+        "items": [
+            "Keyboard checks now prove the hard session "
+            "paths too: changing your password in another "
+            "session signs this browser out on the server "
+            "side and the builder draft is offered back "
+            "after you sign in again; a different person "
+            "signing in on the same browser is never "
+            "offered your draft; drafts are offered for "
+            "48 hours and then delete themselves. A form "
+            "submitted after it expired now lands on a "
+            "plain expired-form page that takes keyboard "
+            "focus and explains that nothing was saved and "
+            "how to recover, instead of a bare error. "
+            "Five wrong passwords lock sign-in for "
+            "15 minutes with a focused message that says "
+            "so and a reachable password reset link, while "
+            "other accounts still sign in. A rejected "
+            "builder submit no longer deletes your draft; "
+            "it is cleared only after a save succeeds. "
+            "Backwards Shift+Tab traversal is checked "
+            "on the login and dataset pages as well.",
+        ],
+    },
+    {
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [

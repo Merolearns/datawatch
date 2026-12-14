@@ -1,4 +1,4 @@
-"""Rendered accessibility proof for DataWatch (AP-AZ).
+"""Rendered accessibility proof for DataWatch (AP-BC).
 
 Boots a scratch instance on loopback with a seeded database, drives
 a headless Chromium shell over the DevTools protocol (Node driver in
@@ -23,7 +23,14 @@ walks the failure paths keyboard-only (wrong password,
 builder validation error with summary link to the field,
 failed check acknowledged, session expiry with draft
 restore), asserts Shift+Tab reverse traversal on builder
-and run, and bounds tab-stop counts per page. A second
+and run, and bounds tab-stop counts per page. Track BC
+proves true server-side session invalidation (password
+changed in a second session, cookie intact) with draft
+restore, a different user on the same browser not being
+offered the draft, the 48-hour draft boundary on both
+sides, stale-CSRF form recovery, and the login lockout
+message with its recovery paths; reverse traversal also
+covers login and dataset. A second
 step renders the run and share pages through WeasyPrint (when its
 venv is present) and asserts the print identity block, margin-box
 furniture, and share expiry survive into extracted PDF text.
@@ -110,11 +117,11 @@ AX_DUPLICATE_ALLOWLIST = [
 TAB_STOP_BOUNDS = {
     "landing": 44, "checker": 42, "share": 8,
     "dashboard": 32, "builder": 160, "dataset": 58,
-    "run": 22, "digest": 18, "not-found": 16,
+    "run": 22, "digest": 18, "not-found": 16, "login": 24,
     "expired-share": 4, "empty-dashboard": 27,
 }
 # Pages where Shift+Tab reverse traversal is asserted.
-REVERSE_PAGES = ["builder", "run"]
+REVERSE_PAGES = ["builder", "run", "login", "dataset"]
 
 CONTRACT = {
     "name": "weekly-orders",
@@ -193,6 +200,11 @@ def seed(db_path, password):
                       auth.hash_password(password))
     task_user = store.create_user(db_path, "proof-task",
                                   auth.hash_password(password))
+    # Lockout fixture (track BC): a dedicated account the
+    # keyboard script locks on purpose, so the lock cannot
+    # disturb the task or recovery accounts.
+    store.create_user(db_path, "proof-lockout",
+                      auth.hash_password(password))
     # Recovery fixture (track AZ): a failed run with a
     # warning-severity violation the keyboard script
     # acknowledges from the dataset page.
@@ -228,6 +240,7 @@ def seed(db_path, password):
 def page_inventory(dataset_id, run_id, token, expired_token="x"):
     return [
         {"name": "landing", "path": "/"},
+        {"name": "login", "path": "/login"},
         {"name": "checker", "path": "/check"},
         {"name": "share", "path": f"/share/{token}", "pdf": True},
         {"name": "dashboard", "path": "/", "auth": True},
@@ -670,6 +683,16 @@ RECOVERY_STEPS = [
     "error-link-to-field", "fix-duplicate-column",
     "draft-before-expiry", "session-expired", "relogin",
     "restore-draft",
+    # Track BC: true invalidation, shared-browser draft
+    # privacy, 48-hour boundary, stale CSRF, login lockout.
+    "draft-before-invalidation", "true-session-invalidated",
+    "relogin-after-invalidation",
+    "restore-after-invalidation",
+    "different-user-no-draft", "owner-draft-still-offered",
+    "draft-inside-48h", "draft-past-48h-discarded",
+    "stale-csrf-message", "stale-csrf-recovery",
+    "login-lockout-message", "lockout-reset-link",
+    "lockout-other-account-signs-in",
 ]
 
 
@@ -856,6 +879,7 @@ def run_browser(browser, base, pages, out_dir, password):
             "username": "proof-owner",
             "username2": "proof-empty",
             "taskUsername": "proof-task",
+            "lockoutUsername": "proof-lockout",
             "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
             "recoveryDatasetId": RECOVERY[0],
             "recoveryRunId": RECOVERY[1],
@@ -971,7 +995,7 @@ def write_report(path, browser_name, results, defects, weasy,
         "",
         "## What was checked",
         "",
-        "- Pages: landing, checker, share (logged out), dashboard,",
+        "- Pages: landing, login, checker, share (logged out), dashboard,",
         "  builder, dataset, run, digest (logged in) at desktop",
         "  1280px, phone 375px, small 320px, landscape 812x375,",
         "  and 200% zoom (640 CSS px); 404, expired share, and",
@@ -1020,13 +1044,25 @@ def write_report(path, browser_name, results, defects, weasy,
         "- Accessibility tree: primary controls on landing,",
         "  builder, dataset, run, and share announce a role and",
         "  a page-unique name in Chromium's tree.",
-        "- Shift+Tab reverse traversal on builder and run must",
-        "  walk the forward stops in exact reverse, and every",
+        "- Shift+Tab reverse traversal on builder, run, login,",
+        "  and dataset must walk the forward stops in exact",
+        "  reverse, and every",
         "  page stays within its recorded tab-stop bound.",
         "- Keyboard failure recovery: wrong password, builder",
         "  validation error (summary focused, link jumps to",
         "  the field), failed check acknowledged, and session",
         "  expiry with builder draft restore after re-login.",
+        "- True expiry and lockout (track BC): password changed",
+        "  in a second session invalidates this browser session",
+        "  server-side (cookie intact) and the draft restores",
+        "  after re-login; a different user on the same browser",
+        "  is not offered the draft and the owner still is; a",
+        "  draft just inside 48 hours is offered and one just",
+        "  past it is discarded; a stale-CSRF submit lands on a",
+        "  focused expired-form page and recovers through the",
+        "  draft; five wrong passwords lock the account with a",
+        "  focused message, the reset link is reachable, and",
+        "  another account still signs in.",
         "- Keyboard-only task: sign in, create a dataset from a",
         "  vendor template, add a contract column with the",
         "  add-row button, save, upload through the file picker,",
@@ -1038,7 +1074,7 @@ def write_report(path, browser_name, results, defects, weasy,
         "",
         "## Results",
         "",
-        f"{len(results)} page-viewport combinations run: eight",
+        f"{len(results)} page-viewport combinations run: nine",
         "pages at all five viewports plus three error/empty",
         "states at desktop and 320px. Zero defects below means",
         "zero defects found by these checks in the combinations",
@@ -1212,10 +1248,17 @@ def write_report(path, browser_name, results, defects, weasy,
         "  traversal is asserted on builder and run from a",
         "  programmatically focused stop; exit past the first",
         "  stop into browser chrome is not exercised.",
-        "- Session expiry is simulated by clearing cookies,",
-        "  not by waiting out a real session lifetime, and",
-        "  the recovery scripts are still an emulated browser,",
-        "  not a screen-reader session.",
+        "- Session expiry is proven two ways: clearing cookies,",
+        "  and true server-side invalidation by changing the",
+        "  password in a second session while this browser's",
+        "  cookie stays intact. Waiting out a real session",
+        "  lifetime is still not exercised. The stale-CSRF step",
+        "  tampers the token to simulate an expired form rather",
+        "  than waiting out the token lifetime. The recovery",
+        "  scripts are still an emulated browser, not a",
+        "  screen-reader session, and lockout recovery proves",
+        "  the message, reset link, and other-account sign-in,",
+        "  not waiting out the 15-minute lock.",
         "",
     ]
     with open(path, "w") as handle:

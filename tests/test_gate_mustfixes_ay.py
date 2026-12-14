@@ -77,7 +77,7 @@ def test_per_ip_cap_stops_username_spraying(app, client):
     # with the same wording as any other lock.
     resp = login(client, ip="203.0.113.9")
     assert resp.status_code == 429
-    assert b"Too many failed login attempts. Try again later." in resp.data
+    assert b"Too many failed login attempts. Try again in 15 minutes." in resp.data
     # A clean address is unaffected.
     assert login(client, ip="198.51.100.4").status_code == 302
 
@@ -87,7 +87,7 @@ def test_unknown_username_lock_wording_matches(app, client):
         fail(client, username="nosuchuser", ip="203.0.113.9")
     resp = login(client, username="nosuchuser", ip="203.0.113.9")
     assert resp.status_code == 429
-    assert b"Too many failed login attempts. Try again later." in resp.data
+    assert b"Too many failed login attempts. Try again in 15 minutes." in resp.data
 
 
 def test_forwarded_for_only_trusted_from_private_peer(app, client):

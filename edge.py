@@ -162,9 +162,13 @@ def csp_nonce():
     return nonce
 
 
-def render_error(status, title, message):
+def render_error(status, title, message, link=None,
+                 focus_heading=False):
     return (
-        render_template("error.html", status=status, title=title, message=message),
+        render_template(
+            "error.html", status=status, title=title,
+            message=message, link=link,
+            focus_heading=focus_heading),
         status,
     )
 
@@ -256,6 +260,40 @@ def register_edge(app):
         # one-year cache versioned static URLs get.
         response.cache_control.max_age = 86400
         return response
+
+    @app.errorhandler(400)
+    def _bad_request(error):
+        # A stale form (track BC): the CSRF token no longer
+        # matches the session, usually because the session
+        # expired or the form sat open past the token lifetime.
+        # The bare framework page gave a keyboard user no skip
+        # link, no focus landing, and no recovery path, and
+        # said nothing about the builder draft kept in the
+        # browser. Name the problem and the way back.
+        description = getattr(error, "description", "") or ""
+        if "CSRF" in description:
+            return render_error(
+                400,
+                "That form has expired",
+                "This submit did not go through, so nothing "
+                "changed on your account. The form no longer "
+                "matches your signed-in session. Reload the "
+                "form page and submit again. If you were "
+                "editing a contract, what you typed is kept "
+                "as a builder draft in this browser and will "
+                "be offered back when you return to the "
+                "builder.",
+                link=("/", "Return to your datasets"),
+                focus_heading=True,
+            )
+        return render_error(
+            400,
+            "That request was not valid",
+            "The server could not accept that request. Go "
+            "back, check what you entered, and try again, or "
+            "start from the home page.",
+            focus_heading=True,
+        )
 
     @app.errorhandler(404)
     def _not_found(error):

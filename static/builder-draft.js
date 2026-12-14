@@ -3,7 +3,11 @@
 //
 // The draft lives only in this browser (localStorage), keyed by the
 // builder path, so /datasets/new and each dataset edit keep separate
-// drafts. It is cleared on a successful submit click. Nothing is
+// drafts. It is cleared only after the server accepts a
+// save (the success redirect carries a marker app.js acts
+// on), never on the submit click itself: a rejected submit
+// (stale form token, validation) must not destroy the only
+// copy of the typed work. Nothing is
 // sent to the server until the owner saves. On return, a banner
 // offers Restore or Discard; restoring never happens silently,
 // because the server-rendered form may hold a newer saved version.
@@ -70,8 +74,12 @@
   form.addEventListener("change", queueSave);
   form.addEventListener("submit", function () {
     submitting = true;
+    // Remember which draft this submit belongs to. app.js
+    // deletes it only when the success redirect marker
+    // arrives; a rejected submit keeps the draft.
     try {
-      window.localStorage.removeItem(KEY);
+      window.sessionStorage.setItem(
+        "datawatch-builder-pending", KEY);
     } catch (err) { /* ignore */ }
   });
 
@@ -145,14 +153,18 @@
     draft.saved_at.replace("T", " ").slice(0, 16) + " UTC";
   var name = draft.fields.dataset_name &&
     draft.fields.dataset_name[0];
+  var until = new Date(
+    Date.parse(draft.saved_at) + 48 * 3600 * 1000)
+    .toISOString().replace("T", " ").slice(0, 16) + " UTC";
   text.textContent = "An unsaved builder draft" +
     (name ? " for \"" + name + "\"" : "") + " was saved on this " +
     "computer" + when + ", when you left or your session " +
-    "expired. Restoring replaces what the form shows now with " +
-    "your typed entries; an uploaded file is not restored. On a " +
-    "shared computer, discard it instead: anyone using this " +
-    "browser could restore it. Drafts delete themselves after " +
-    "48 hours.";
+    "expired. It is kept until " + until + ", then deletes " +
+    "itself. Restoring replaces what the form shows now with " +
+    "your typed entries; an uploaded file is not restored. " +
+    "Drafts are stored only in this browser and are deleted " +
+    "when you log out. On a shared computer, discard it " +
+    "instead: anyone using this browser could restore it.";
   var restoreBtn = document.createElement("button");
   restoreBtn.type = "button";
   restoreBtn.className = "btn";

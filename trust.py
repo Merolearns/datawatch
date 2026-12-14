@@ -52,6 +52,9 @@ def validate_session(db_path):
             # Other keys (a pending checker token, rate-limit times) survive.
             for key in SESSION_USER_KEYS:
                 session.pop(key, None)
+            # Tell the login page why, so a forced sign-out
+            # does not read as a breakage or a break-in.
+            session["session_invalidated"] = True
 
     return _check
 
@@ -292,7 +295,9 @@ def register_routes(
         _new_no, changed = result
         target = url_for("dataset_detail", dataset_id=dataset_id)
         if not changed:
-            target += "?notice=unchanged"
+            target += "?notice=unchanged&builder_saved=1"
+        else:
+            target += "?builder_saved=1"
         return redirect(target)
 
     @app.route("/datasets/<int:dataset_id>/versions/<int:version_no>")

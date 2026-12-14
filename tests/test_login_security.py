@@ -62,7 +62,7 @@ def test_sixth_attempt_is_locked(app, client, caplog):
             fail_login(client)
         response = login(client)
         assert response.status_code == 429
-        assert b"Too many failed login attempts. Try again later." in response.data
+        assert b"Too many failed login attempts. Try again in 15 minutes." in response.data
 
         # Logged-out root is the public landing page (T1), not the
         # dashboard: the locked-out user must not reach account pages.

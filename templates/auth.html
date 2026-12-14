@@ -5,6 +5,10 @@
 {% block content %}
   <h1>{{ "Log in" if mode == "login" else "Sign up" }}</h1>
 
+  {% if notice %}
+    <p class="note" role="status">{{ notice }}</p>
+  {% endif %}
+
   {% if error %}
     <section class="error error-summary" id="error-summary" tabindex="-1" autofocus role="alert" aria-labelledby="error-summary-heading">
       <h2 id="error-summary-heading">There is a problem</h2>
