@@ -283,3 +283,125 @@ def test_clone_missing_source_still_404(authed):
     resp = authed.post("/datasets/99999/clone",
                        data={"new_name": ""})
     assert resp.status_code == 404
+
+
+def test_expired_claim_is_conflict_never_silent_create(
+        authed, tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+
+    token = _token(authed.get("/").get_data(as_text=True))
+    assert _import(authed, token).status_code == 302
+    db = sqlite3.connect(tmp_path / "test.db")
+    old = (datetime.now(timezone.utc)
+           - timedelta(days=8)).isoformat()
+    db.execute(
+        "UPDATE builder_create_tokens SET created_at = ?", (old,))
+    db.commit()
+    db.close()
+    retry = _import(authed, token)
+    assert retry.status_code == 409
+    assert "seven days" in retry.get_data(as_text=True)
+    assert len(_dataset_ids(authed)) == 1
+
+
+def test_unclaimed_token_expires_after_seven_days():
+    import hashlib
+    import hmac
+    import time
+
+    import store
+
+    secret = "test-secret"
+    issued = int(time.time()) - 8 * 24 * 3600
+    raw = "x" * 32
+    sig = hmac.new(
+        secret.encode(), f"7:{issued}:{raw}".encode(),
+        hashlib.sha256).hexdigest()[:32]
+    assert store.valid_create_token(
+        secret, 7, f"{issued}.{raw}.{sig}") == ""
+    fresh = store.issue_create_token(secret, 7)
+    assert store.valid_create_token(secret, 7, fresh) == fresh
+    assert store.valid_create_token(secret, 8, fresh) == ""
+
+
+def test_clone_deleted_source_edited_name_is_conflict(authed):
+    source_id = _make_dataset(authed)
+    token = _token(authed.get(
+        f"/datasets/{source_id}").get_data(as_text=True))
+    first = authed.post(
+        f"/datasets/{source_id}/clone",
+        data={"new_name": "Copy one", "create_token": token},
+        follow_redirects=False)
+    assert first.status_code == 302
+    authed.post(f"/datasets/{source_id}/delete",
+                follow_redirects=True)
+    retry = authed.post(
+        f"/datasets/{source_id}/clone",
+        data={"new_name": "Copy two", "create_token": token})
+    assert retry.status_code == 409
+    assert len(_dataset_ids(authed)) == 1
+
+
+def test_import_key_reorder_replays(authed):
+    token = _token(authed.get("/").get_data(as_text=True))
+    assert _import(authed, token).status_code == 302
+    reordered = {
+        "columns": [
+            {"unique": True, "required": True,
+             "type": "integer", "name": "order_id"},
+            {"required": True, "type": "number",
+             "name": "amount"},
+        ],
+        "name": "Weekly orders",
+    }
+    second = _import(authed, token, reordered)
+    assert second.status_code == 302
+    assert "notice=already-imported" in second.location
+    assert len(_dataset_ids(authed)) == 1
+
+
+def test_clone_name_whitespace_replays(authed):
+    source_id = _make_dataset(authed)
+    token = _token(authed.get(
+        f"/datasets/{source_id}").get_data(as_text=True))
+    first = authed.post(
+        f"/datasets/{source_id}/clone",
+        data={"new_name": "Copy one", "create_token": token},
+        follow_redirects=False)
+    assert first.status_code == 302
+    second = authed.post(
+        f"/datasets/{source_id}/clone",
+        data={"new_name": "  Copy one  ",
+              "create_token": token},
+        follow_redirects=False)
+    assert second.status_code == 302
+    assert "notice=already-cloned" in second.location
+    assert len(_dataset_ids(authed)) == 2
+
+
+def test_concurrent_clone_double_submit_one_copy(tmp_path):
+    import threading
+
+    import store
+
+    db_path = str(tmp_path / "race.db")
+    store.init_db(db_path)
+    user_id = store.create_user(db_path, "racer", "hash")
+    source_id = store.create_dataset(
+        db_path, user_id, "Weekly orders", CONTRACT)
+    token = store.issue_create_token("secret", user_id)
+    results = []
+
+    def clone():
+        results.append(store.clone_dataset_once(
+            db_path, source_id, user_id, "Copy", token))
+
+    threads = [threading.Thread(target=clone) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(state for _id, state in results) == \
+        ["created", "replay"]
+    assert len({dataset_id for dataset_id, _s in results}) == 1
