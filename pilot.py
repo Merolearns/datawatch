@@ -612,10 +612,54 @@ DRAFT_VERSION_CAP = 5
 # A discarded version stays recoverable this long (track
 # BM), then it is deleted for good.
 DRAFT_UNDO_MINUTES = 10
+# Discarded versions kept per operator, thread, and kind
+# inside the undo window; older discards purge first, so
+# park/discard cycles cannot accumulate without limit.
+DRAFT_DISCARDED_CAP = 5
 # Older versions list a short preview, not the full body,
 # so five versions cannot make the admin page endless.
 DRAFT_PREVIEW_CHARS = 200
 DRAFT_PREVIEW_LINES = 2
+
+
+def _next_draft_stamp(conn, operator_user_id, message_id, kind):
+    """Timestamp strictly newer than the group's newest.
+
+    Ordering is created_at then id, so an undo of an old
+    row landing in the same instant as a fresh park could
+    lose the tie to the newer id and not be the restored
+    version. A monotonic stamp makes the last action the
+    newest, deterministically.
+    """
+    now = _now()
+    row = conn.execute(
+        "SELECT MAX(created_at) FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?",
+        (operator_user_id, message_id, kind),
+    ).fetchone()
+    if row and row[0]:
+        try:
+            latest = datetime.datetime.fromisoformat(row[0])
+        except ValueError:
+            latest = None
+        if latest is not None and latest >= now:
+            now = latest + datetime.timedelta(microseconds=1)
+    return now.isoformat()
+
+
+def _cap_discarded(conn, operator_user_id, message_id, kind):
+    conn.execute(
+        "DELETE FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NOT NULL"
+        " AND id NOT IN (SELECT id FROM support_drafts"
+        "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  AND discarded_at IS NOT NULL"
+        "  ORDER BY discarded_at DESC, id DESC LIMIT ?)",
+        (operator_user_id, message_id, kind,
+         operator_user_id, message_id, kind,
+         DRAFT_DISCARDED_CAP),
+    )
 
 
 def _save_draft(conn, operator_user_id, message_id, kind, body,
@@ -655,7 +699,8 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
             and newest["corrects_note_id"] == corrects_note_id:
         conn.execute(
             "UPDATE support_drafts SET created_at=? WHERE id=?",
-            (_now().isoformat(), newest["id"]))
+            (_next_draft_stamp(conn, operator_user_id,
+                               message_id, kind), newest["id"]))
         return 0
     conn.execute(
         "INSERT INTO support_drafts"
@@ -663,7 +708,9 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
         " corrects_note_id, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (operator_user_id, message_id, kind, body, final_flag,
-         corrects_note_id, _now().isoformat()),
+         corrects_note_id,
+         _next_draft_stamp(conn, operator_user_id,
+                           message_id, kind)),
     )
     # Evicted versions are not deleted outright: they move
     # to the discarded state, so the operator can undo the
@@ -680,7 +727,10 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
          operator_user_id, message_id, kind,
          DRAFT_VERSION_CAP),
     )
-    return cur.rowcount
+    evicted = cur.rowcount
+    if evicted:
+        _cap_discarded(conn, operator_user_id, message_id, kind)
+    return evicted
 
 
 def _discard_draft(conn, operator_user_id, message_id, kind,
@@ -713,7 +763,10 @@ def _discard_draft(conn, operator_user_id, message_id, kind,
             (_now().isoformat(), operator_user_id,
              message_id, kind),
         )
-    return cur.rowcount == 1
+    if cur.rowcount == 1:
+        _cap_discarded(conn, operator_user_id, message_id, kind)
+        return True
+    return False
 
 
 def _undiscard_draft(conn, operator_user_id, message_id, kind,
@@ -746,11 +799,16 @@ def _undiscard_draft(conn, operator_user_id, message_id, kind,
         conn.execute(
             "DELETE FROM support_drafts WHERE id=?", (draft_id,))
         return False, 0, True
-    conn.execute(
+    cur = conn.execute(
         "UPDATE support_drafts"
-        " SET discarded_at=NULL, created_at=? WHERE id=?",
-        (_now().isoformat(), draft_id),
+        " SET discarded_at=NULL, created_at=?"
+        " WHERE id=? AND discarded_at IS NOT NULL"
+        " AND discarded_at >= ?",
+        (_next_draft_stamp(conn, operator_user_id,
+                           message_id, kind), draft_id, cutoff),
     )
+    if cur.rowcount != 1:
+        return False, 0, True
     # Evicted versions are not deleted outright: they move
     # to the discarded state, so the operator can undo the
     # eviction inside the same window as a discard.
@@ -766,7 +824,10 @@ def _undiscard_draft(conn, operator_user_id, message_id, kind,
          operator_user_id, message_id, kind,
          DRAFT_VERSION_CAP),
     )
-    return True, cur.rowcount, False
+    evicted = cur.rowcount
+    if evicted:
+        _cap_discarded(conn, operator_user_id, message_id, kind)
+    return True, evicted, False
 
 
 def _clear_draft(conn, operator_user_id, message_id, kind,
