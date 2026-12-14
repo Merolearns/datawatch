@@ -1379,14 +1379,20 @@ async function keyboardRecovery(sessionId) {
         'form[action$="/clone"]');
       if (!form) return { error: "no clone form" };
       const body = new URLSearchParams(new FormData(form));
+      // redirect manual yields an opaque response in the
+      // browser (status 0, no Location), so follow the
+      // redirect and read the final URL instead.
       const post = () => fetch(form.action, {
-        method: "POST", body, redirect: "manual",
+        method: "POST", body,
         headers: { "Content-Type":
           "application/x-www-form-urlencoded" },
-      }).then((res) => ({
-        status: res.status,
-        location: res.headers.get("location") || "",
-      }));
+      }).then((res) => {
+        const url = new URL(res.url);
+        return {
+          status: res.status,
+          location: url.pathname + url.search,
+        };
+      });
       const first = await post();
       const second = await post();
       return { first, second };
