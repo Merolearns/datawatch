@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Beta terms (draft){% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
 {% block content %}
 <h1>Beta terms</h1>
 <p class="note"><strong>Draft.</strong> These beta terms are a
@@ -15,19 +16,35 @@ design intent, not a charge and not a commitment by you or by us.</p>
 
 <h2>Your data</h2>
 <p>Files you upload or send are checked against your contract and
-stored so you can see run history, diffs, and fix lists. Source
-files are purged after 90 days or when retained source passes
-100 MB per account, whichever comes first. You can export your
-account data and delete datasets or your whole account at any
-time from the account page. Deleting your account removes your
-datasets, contracts, runs, and alerts from the active database.
-Do not upload data you are not allowed to share with a
-third-party service; start pilots with low-sensitivity files.</p>
+stored so you can see run history, diffs, and fix lists. Stored
+source files are purged after 90 days, or sooner when retained
+source passes 100 MB per account, oldest first; contracts, run
+summaries, and violation history remain until you delete them.
+You can export your account data as JSON (datasets, contracts
+and versions, run summaries and violations, acknowledgements,
+support messages, and your audit log; stored source files and
+secrets are not included) and delete datasets or your whole
+account at any time from the account page. Deleting your
+account removes your datasets, contracts, runs, alerts, and
+support messages from the active database; rotating backups
+age out on their own schedule and are not edited per account.
+Your files are not used to train models. Do not upload data
+you are not allowed to share with a third-party service; start
+pilots with low-sensitivity or redacted files.</p>
+<p>During a pilot we record operational facts to judge whether
+the pilot is working: delivery counts, whether a fix-list report
+was forwarded, support themes, hand-fixes still needed, and your
+stated price response. We do not publish your name, your firm,
+or your clients' names without your permission.</p>
 
 <h2>Share links</h2>
 <p>A share link shows a run's violation values and row downloads
 to anyone who has the link until it expires or you revoke it.
-Share only with intended recipients.</p>
+Violation values are the actual cell values that broke a rule,
+which can include names, amounts, or account references from
+the file. Preview the run page before sharing, pick the
+shortest expiry that works, and revoke the link when the fix
+is done. Share only with intended recipients.</p>
 
 <h2>If the name changes</h2>
 <p>The product name may change before public launch. If it does,
@@ -51,5 +68,8 @@ unavailable at times. Keep your own copies of important files.</p>
 
 <h2>Support</h2>
 <p>Signed-in users can reach support from the Support page.
-There is no promised response time during the beta.</p>
+There is no promised response time during the beta and no
+reply thread yet; "handled" on your message list means it was
+read and acted on or closed. Include a way to reach you in
+the message if you need an answer back.</p>
 {% endblock %}

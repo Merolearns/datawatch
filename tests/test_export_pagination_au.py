@@ -131,7 +131,7 @@ def test_audit_pagination_and_rollup(db, monkeypatch):
                 "  '2026-01-01T00:00:00+00:00')",
             (owner_id(db),))
     data = store.export_account(db, owner_id(db))
-    assert data["export_schema_version"] == 3
+    assert data["export_schema_version"] == 4
     assert data["export_page_sizes"]["audit_log"] == 2
     assert data["any_truncated"] is True
     summary = {

@@ -63,6 +63,10 @@ def _login_required(view):
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
         if not session.get("user_id"):
+            if request.method == "GET":
+                return redirect(
+                    url_for("login", next=request.full_path.rstrip("?"))
+                )
             return redirect(url_for("login"))
         return view(*args, **kwargs)
 
@@ -102,14 +106,19 @@ def _now():
 @_login_required
 def support():
     error = None
+    status = 200
+    subject = ""
+    body = ""
     sent = request.args.get("sent") == "1"
     if request.method == "POST":
         subject = request.form.get("subject", "").strip()
         body = request.form.get("body", "").strip()
         if not subject or len(subject) > MAX_SUBJECT:
             error = "Give the message a subject of at most 120 characters."
+            status = 400
         elif not body or len(body) > MAX_BODY:
             error = "Write a message of at most 4000 characters."
+            status = 400
         else:
             hour_ago = (_now() - datetime.timedelta(hours=1)).isoformat()
             with _connect(_db()) as conn:
@@ -123,6 +132,7 @@ def support():
                         "You have sent several messages in the last hour."
                         " Please wait before sending another."
                     )
+                    status = 429
                 else:
                     conn.execute(
                         "INSERT INTO support_messages"
@@ -135,20 +145,29 @@ def support():
             if error is None:
                 return redirect(url_for("pilot.support", sent=1))
     with _connect(_db()) as conn:
+        mine_total = conn.execute(
+            "SELECT COUNT(*) FROM support_messages WHERE user_id=?",
+            (session["user_id"],),
+        ).fetchone()[0]
         mine = conn.execute(
             "SELECT subject, created_at, handled_at FROM support_messages"
             " WHERE user_id=? ORDER BY id DESC LIMIT 20",
             (session["user_id"],),
         ).fetchall()
     return render_template(
-        "support.html", error=error, sent=sent, mine=[dict(r) for r in mine]
-    )
+        "support.html", error=error, sent=sent,
+        subject=subject, body=body,
+        mine=[dict(r) for r in mine], mine_total=mine_total,
+    ), status
 
 
 @bp.route("/admin/support")
 @_admin_required
 def admin_support():
     with _connect(_db()) as conn:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM support_messages"
+        ).fetchone()[0]
         rows = conn.execute(
             "SELECT s.id, s.subject, s.body, s.created_at, s.handled_at,"
             " u.username FROM support_messages s"
@@ -156,7 +175,8 @@ def admin_support():
             " ORDER BY s.handled_at IS NOT NULL, s.id DESC LIMIT 100"
         ).fetchall()
     return render_template(
-        "admin_support.html", messages=[dict(r) for r in rows]
+        "admin_support.html", messages=[dict(r) for r in rows],
+        total=total,
     )
 
 
@@ -184,15 +204,22 @@ def beta_terms():
 def pilot_dashboard(db_path):
     """Pilot criteria from measurement data. Truthful zeros when empty."""
     with _connect(db_path) as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS pilot_records ("
-            " id INTEGER PRIMARY KEY, user_id INTEGER, label TEXT,"
-            " stage TEXT, stated_price_cents INTEGER,"
-            " price_response TEXT, paid_amount_cents INTEGER)"
-        )
+        # pilot_records is owned by events.init_schema; never create
+        # a divergent subset schema here.
         pilots = conn.execute(
             "SELECT * FROM pilot_records ORDER BY id"
-        ).fetchall()
+        ).fetchall() if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='pilot_records'"
+        ).fetchone() else []
+        pilot_repeat = conn.execute(
+            "SELECT COUNT(DISTINCT p.user_id) FROM pilot_records p"
+            " JOIN datasets d ON d.user_id = p.user_id"
+            " WHERE d.measurement_repeat_3=1 AND p.user_id IS NOT NULL"
+        ).fetchone()[0] if pilots and conn.execute(
+            "SELECT 1 FROM pragma_table_info('datasets')"
+            " WHERE name='measurement_repeat_3'"
+        ).fetchone() else 0
         repeat_users = conn.execute(
             "SELECT COUNT(DISTINCT user_id) FROM datasets"
             " WHERE measurement_repeat_3=1 AND user_id IS NOT NULL"
@@ -212,6 +239,7 @@ def pilot_dashboard(db_path):
         "pilots": rows,
         "active": sum(1 for r in rows if r.get("stage") != "churned"),
         "repeat_users": repeat_users,
+        "pilot_repeat": pilot_repeat,
         "forwarded": sum(
             1 for r in rows
             if r.get("stage") in ("forwarded", "priced", "paid")

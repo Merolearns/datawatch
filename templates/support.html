@@ -15,15 +15,19 @@ with your account.</p>
 <form method="post" action="{{ url_for('pilot.support') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p><label>Subject
-    <input type="text" name="subject" maxlength="120" required>
+    <input type="text" name="subject" maxlength="120" required value="{{ subject }}">
   </label></p>
   <p><label>Message
-    <textarea name="body" rows="8" maxlength="4000" required></textarea>
+    <textarea name="body" rows="8" maxlength="4000" required>{{ body }}</textarea>
   </label></p>
   <p><button type="submit" class="btn">Send message</button></p>
 </form>
 {% if mine %}
 <h2>Your messages</h2>
+<p class="muted">Showing {{ mine|length }} of {{ mine_total }}.
+"Handled" means the message has been read and acted on or
+closed; there is no reply thread in the beta, so include a
+way to reach you in the message if you need an answer back.</p>
 <ul>
   {% for m in mine %}
   <li>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.handled_at %} - handled{% endif %}</li>

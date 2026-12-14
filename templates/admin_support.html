@@ -3,6 +3,9 @@
 {% block content %}
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
+{% if total > messages|length %}<p class="muted">Showing the
+{{ messages|length }} most recent unhandled-first of {{ total }}
+messages.</p>{% endif %}
 {% for m in messages %}
 <section class="panel">
   <h2>{{ m.subject }}</h2>

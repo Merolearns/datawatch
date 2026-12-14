@@ -44,6 +44,7 @@ EXPORT_MAX_VERSIONS_TOTAL = 2_000
 EXPORT_MAX_ACKS_PER_DATASET = 100
 EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET = 500
 EXPORT_MAX_AUDIT_EVENTS = 1_000
+EXPORT_MAX_SUPPORT_MESSAGES = 500
 EXPORT_MAX_REFILL_SLOTS_PER_DATASET = 500
 # Per-list page sizes for the account export. Every capped list can
 # be paged with its own page parameter (page 1 is the newest page,
@@ -65,6 +66,7 @@ EXPORT_PAGE_SIZES = {
     ),
     "measurement_events": EXPORT_MAX_MEASUREMENT_EVENTS,
     "audit_log": EXPORT_MAX_AUDIT_EVENTS,
+    "support_messages": EXPORT_MAX_SUPPORT_MESSAGES,
 }
 # Orphan refill slots (no acknowledgement rows left for the rule
 # identity) expire after this many days without an update.
@@ -7466,6 +7468,35 @@ def export_account(db_path, user_id, since=None, until=None,
                 or value is None
             }
             audit_log.append(entry)
+        # Support messages are the owner's own words; export them
+        # with the same cap, paging, and range rules as other lists.
+        # The table is created lazily by pilot.py, so a database
+        # that never saw the support page exports an honest zero.
+        sup_clause, sup_params = ranged("created_at")
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='support_messages'"
+        ).fetchone():
+            support_total = conn.execute(
+                "SELECT COUNT(*) FROM support_messages"
+                " WHERE user_id = ?" + sup_clause,
+                (user_id, *sup_params),
+            ).fetchone()[0]
+            support_messages = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT subject, body, created_at, handled_at"
+                    " FROM support_messages WHERE user_id = ?"
+                    + sup_clause
+                    + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                    (user_id, *sup_params,
+                     EXPORT_MAX_SUPPORT_MESSAGES,
+                     offset_of("support_messages")),
+                )
+            ]
+        else:
+            support_total = 0
+            support_messages = []
     # Rollup: every list this file does not fully contain, nested
     # lists included, so completeness can be judged at the top
     # level without walking every dataset. A paged list counts as
@@ -7503,6 +7534,7 @@ def export_account(db_path, user_id, since=None, until=None,
     _rollup("measurement_events", len(measurement_events),
             events_total)
     _rollup("audit_log", len(audit_log), audit_total)
+    _rollup("support_messages", len(support_messages), support_total)
     for dataset in datasets:
         for name in (
             "contract_versions", "runs", "webhook_deliveries",
@@ -7521,7 +7553,7 @@ def export_account(db_path, user_id, since=None, until=None,
     summary_omitted = max(
         0, len(truncation_summary) - summary_cap)
     return {
-        "export_schema_version": 3,
+        "export_schema_version": 4,
         "export_dataset_id": dataset_id,
         "truncation_summary_scope": (
             "Lists inside the datasets and runs included in "
@@ -7560,6 +7592,14 @@ def export_account(db_path, user_id, since=None, until=None,
             }
             if audit_log else None
         ),
+        "support_messages": support_messages,
+        "support_messages_total": support_total,
+        "support_messages_included": len(support_messages),
+        "support_messages_truncated": (
+            support_total > len(support_messages)),
+        **_export_page_meta(
+            "support_messages", page_of("support_messages"),
+            len(support_messages), support_total),
         "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),

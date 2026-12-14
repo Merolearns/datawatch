@@ -21,7 +21,20 @@ run the next four deliveries through it.
 
 ## On the 20-minute call
 
-- Create the account together; set the account source to pilot.
+- Create the account together; set the account source to pilot
+  (`python3 events.py set-source --db <db> --username <name>
+  --source pilot`) and record the pilot
+  (`python3 events.py pilot-upsert --db <db> --label <firm>
+  --user-id <id> --stage activated`).
+- Say what is recorded to judge the pilot: delivery counts,
+  whether a fix-list report was forwarded, support themes,
+  hand-fixes still needed, and the stated price response. No
+  public use of their name or their clients' names without
+  permission.
+- Agree what "working" means across the next four deliveries:
+  same contract catching real breaks, fix list forwarded at
+  least once, hand-fixes shrinking. Agree when to stop and
+  what happens to their data then (export, then delete).
 - Build the first contract from their real file: start from a
   template or inferred contract, review every rule with them,
   save only what they agree the file should follow.
@@ -36,8 +49,9 @@ run the next four deliveries through it.
 
 ## After the call
 
-- Record the pilot (label, stage, stated price) so the pilot
-  dashboard counts it.
+- Update the pilot record (stage, stated price, hand-fixes)
+  with `pilot-upsert` so the pilot dashboard at /admin/pilots
+  counts it; answer support from /admin/support.
 - Watch for delivery two and three on the same contract; that
   repeat bar, one forwarded report, and one stated price are the
   success criteria. Signups alone do not count.

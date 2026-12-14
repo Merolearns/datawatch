@@ -153,3 +153,68 @@ def test_support_secrets_redacted_before_storage(app_client):
         body = conn.execute("SELECT body FROM support_messages").fetchone()[0]
     assert "abcdefghijklmnop1234" not in body
     assert "[redacted]" in body
+
+
+def test_support_status_codes_and_form_preservation(app_client):
+    client, _ = app_client
+    resp = client.get("/support")
+    assert resp.status_code == 302
+    assert "next=" in resp.location
+    register(client)
+    resp = client.post(
+        "/support", data={"subject": "Keep me", "body": "x" * 4001}
+    )
+    assert resp.status_code == 400
+    assert "Keep me" in resp.get_data(as_text=True)
+    for i in range(pilot.MAX_SUPPORT_PER_HOUR):
+        client.post("/support", data={"subject": f"s{i}", "body": "hi"})
+    resp = client.post("/support", data={"subject": "more", "body": "hi"})
+    assert resp.status_code == 429
+
+
+def test_support_messages_in_export_and_deleted_with_account(app_client):
+    client, db = app_client
+    register(client)
+    client.post(
+        "/support",
+        data={"subject": "Export me", "body": "Please include this."},
+    )
+    uid = store.get_user(db, "tester")["id"]
+    data = store.export_account(db, uid)
+    assert data["export_schema_version"] == 4
+    assert data["support_messages_total"] == 1
+    assert data["support_messages_included"] == 1
+    assert data["support_messages_truncated"] is False
+    assert data["support_messages"][0]["subject"] == "Export me"
+    assert store.delete_account(db, uid) is True
+    with sqlite3.connect(db) as conn:
+        left = conn.execute(
+            "SELECT COUNT(*) FROM support_messages"
+        ).fetchone()[0]
+    assert left == 0
+
+
+def test_pilot_repeat_counts_only_pilot_accounts(app_client):
+    client, db = app_client
+    register(client)
+    uid = store.get_user(db, "tester")["id"]
+    with events.connect(db) as conn:
+        events.pilot_upsert(conn, label="Pilot A", stage="activated")
+    dash = pilot.pilot_dashboard(db)
+    assert dash["pilot_repeat"] == 0
+    assert dash["repeat_users"] == 0
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE pilot_records SET user_id=? WHERE label='Pilot A'",
+            (uid,),
+        )
+        conn.execute(
+            "INSERT INTO datasets (user_id, name, contract_json,"
+            " created_at, measurement_repeat_3)"
+            " VALUES (?, 'd', '{}', '2026-12-13', 1)",
+            (uid,),
+        )
+        conn.commit()
+    dash = pilot.pilot_dashboard(db)
+    assert dash["pilot_repeat"] == 1
+    assert dash["repeat_users"] == 1

@@ -138,7 +138,7 @@
 </form>
 
 <h2>Export your data</h2>
-<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, whether it was truncated, and a summary at the top naming every list the file does not fully contain.</p>
+<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, support messages, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, whether it was truncated, and a summary at the top naming every list the file does not fully contain.</p>
 <p><a href="/account/export" class="btn">Download full export (JSON)</a></p>
 <form method="get" action="/account/export">
   <p class="muted small">Or download one date range or one older page of a long list. Dates are UTC, both ends inclusive, and apply to when each run, version, delivery, acknowledgement, or audit event was recorded; every dataset itself is always named in the file so ranged lists keep their context. Page 1 is the newest page; if a list says it has more, download page 2, then 3, until it says no more. Each list pages on its own: runs, audit log, datasets, contract versions, webhook deliveries, acknowledgements, snapshot history, refill slots, and measurement events.</p>
