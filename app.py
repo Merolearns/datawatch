@@ -1762,6 +1762,15 @@ def create_app(db_path=None):
                 "the first dataset stays as it is either way.",
                 409,
             )
+        if create_state == "expired":
+            return _render_dashboard(
+                "This import form was already submitted more "
+                "than seven days ago, so it cannot be reused. "
+                "Nothing was imported. Check your dashboard "
+                "for the dataset it created, or submit the "
+                "import again to create a separate dataset.",
+                409,
+            )
         if create_state == "gone":
             return _render_dashboard(
                 "This import form created a dataset earlier, "
@@ -2333,7 +2342,7 @@ def create_app(db_path=None):
                 create_token=request.form.get("create_token") or None,
                 status=400,
             )
-        if create_state in ("mismatch", "gone"):
+        if create_state in ("mismatch", "gone", "expired"):
             # Edited retry or deleted original: nothing was
             # created or changed. Show the edited values back
             # with a fresh token so creating a separate
@@ -2345,6 +2354,15 @@ def create_app(db_path=None):
                     f"created \u201c{original['name']}\u201d. "
                     "The changes in this retry were not saved. "
                     "Open that dataset from your dashboard, or "
+                    "submit this form again to create a "
+                    "separate dataset with the values below."
+                )
+            elif create_state == "expired":
+                error = (
+                    "This form was already submitted more "
+                    "than seven days ago, so it cannot be "
+                    "reused. Nothing was created. Check your "
+                    "dashboard for the dataset it created, or "
                     "submit this form again to create a "
                     "separate dataset with the values below."
                 )

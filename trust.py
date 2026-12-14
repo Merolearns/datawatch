@@ -345,6 +345,35 @@ def register_routes(
             return render_dataset(owned(dataset_id), str(exc)), 400
         if create_state == "missing" or new_id is None:
             abort(404)
+        source = store.get_dataset(db_path, dataset_id)
+        if create_state in ("mismatch", "gone", "expired") \
+                and (source is None
+                     or source["user_id"] != session["user_id"]):
+            # The source is gone, so there is no dataset page
+            # to re-render; a plain conflict page still says
+            # nothing was created and where to go next.
+            return render_template(
+                "error.html", status=409,
+                title="That clone form cannot be reused",
+                message=(
+                    "This clone form was already submitted, "
+                    "and its source dataset no longer exists, "
+                    "so nothing was cloned or restored. "
+                    "Check your dashboard for the copy it "
+                    "created."),
+                link=("/", "Return to your datasets"),
+                focus_heading=True,
+            ), 409
+        if create_state == "expired":
+            return render_dataset(
+                owned(dataset_id),
+                "This clone form was already submitted more "
+                "than seven days ago, so it cannot be "
+                "reused. Nothing was cloned. Check your "
+                "dashboard for the copy it created, or "
+                "submit the clone again to create a "
+                "separate copy.",
+            ), 409
         if create_state == "mismatch":
             original = store.get_dataset(db_path, new_id)
             return render_dataset(

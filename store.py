@@ -5,6 +5,7 @@ import math
 import statistics
 import logging
 import secrets
+import time
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -773,30 +774,44 @@ def create_dataset(db_path, user_id, name, contract) -> int:
         )
 
 
+CREATE_TOKEN_MAX_AGE = 7 * 24 * 3600
+
+
 def issue_create_token(secret, user_id):
     """Server-issued one-time create token, signed for this
     user, so a token planted in a draft or form by someone
     else can never bind a later submission (token fixation).
     192 bits of randomness; separate from the CSRF token.
     Shared by the builder, contract import, and clone forms.
+    The signed issuance time bounds an unclaimed token to
+    seven days, so a stale cached form is not a live create
+    capability forever.
     """
+    issued = int(time.time())
     raw = secrets.token_urlsafe(24)
     sig = hmac.new(
-        secret.encode(), f"{user_id}:{raw}".encode(),
+        secret.encode(), f"{user_id}:{issued}:{raw}".encode(),
         hashlib.sha256,
     ).hexdigest()[:32]
-    return f"{raw}.{sig}"
+    return f"{issued}.{raw}.{sig}"
 
 
 def valid_create_token(secret, user_id, token):
     """The token itself when its signature checks out for this
-    user, else "" (treated as no token: creates normally with
-    no duplicate protection, never binds)."""
-    raw, dot, sig = (token or "").partition(".")
-    if not dot or not raw or not sig:
+    user and it was issued within seven days, else ""
+    (treated as no token: creates normally with no duplicate
+    protection, never binds)."""
+    parts = (token or "").split(".")
+    if len(parts) != 3:
+        return ""
+    issued, raw, sig = parts
+    if not raw or not sig or not issued.isdigit():
+        return ""
+    if not 0 <= int(time.time()) - int(issued) \
+            <= CREATE_TOKEN_MAX_AGE:
         return ""
     want = hmac.new(
-        secret.encode(), f"{user_id}:{raw}".encode(),
+        secret.encode(), f"{user_id}:{issued}:{raw}".encode(),
         hashlib.sha256,
     ).hexdigest()[:32]
     return token if hmac.compare_digest(sig, want) else ""
@@ -809,14 +824,20 @@ def _create_fingerprint(payload):
 
 
 def _claim_create_token(conn, user_id, token, fingerprint,
-                        kind="builder"):
+                        kind="builder", source_id=None,
+                        result_name=None):
     """Look up a claimed create token inside the caller's
     immediate transaction. Returns (dataset_id, state) with
-    state replay, mismatch, or gone when the token already
-    created a dataset, else None. The seven-day window starts
-    at first successful creation, never slides, and is
-    checked at lookup, not only by prune. Only the token
-    hash and a payload fingerprint are stored."""
+    state replay, mismatch, gone, or expired when the token
+    already created a dataset, else None. The seven-day
+    window starts at first successful creation and never
+    slides; an expired claim is a 409 state, never a silent
+    second create or resurrection. Only the token hash, a
+    payload fingerprint, and (for clones) the source id and
+    resulting name are stored, so a retry after the source
+    was deleted can still be checked for a changed source
+    or name even though the source contract is unknowable.
+    """
     cutoff = (datetime.now(timezone.utc)
               - timedelta(days=7)).isoformat()
     conn.execute(
@@ -826,24 +847,21 @@ def _claim_create_token(conn, user_id, token, fingerprint,
         "fingerprint TEXT, "
         "PRIMARY KEY (user_id, token_hash))"
     )
-    _add_column_if_missing(
-        conn, "builder_create_tokens", "fingerprint", "TEXT")
-    _add_column_if_missing(
-        conn, "builder_create_tokens", "kind", "TEXT")
-    conn.execute(
-        "DELETE FROM builder_create_tokens WHERE created_at <= ?",
-        (cutoff,),
-    )
+    for column, decl in (
+            ("fingerprint", "TEXT"), ("kind", "TEXT"),
+            ("source_id", "INTEGER"), ("result_name", "TEXT")):
+        _add_column_if_missing(
+            conn, "builder_create_tokens", column, decl)
     row = conn.execute(
-        "SELECT dataset_id, fingerprint, kind "
-        "FROM builder_create_tokens "
-        "WHERE user_id = ? AND token_hash = ? "
-        "AND created_at > ?",
-        (user_id, hashlib.sha256(token.encode()).hexdigest(),
-         cutoff),
+        "SELECT dataset_id, fingerprint, kind, created_at, "
+        "source_id, result_name FROM builder_create_tokens "
+        "WHERE user_id = ? AND token_hash = ?",
+        (user_id, hashlib.sha256(token.encode()).hexdigest()),
     ).fetchone()
     if row is None:
         return None
+    if row[3] <= cutoff:
+        return row[0], "expired"
     alive = conn.execute(
         "SELECT 1 FROM datasets WHERE id = ? AND user_id = ?",
         (row[0], user_id),
@@ -853,6 +871,12 @@ def _claim_create_token(conn, user_id, token, fingerprint,
     # Rows predating the kind column are builder claims.
     if (row[2] or "builder") != kind:
         return row[0], "mismatch"
+    if source_id is not None and row[4] is not None \
+            and row[4] != source_id:
+        return row[0], "mismatch"
+    if result_name and row[5] is not None \
+            and row[5] != result_name:
+        return row[0], "mismatch"
     if fingerprint is not None and row[1] is not None \
             and row[1] != fingerprint:
         return row[0], "mismatch"
@@ -860,15 +884,17 @@ def _claim_create_token(conn, user_id, token, fingerprint,
 
 
 def _record_create_token(conn, user_id, token, dataset_id,
-                         fingerprint, kind="builder"):
+                         fingerprint, kind="builder",
+                         source_id=None, result_name=None):
     conn.execute(
         "INSERT INTO builder_create_tokens "
         "(user_id, token_hash, dataset_id, created_at, "
-        "fingerprint, kind) VALUES (?, ?, ?, ?, ?, ?)",
+        "fingerprint, kind, source_id, result_name) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (user_id, hashlib.sha256(token.encode()).hexdigest(),
          dataset_id,
          datetime.now(timezone.utc).isoformat(), fingerprint,
-         kind),
+         kind, source_id, result_name),
     )
 
 
@@ -6852,7 +6878,9 @@ def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
             # fingerprint cannot be recomputed without the
             # source, so an alive clone replays as-is.
             claimed = _claim_create_token(
-                conn, user_id, token, None, "clone")
+                conn, user_id, token, None, "clone",
+                source_id=dataset_id,
+                result_name=(new_name or "").strip() or None)
             if claimed is not None:
                 return claimed
             return None, "missing"
@@ -6862,7 +6890,8 @@ def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
             "name": name, "contract": contract,
         })
         claimed = _claim_create_token(
-            conn, user_id, token, fingerprint, "clone")
+            conn, user_id, token, fingerprint, "clone",
+            source_id=dataset_id, result_name=name)
         if claimed is not None:
             return claimed
         new_id = _insert_dataset(
@@ -6877,7 +6906,8 @@ def clone_dataset_once(db_path, dataset_id, user_id, new_name, token):
             source_dataset_id=dataset_id,
         )
         _record_create_token(
-            conn, user_id, token, new_id, fingerprint, "clone")
+            conn, user_id, token, new_id, fingerprint, "clone",
+            source_id=dataset_id, result_name=name)
         return new_id, "created"
 
 
@@ -7011,6 +7041,8 @@ def _init_recurring(conn):
             created_at TEXT NOT NULL,
             fingerprint TEXT,
             kind TEXT,
+            source_id INTEGER,
+            result_name TEXT,
             PRIMARY KEY (user_id, token_hash)
         );
 
