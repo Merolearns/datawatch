@@ -82,6 +82,9 @@ def test_discarded_grouped_one_disclosure_per_kind(app_client):
     assert len(labels) == 3
     assert len(set(labels)) == 3
     assert page.count("Undo discard</button>") == 3
+    assert "for\n  the conversation" in page or \
+        "the conversation" in page
+    assert 'data-conversation="' in page
 
 
 def test_grouped_undiscard_restores_picked_version(app_client):
@@ -105,8 +108,9 @@ def test_grouped_undiscard_restores_picked_version(app_client):
 def test_cross_form_carry_sync_pinned():
     js = (ROOT / "static" / "app.js").read_text()
     assert "Cross-form sync (track BW)" in js
-    assert "'[data-current-body=\"' + kind + '\"], '" in js
-    assert "others[i] !== carry" in js
+    assert "conversationCarries(carry, kind)" in js
+    assert "data-conversation" in js
+    assert "An intentional clear wins" in js
 
 
 def test_stale_paste_harness_step_pinned():
