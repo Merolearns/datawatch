@@ -2286,9 +2286,11 @@ def create_app(db_path=None):
                 example_slug=example_slug,
                 status=400,
             )
+        session["builder_saved_draft"] = (
+            "datawatch-builder-draft:"
+            + session["username"] + ":/datasets/new")
         return redirect(
-            url_for("dataset_detail", dataset_id=dataset_id)
-            + "?builder_saved=1")
+            url_for("dataset_detail", dataset_id=dataset_id))
 
     def _render_dataset(dataset, error=None, alert_prefill=None,
                         notice=None):

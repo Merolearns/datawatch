@@ -136,7 +136,7 @@ def test_stale_csrf_gets_focused_expired_form_page(app):
     # Draft survives the rejected submit: clearing happens
     # only on the success marker, never on submit click.
     draft_js = open("static/builder-draft.js").read()
-    assert "datawatch-builder-pending" in draft_js
+    assert "builder_saved" not in draft_js
     assert "localStorage.removeItem(KEY)" in draft_js  # discard/expiry
     submit_block = draft_js.split('addEventListener("submit"')[1]
     assert "localStorage.removeItem" not in \
@@ -214,34 +214,51 @@ def test_driver_wires_bc_scripts():
         assert marker in harness, marker
 
 
-def test_builder_save_redirect_carries_saved_marker(app):
-    """Draft cleanup key: create and edit success redirects
-    carry builder_saved=1, which app.js uses to delete the
-    pending draft. Without it the draft would linger after
-    a successful save; with clearing on submit instead, a
-    rejected submit would destroy it."""
+def test_builder_save_flash_clears_draft_once(app):
+    """Draft cleanup: a successful create or edit leaves a
+    one-time server flash naming the draft key, rendered
+    on the next page for app.js to delete. Server-side, so
+    no crafted link can trigger it. Without it the draft
+    would linger after a save; with clearing on submit
+    instead, a rejected submit would destroy it."""
     app.config["WTF_CSRF_ENABLED"] = False
     client = app.test_client()
     assert client.post("/register", data={
         "username": "bc-saver", "password": PASSWORD,
     }).status_code == 302
     response = client.post("/datasets/new", data={
-        "dataset_name": "Saved marker",
+        "dataset_name": "Saved flash",
         "col_name": ["order_id"], "col_type": ["integer"],
         "col_required": ["1"],
     })
     assert response.status_code == 302
     location = response.headers["Location"]
-    assert location.endswith("?builder_saved=1"), location
-    dataset_id = location.split("/datasets/")[1].split("?")[0]
+    assert "builder_saved" not in location, location
+    dataset_id = location.rstrip("/").split("/")[-1]
+    page = client.get(location)
+    assert page.status_code == 200
+    assert ('data-builder-saved="datawatch-builder-draft:'
+            'bc-saver:/datasets/new"') in \
+        page.get_data(as_text=True)
+    # One-time: the next page no longer carries it.
+    page = client.get(location)
+    assert "data-builder-saved" not in \
+        page.get_data(as_text=True)
     response = client.post(
         f"/datasets/{dataset_id}/edit", data={
-            "dataset_name": "Saved marker",
+            "dataset_name": "Saved flash",
             "col_name": ["order_id"], "col_type": ["integer"],
             "col_required": ["1"], "action": "save",
         })
     assert response.status_code == 302
-    assert "builder_saved=1" in response.headers["Location"]
+    page = client.get(response.headers["Location"])
+    assert (f'data-builder-saved="datawatch-builder-draft:'
+            f'bc-saver:/datasets/{dataset_id}/edit"') in \
+        page.get_data(as_text=True)
     app_js = open("static/app.js").read()
-    assert 'params.get("builder_saved") === "1"' in app_js
-    assert "datawatch-builder-pending" in app_js
+    assert "data-builder-saved" in app_js
+    assert "builder_saved" not in app_js
+    # Another tab clearing the draft stops autosave here.
+    draft_js = open("static/builder-draft.js").read()
+    assert "clearedElsewhere" in draft_js
+    assert 'addEventListener("storage"' in draft_js

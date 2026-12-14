@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}">
   <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
-<body>
+<body{% if session.builder_saved_draft %} data-builder-saved="{{ session.pop('builder_saved_draft') }}"{% endif %}>
   <a class="skip-link" href="#main">Skip to content</a>
   <span class="print-date sr-only" aria-hidden="true">{{ print_date }}</span>
   <header class="topbar">

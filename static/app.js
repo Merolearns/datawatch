@@ -19,27 +19,17 @@
       heading.focus();
     }
   }
-  // Builder draft cleanup: the save success redirect
-  // carries builder_saved=1. Only then is the pending
-  // draft deleted; a rejected submit (stale form token)
-  // keeps it for restore. Strip the marker so a reload or
-  // shared link does not repeat the cleanup.
+  // Builder draft cleanup: a successful builder save
+  // leaves a one-time server flash naming the draft key,
+  // rendered on the next page. Only then is the draft
+  // deleted; a rejected submit (stale form token) keeps
+  // it for restore. Server-side, so no crafted link can
+  // trigger the deletion.
   try {
-    var params = new URLSearchParams(window.location.search);
-    if (params.get("builder_saved") === "1" &&
-        window.localStorage && window.sessionStorage) {
-      var pending = window.sessionStorage.getItem(
-        "datawatch-builder-pending");
-      if (pending) {
-        window.localStorage.removeItem(pending);
-        window.sessionStorage.removeItem(
-          "datawatch-builder-pending");
-      }
-      params.delete("builder_saved");
-      var query = params.toString();
-      window.history.replaceState(null, "",
-        window.location.pathname +
-        (query ? "?" + query : "") + window.location.hash);
+    var savedDraft = document.body &&
+      document.body.getAttribute("data-builder-saved");
+    if (savedDraft && window.localStorage) {
+      window.localStorage.removeItem(savedDraft);
     }
   } catch (err) { /* ignore */ }
   // Busy feedback: the clicked submit button dims and shows a

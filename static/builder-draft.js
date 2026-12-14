@@ -4,8 +4,9 @@
 // The draft lives only in this browser (localStorage), keyed by the
 // builder path, so /datasets/new and each dataset edit keep separate
 // drafts. It is cleared only after the server accepts a
-// save (the success redirect carries a marker app.js acts
-// on), never on the submit click itself: a rejected submit
+// save (a one-time server flash names the draft key on
+// the next page), never on the submit click itself: a
+// rejected submit
 // (stale form token, validation) must not destroy the only
 // copy of the typed work. Nothing is
 // sent to the server until the owner saves. On return, a banner
@@ -20,6 +21,7 @@
     (form.getAttribute("data-draft-user") || "anon") + ":" +
     window.location.pathname;
   var submitting = false;
+  var clearedElsewhere = false;
 
   function fields() {
     return Array.prototype.filter.call(
@@ -52,6 +54,7 @@
 
   var saveTimer = null;
   function queueSave() {
+    if (clearedElsewhere) { return; }
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(function () {
       try {
@@ -72,15 +75,21 @@
 
   form.addEventListener("input", queueSave);
   form.addEventListener("change", queueSave);
+  // Another tab logging out, saving, or discarding removes
+  // the draft. Stop autosaving here so this tab does not
+  // resurrect a draft the user just cleared.
+  window.addEventListener("storage", function (event) {
+    if (event.key === KEY && event.newValue === null) {
+      clearedElsewhere = true;
+      window.clearTimeout(saveTimer);
+    }
+  });
   form.addEventListener("submit", function () {
+    // Keep the draft: the server deletes it via a one-time
+    // flash after a successful save. A rejected submit
+    // (stale form token, validation) must not destroy the
+    // only copy of the typed work.
     submitting = true;
-    // Remember which draft this submit belongs to. app.js
-    // deletes it only when the success redirect marker
-    // arrives; a rejected submit keeps the draft.
-    try {
-      window.sessionStorage.setItem(
-        "datawatch-builder-pending", KEY);
-    } catch (err) { /* ignore */ }
   });
 
   window.addEventListener("beforeunload", function (event) {

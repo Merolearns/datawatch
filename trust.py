@@ -293,11 +293,12 @@ def register_routes(
         if result is None:
             abort(404)
         _new_no, changed = result
+        session["builder_saved_draft"] = (
+            "datawatch-builder-draft:" + session["username"]
+            + f":/datasets/{dataset_id}/edit")
         target = url_for("dataset_detail", dataset_id=dataset_id)
         if not changed:
-            target += "?notice=unchanged&builder_saved=1"
-        else:
-            target += "?builder_saved=1"
+            target += "?notice=unchanged"
         return redirect(target)
 
     @app.route("/datasets/<int:dataset_id>/versions/<int:version_no>")
