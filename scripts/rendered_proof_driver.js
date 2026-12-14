@@ -332,8 +332,18 @@ async function tabTraversal(sessionId, maxTabs) {
       type: "keyUp", key: "Tab", code: "Tab",
       windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9,
     }, sessionId);
-    await sleep(15);
-    const state = await evaluate(sessionId, FOCUS_STATE_JS);
+    // Wait for focus to actually move: on a loaded runner a
+    // fixed 15ms read can return the previous stop, which the
+    // cycle check below would mistake for a completed walk.
+    let state = null;
+    for (let w = 0; w < 50; w++) {
+      await sleep(15);
+      state = await evaluate(sessionId, FOCUS_STATE_JS);
+      if (!state) break;
+      if (state.proofId === null || !seen.has(state.proofId)) break;
+      if (stops.length && state.element !==
+          stops[stops.length - 1].element) break;
+    }
     if (!state) break;
     // Focus wrapped back to an element already visited: the
     // traversal is complete. Proof ids make this exact even
