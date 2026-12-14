@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: the daily previous-secret "
+            "overdue alert can be snoozed from the admin "
+            "ops page, an erroneously old rotation date "
+            "can be corrected there within the first-"
+            "sighting bound, and alternating previous "
+            "secrets share one combined daily alert.",
             "Operator safety: a previous secret left "
             "configured past its rotation window can now "
             "send one plain alert a day to an operator "

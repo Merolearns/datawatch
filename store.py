@@ -994,6 +994,22 @@ def _ensure_sighting_tables(conn):
         "alert_date TEXT NOT NULL, "
         "sent INTEGER NOT NULL DEFAULT 0, "
         "PRIMARY KEY (secret_hash, alert_date))")
+    # Track BT: alert snoozes and rotation-date
+    # corrections, keyed by secret hash like sightings.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "previous_secret_alert_snoozes ("
+        "secret_hash TEXT PRIMARY KEY, "
+        "key_id TEXT, snoozed_until TEXT NOT NULL, "
+        "created_at TEXT NOT NULL)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "previous_secret_since_corrections ("
+        "secret_hash TEXT PRIMARY KEY, "
+        "key_id TEXT, corrected_since TEXT NOT NULL, "
+        "reason TEXT NOT NULL, "
+        "actor_user_id INTEGER, "
+        "created_at TEXT NOT NULL)")
     columns = [row[1] for row in conn.execute(
         "PRAGMA table_info(previous_secret_alerts)")]
     if "sent" not in columns:
@@ -1139,6 +1155,245 @@ def mark_previous_secret_alert_sent(
              alert_date))
 
 
+PREVIOUS_SECRET_ALERT_SNOOZE_DAYS = (1, 3, 7)
+
+
+def _ensure_audit_table(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS audit_log ("
+        "id INTEGER PRIMARY KEY, "
+        "actor_user_id INTEGER, "
+        "workspace_id INTEGER, "
+        "dataset_id INTEGER, "
+        "event_type TEXT NOT NULL, "
+        "summary TEXT NOT NULL, "
+        "metadata_json TEXT NOT NULL, "
+        "created_at TEXT NOT NULL)")
+
+
+def snooze_previous_secret_alert(
+        db_path, previous_secret, previous_key_id=None,
+        days=1, actor_user_id=None, now=None):
+    """Snooze the daily overdue alert for this previous
+    secret (track BT). Returns the last snoozed date
+    (YYYY-MM-DD), or "" for an invalid request. The
+    fourteen-day cutoff is unaffected: snoozing silences
+    the reminder, never the retirement. Audited with the
+    day count only, never the secret value."""
+    if not previous_secret or days not in \
+            PREVIOUS_SECRET_ALERT_SNOOZE_DAYS:
+        return ""
+    moment = now or datetime.now(timezone.utc)
+    until = (moment.date() + timedelta(days=days - 1)
+             ).isoformat()
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        _ensure_audit_table(conn)
+        conn.execute(
+            "INSERT INTO previous_secret_alert_snoozes "
+            "(secret_hash, key_id, snoozed_until, "
+            "created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(secret_hash) DO UPDATE SET "
+            "key_id = excluded.key_id, "
+            "snoozed_until = excluded.snoozed_until, "
+            "created_at = excluded.created_at",
+            (_previous_secret_hash(previous_secret),
+             previous_key_id or "", until, _utc_now()))
+        _audit(
+            conn, "previous_secret_alert_snoozed",
+            "Overdue previous-secret alert snoozed",
+            actor_user_id=actor_user_id, days=days)
+    return until
+
+
+def previous_secret_alert_snoozed_until(
+        db_path, previous_secret, now=None):
+    """Last snoozed date when the overdue alert is
+    currently snoozed for this secret, else "". A snooze
+    covering today suppresses today's alert; the alert
+    resumes the day after snoozed_until."""
+    if not previous_secret:
+        return ""
+    return _snoozed_until_for_hash(
+        db_path, _previous_secret_hash(previous_secret),
+        now=now)
+
+
+def _snoozed_until_for_hash(db_path, digest, now=None):
+    moment = now or datetime.now(timezone.utc)
+    try:
+        with _connect(db_path) as conn:
+            _ensure_sighting_tables(conn)
+            row = conn.execute(
+                "SELECT snoozed_until FROM "
+                "previous_secret_alert_snoozes "
+                "WHERE secret_hash = ?",
+                (digest,)).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    return row[0] if row[0] >= \
+        moment.date().isoformat() else ""
+
+
+def correct_previous_secret_since(
+        db_path, previous_secret, previous_key_id=None,
+        corrected_since="", reason="",
+        actor_user_id=None, now=None):
+    """Record a corrected rotation date (track BT), for
+    an erroneously old DATAWATCH_SECRET_PREVIOUS_SINCE.
+    Returns (True, "") or (False, plain error). The
+    earliest-credible rule still binds: the corrected
+    date may not be later than the first sighting, so a
+    correction can repair a date recorded too old but
+    can never extend the window past fourteen days from
+    first sighting. A reason is required and audited;
+    the secret value is never stored."""
+    if not previous_secret:
+        return False, "No previous secret is configured."
+    corrected = (corrected_since or "").strip()
+    parsed = parse_previous_since(corrected)
+    if parsed is None:
+        return False, (
+            "The corrected date is not a YYYY-MM-DD date.")
+    moment = now or datetime.now(timezone.utc)
+    if (moment.date() - parsed.date()).days < -1:
+        return False, (
+            "The corrected date is in the future, so the "
+            "previous secret age cannot be judged from it.")
+    reason = " ".join((reason or "").split())[:200]
+    if not reason:
+        return False, (
+            "A short reason is required, so the correction "
+            "can be audited later.")
+    first_seen = record_previous_secret_sighting(
+        db_path, previous_secret, previous_key_id, now=now)
+    if first_seen and corrected > first_seen:
+        return False, (
+            "The corrected date is later than the first "
+            f"sighting ({first_seen}). The earliest "
+            "credible date wins, so a correction cannot "
+            "extend the window past fourteen days from "
+            "first sighting; nothing was saved.")
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        _ensure_audit_table(conn)
+        conn.execute(
+            "INSERT INTO "
+            "previous_secret_since_corrections "
+            "(secret_hash, key_id, corrected_since, "
+            "reason, actor_user_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(secret_hash) DO UPDATE SET "
+            "key_id = excluded.key_id, "
+            "corrected_since = excluded.corrected_since, "
+            "reason = excluded.reason, "
+            "actor_user_id = excluded.actor_user_id, "
+            "created_at = excluded.created_at",
+            (_previous_secret_hash(previous_secret),
+             previous_key_id or "", corrected, reason,
+             actor_user_id, _utc_now()))
+        _audit(
+            conn, "previous_secret_since_corrected",
+            "Previous-secret rotation date corrected",
+            actor_user_id=actor_user_id,
+            reason_given=True)
+    return True, ""
+
+
+def corrected_previous_secret_since(db_path,
+                                    previous_secret):
+    """Admin-corrected rotation date for this secret, or
+    "". When present it replaces the environment date
+    for age, alert, and live-cutoff judging; the first
+    sighting still caps the window."""
+    if not previous_secret:
+        return ""
+    try:
+        with _connect(db_path) as conn:
+            _ensure_sighting_tables(conn)
+            row = conn.execute(
+                "SELECT corrected_since FROM "
+                "previous_secret_since_corrections "
+                "WHERE secret_hash = ?",
+                (_previous_secret_hash(previous_secret),)
+            ).fetchone()
+    except Exception:
+        return ""
+    return row[0] if row else ""
+
+
+def recent_overdue_previous_secrets(db_path, now=None,
+                                    within_days=3):
+    """Sighted previous secrets configured recently and
+    past the seven-day window (track BT combined alert):
+    alternating previous secrets each used to alert on
+    their own day. Returns dicts with hash, key id,
+    first_seen, and age from first sighting. Hashes and
+    labels only, never values."""
+    moment = now or datetime.now(timezone.utc)
+    recent = (moment.date() - timedelta(
+        days=within_days)).isoformat()
+    out = []
+    try:
+        with _connect(db_path) as conn:
+            _ensure_sighting_tables(conn)
+            rows = conn.execute(
+                "SELECT secret_hash, key_id, first_seen, "
+                "last_seen FROM "
+                "previous_secret_sightings "
+                "WHERE COALESCE(NULLIF(last_seen, ''), "
+                "first_seen) >= ?", (recent,)).fetchall()
+    except Exception:
+        return out
+    for digest, key_id, first_seen, last_seen in rows:
+        age = previous_secret_age_days(
+            first_seen, now=moment)
+        if age is not None and \
+                age > PREVIOUS_SECRET_WARN_DAYS:
+            out.append({
+                "secret_hash": digest,
+                "key_id": key_id or "",
+                "first_seen": first_seen,
+                "age_days": age,
+            })
+    return out
+
+
+def claim_combined_previous_secret_alert(db_path,
+                                         alert_date):
+    """True when today's combined overdue alert still
+    needs sending (track BT): one claim per day across
+    all previous secrets, pending until marked sent, so
+    alternating secrets share one daily alert."""
+    digest = _previous_secret_hash(
+        "combined-previous-secret-alert")
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "INSERT OR IGNORE INTO previous_secret_alerts "
+            "(secret_hash, alert_date, sent) "
+            "VALUES (?, ?, 0)", (digest, alert_date))
+        row = conn.execute(
+            "SELECT sent FROM previous_secret_alerts "
+            "WHERE secret_hash = ? AND alert_date = ?",
+            (digest, alert_date)).fetchone()
+    return bool(row) and not row[0]
+
+
+def mark_combined_previous_secret_alert_sent(
+        db_path, alert_date):
+    digest = _previous_secret_hash(
+        "combined-previous-secret-alert")
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "UPDATE previous_secret_alerts SET sent = 1 "
+            "WHERE secret_hash = ? AND alert_date = ?",
+            (digest, alert_date))
+
+
 # One plain log line per day when the live cutoff stops the
 # previous secret verifying, keyed by database and secret
 # hash so repeated form posts do not flood the log.
@@ -1159,6 +1414,10 @@ def previous_secret_for_verification(
     while current-key verification is untouched."""
     if not previous_secret:
         return ""
+    corrected = corrected_previous_secret_since(
+        db_path, previous_secret)
+    if corrected:
+        since_text = corrected
     first_seen = ""
     try:
         # Always consult the sighting, even with a recorded

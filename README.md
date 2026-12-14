@@ -521,6 +521,14 @@ remove-by date, and whether it still verifies, never secret
 values. If `DATAWATCH_OPS_WEBHOOK_URL` is set, one plain alert a
 day goes there once the previous secret passes seven days, including
 after the cutoff stops it verifying, with the key id and age only.
+Alternating previous secrets share that one daily alert, which names
+every overdue key id. The alert can be snoozed for 1, 3, or 7 days
+from `/admin/ops`; snoozing silences the reminder, never the
+fourteen-day cutoff. If the recorded rotation date was erroneously
+old, `/admin/ops` also records a corrected date with a reason; the
+corrected date cannot be later than the first sighting, so it cannot
+extend the window, and the environment variable should still be fixed
+to match.
 First-sighting records are purged ninety days after a secret was
 last configured, so restoring an old secret cannot reset its age
 clock; never resurrect an old secret as the previous pair. An override with no expiry escalates on the ops
@@ -825,7 +833,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1612 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1617 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

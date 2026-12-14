@@ -27,7 +27,7 @@ from flask import (
     session,
     url_for,
 )
-from flask_wtf.csrf import CSRFProtect
+from flask_wtf.csrf import CSRFProtect, generate_csrf
 
 import auth
 import charts
@@ -1401,8 +1401,13 @@ def _measurement_hooks(app):
                              store.DEFAULT_KEY_ID),
         ]
         if app.config.get("SECRET_KEY_PREVIOUS"):
-            since = app.config.get(
+            env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")
+            corrected_since = \
+                store.corrected_previous_secret_since(
+                    app.config["DB_PATH"],
+                    app.config["SECRET_KEY_PREVIOUS"])
+            since = corrected_since or env_since
             age = store.previous_secret_age_days(since)
             lines.append(
                 "Previous key id: "
@@ -1411,7 +1416,10 @@ def _measurement_hooks(app):
                     store.DEFAULT_PREVIOUS_KEY_ID))
             lines.append(
                 "Previous secret since: "
-                + (since or "not recorded"))
+                + (since or "not recorded")
+                + (f" (corrected from {env_since}; fix "
+                   "DATAWATCH_SECRET_PREVIOUS_SINCE to "
+                   "match)" if corrected_since else ""))
             lines.append(
                 "Previous secret age: "
                 + (f"{age} days" if age is not None
@@ -1593,6 +1601,16 @@ def _measurement_hooks(app):
                    "DATAWATCH_OPS_WEBHOOK_URL to get one "
                    "plain alert a day once the previous "
                    "secret passes seven days"))
+            snoozed_until = store\
+                .previous_secret_alert_snoozed_until(
+                    app.config["DB_PATH"],
+                    app.config["SECRET_KEY_PREVIOUS"])
+            lines.append(
+                "Overdue alert snooze: "
+                + (f"snoozed through {snoozed_until} UTC; "
+                   "the alert resumes the next day. The "
+                   "fourteen-day cutoff is unaffected."
+                   if snoozed_until else "not snoozed"))
             lines.append(
                 "Cleanup removes DATAWATCH_SECRET_"
                 "PREVIOUS, DATAWATCH_SECRET_PREVIOUS_"
@@ -1615,14 +1633,102 @@ def _measurement_hooks(app):
                     "override is set without a previous "
                     "secret. Remove it so the next "
                     "rotation does not inherit it.")
+        forms = ""
+        if app.config.get("SECRET_KEY_PREVIOUS"):
+            token = escape(generate_csrf())
+            forms = (
+                '<form method="post" '
+                'action="/admin/ops/snooze">'
+                f'<input type="hidden" name="csrf_token" '
+                f'value="{token}">'
+                "<p>Snooze the daily overdue alert for "
+                '<label><input type="radio" name="days" '
+                'value="1" checked> 1 day</label> '
+                '<label><input type="radio" name="days" '
+                'value="3"> 3 days</label> '
+                '<label><input type="radio" name="days" '
+                'value="7"> 7 days</label> '
+                '<button type="submit">Snooze alert'
+                "</button></p></form>"
+                '<form method="post" '
+                'action="/admin/ops/correct-since">'
+                f'<input type="hidden" name="csrf_token" '
+                f'value="{token}">'
+                "<p>Correct the rotation date if "
+                "DATAWATCH_SECRET_PREVIOUS_SINCE was "
+                "recorded too old. The corrected date "
+                "cannot be later than the first sighting."
+                "</p>"
+                '<p><label>Corrected date '
+                '<input type="date" name="corrected_since" '
+                "required></label> "
+                "<label>Reason "
+                '<input type="text" name="reason" '
+                'maxlength="200" required></label> '
+                '<button type="submit">Save correction'
+                "</button></p></form>")
         response = Response(
             "<!doctype html><title>Ops</title><pre>"
             + str(escape("\n".join(lines)))
-            + "</pre>",
+            + "</pre>" + forms,
             mimetype="text/html",
         )
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    def _ops_admin():
+        user = store.get_user_by_id(
+            app.config["DB_PATH"], session.get("user_id"))
+        if not user or not user["is_admin"]:
+            abort(404)
+        return user
+
+    @app.route("/admin/ops/snooze", methods=["POST"])
+    def ops_snooze():
+        user = _ops_admin()
+        if not app.config.get("SECRET_KEY_PREVIOUS"):
+            abort(404)
+        try:
+            days = int(request.form.get("days", ""))
+        except ValueError:
+            days = 0
+        until = store.snooze_previous_secret_alert(
+            app.config["DB_PATH"],
+            app.config["SECRET_KEY_PREVIOUS"],
+            app.config.get(
+                "SECRET_KEY_PREVIOUS_ID",
+                store.DEFAULT_PREVIOUS_KEY_ID),
+            days=days, actor_user_id=user["id"])
+        if not until:
+            abort(400)
+        return redirect("/admin/ops")
+
+    @app.route("/admin/ops/correct-since",
+               methods=["POST"])
+    def ops_correct_since():
+        user = _ops_admin()
+        if not app.config.get("SECRET_KEY_PREVIOUS"):
+            abort(404)
+        ok, error = store.correct_previous_secret_since(
+            app.config["DB_PATH"],
+            app.config["SECRET_KEY_PREVIOUS"],
+            app.config.get(
+                "SECRET_KEY_PREVIOUS_ID",
+                store.DEFAULT_PREVIOUS_KEY_ID),
+            corrected_since=request.form.get(
+                "corrected_since", ""),
+            reason=request.form.get("reason", ""),
+            actor_user_id=user["id"])
+        if not ok:
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                + str(escape(error))
+                + '</pre><p><a href="/admin/ops">Back to '
+                "the ops page</a></p>",
+                mimetype="text/html", status=400)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return redirect("/admin/ops")
 
     return safe_emit
 

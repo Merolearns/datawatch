@@ -1569,14 +1569,17 @@ def purge_previous_secret_sightings(
 
 def evaluate_previous_secret_alert(
         db_path, now=None, environ=None):
-    """One overdue alert per day to the ops webhook (track
-    BR). Fires when the previous secret passes the
-    seven-day rotation window, including when the
-    fourteen-day cutoff has stopped it verifying. Plain
-    wording, key id and age only, never secret values.
-    No DATAWATCH_OPS_WEBHOOK_URL means no alert and no
-    claim, so configuring one later still alerts that
-    day. Returns the delivery result or None."""
+    """One combined overdue alert per day to the ops
+    webhook (tracks BR, BT). Fires when a previous
+    secret passes the seven-day rotation window,
+    including when the fourteen-day cutoff has stopped
+    it verifying. Alternating previous secrets share
+    one daily alert naming every overdue key id, and a
+    snoozed secret is left out until its snooze ends.
+    Plain wording, key ids and ages only, never secret
+    values. No DATAWATCH_OPS_WEBHOOK_URL means no alert
+    and no claim, so configuring one later still alerts
+    that day. Returns the delivery result or None."""
     env = os.environ if environ is None else environ
     previous = env.get("DATAWATCH_SECRET_PREVIOUS", "")
     url = env.get("DATAWATCH_OPS_WEBHOOK_URL", "")
@@ -1584,7 +1587,9 @@ def evaluate_previous_secret_alert(
         return None
     moment = now or datetime.datetime.now(
         datetime.timezone.utc)
-    since = env.get("DATAWATCH_SECRET_PREVIOUS_SINCE", "")
+    since = store.corrected_previous_secret_since(
+        db_path, previous) or env.get(
+        "DATAWATCH_SECRET_PREVIOUS_SINCE", "")
     override = env.get(
         "DATAWATCH_SECRET_PREVIOUS_OVERRIDE", "") == "1"
     override_until = env.get(
@@ -1606,9 +1611,30 @@ def evaluate_previous_secret_alert(
     age = max(ages)
     if age <= store.PREVIOUS_SECRET_WARN_DAYS:
         return None
-    if not store.claim_previous_secret_alert(
-            db_path, previous,
-            moment.date().isoformat()):
+    current_hash = store._previous_secret_hash(previous)
+    candidates = []
+    if not store._snoozed_until_for_hash(
+            db_path, current_hash, now=moment):
+        candidates.append({
+            "secret_hash": current_hash,
+            "key_id": key_id, "age_days": age,
+            "current": True})
+    for other in store.recent_overdue_previous_secrets(
+            db_path, now=moment):
+        if other["secret_hash"] == current_hash:
+            continue
+        if store._snoozed_until_for_hash(
+                db_path, other["secret_hash"], now=moment):
+            continue
+        other = dict(other)
+        other["current"] = False
+        candidates.append(other)
+    if not candidates:
+        # Every overdue secret is snoozed; burn no claim,
+        # so the alert resumes the day the snooze ends.
+        return None
+    if not store.claim_combined_previous_secret_alert(
+            db_path, moment.date().isoformat()):
         return None
     verifying = store.previous_secret_verification_allowed(
         previous, since, override, override_until,
@@ -1644,12 +1670,23 @@ def evaluate_previous_secret_alert(
             "It has stopped verifying form tokens past "
             "the fourteen-day limit, so removing it now "
             "breaks nothing that still works.")
+    named = ", ".join(
+        f"{_slack_text(c['key_id'] or 'previous')} "
+        f"({c['age_days']} days)"
+        for c in candidates)
+    if len(candidates) > 1:
+        intro = (
+            "DataWatch operator alert: previous secrets "
+            f"{named} are past the seven-day rotation "
+            f"window. For the configured one: {state} ")
+    else:
+        intro = (
+            f"DataWatch operator alert: the previous "
+            f"secret (key id {_slack_text(key_id)}) has "
+            f"been configured for {age} days, past the "
+            f"seven-day rotation window. {state} ")
     message = (
-        f"DataWatch operator alert: the previous secret "
-        f"(key id {_slack_text(key_id)}) has been "
-        f"configured for "
-        f"{age} days, past the seven-day rotation "
-        f"window. {state} Remove "
+        intro + "Remove "
         "DATAWATCH_SECRET_PREVIOUS, "
         "DATAWATCH_SECRET_PREVIOUS_KEY_ID, "
         "DATAWATCH_SECRET_PREVIOUS_SINCE, and any "
@@ -1667,21 +1704,23 @@ def evaluate_previous_secret_alert(
         # response can be deduplicated by the receiver.
         "event_id": (
             "previous-secret-overdue-"
-            + moment.date().isoformat() + "-" + key_id),
+            + moment.date().isoformat() + "-"
+            + "-".join(c["key_id"] or "previous"
+                       for c in candidates)),
         "key_id": key_id,
+        "key_ids": [c["key_id"] for c in candidates],
         "age_days": age,
         "verifying": verifying,
         "created_at": store._utc_now(),
     }
     result = _deliver_webhook(url, payload)
     if result["ok"]:
-        store.mark_previous_secret_alert_sent(
-            db_path, previous, moment.date().isoformat())
+        store.mark_combined_previous_secret_alert_sent(
+            db_path, moment.date().isoformat())
     logger.warning(
         "event=previous_secret_overdue_alert age_days=%s "
         "verifying=%s ok=%s", age, verifying, result["ok"])
     return result
-
 
 def start_scheduler(db_path, interval_seconds=60):
     """Start a daemon thread that runs due checks forever. Never raises."""
