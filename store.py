@@ -1010,6 +1010,17 @@ def _ensure_sighting_tables(conn):
         "reason TEXT NOT NULL, "
         "actor_user_id INTEGER, "
         "created_at TEXT NOT NULL)")
+    # Track BX: step-up re-auth failures persist in
+    # the database so a restart cannot reset the limit.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "ops_reauth_failures ("
+        "user_id INTEGER NOT NULL, "
+        "failed_at REAL NOT NULL)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS "
+        "ops_reauth_failures_user_time "
+        "ON ops_reauth_failures (user_id, failed_at)")
     columns = [row[1] for row in conn.execute(
         "PRAGMA table_info(previous_secret_alerts)")]
     if "sent" not in columns:
@@ -1256,6 +1267,18 @@ def snooze_previous_secret_alert(
     return until
 
 
+def void_previous_secret_alert_snooze(db_path, digest):
+    """Delete a snooze row by secret hash (track BX
+    review): a snooze ignored because the override
+    expired must not silently reactivate if the
+    override is renewed later."""
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM previous_secret_alert_snoozes "
+            "WHERE secret_hash = ?", (digest,))
+
+
 def previous_secret_alert_snoozed_until(
         db_path, previous_secret, now=None):
     """Last snoozed date when the overdue alert is
@@ -1376,6 +1399,94 @@ def corrected_previous_secret_since(db_path,
     except Exception:
         return ""
     return row[0] if row else ""
+
+
+OPS_REAUTH_LIMIT = 5
+OPS_REAUTH_WINDOW_SECONDS = 900
+
+
+def _ops_reauth_moment(now):
+    moment = now or datetime.now(timezone.utc)
+    return moment.timestamp()
+
+
+def ops_reauth_locked(db_path, user_id, now=None):
+    """True when this admin has five failed step-up
+    checks inside fifteen minutes (track BX). Stored
+    in the database, so the limit survives a restart;
+    rows past the window are purged on every check."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE failed_at <= ?",
+            (stamp - OPS_REAUTH_WINDOW_SECONDS,))
+        row = conn.execute(
+            "SELECT COUNT(*) FROM ops_reauth_failures "
+            "WHERE user_id = ?", (user_id,)).fetchone()
+    return bool(row and row[0] >= OPS_REAUTH_LIMIT)
+
+
+def ops_reauth_failures_in_window(db_path, user_id,
+                                   now=None):
+    """Failed step-up checks inside the window, and
+    when the oldest leaves it (track BX review: the
+    operator sees attempts left and the unlock time
+    instead of a surprise lockout)."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE failed_at <= ?",
+            (stamp - OPS_REAUTH_WINDOW_SECONDS,))
+        rows = conn.execute(
+            "SELECT failed_at FROM ops_reauth_failures "
+            "WHERE user_id = ? ORDER BY failed_at",
+            (user_id,)).fetchall()
+    unlock = ""
+    if rows:
+        unlock = datetime.fromtimestamp(
+            rows[0][0] + OPS_REAUTH_WINDOW_SECONDS,
+            timezone.utc).strftime("%H:%M UTC")
+    return len(rows), unlock
+
+
+def record_ops_reauth_failure(db_path, user_id,
+                              now=None):
+    """Record one failed step-up check (track BX).
+    Failures past the limit are not recorded, so
+    retrying while locked never extends the wait."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        # Atomic purge, count, and insert (track BX
+        # review): parallel requests must not all read
+        # a count below the limit in one burst.
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE failed_at <= ?",
+            (stamp - OPS_REAUTH_WINDOW_SECONDS,))
+        row = conn.execute(
+            "SELECT COUNT(*) FROM ops_reauth_failures "
+            "WHERE user_id = ?", (user_id,)).fetchone()
+        if row and row[0] < OPS_REAUTH_LIMIT:
+            conn.execute(
+                "INSERT INTO ops_reauth_failures "
+                "(user_id, failed_at) VALUES (?, ?)",
+                (user_id, stamp))
+
+
+def reset_ops_reauth_failures(db_path, user_id):
+    """Clear this admin's step-up failures after a
+    successful check (track BX)."""
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE user_id = ?", (user_id,))
 
 
 def audit_ops_reauth_failure(db_path, actor_user_id,

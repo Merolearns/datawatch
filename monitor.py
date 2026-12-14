@@ -1620,10 +1620,23 @@ def evaluate_previous_secret_alert(
         "secret_hash": current_hash,
         "key_id": key_id, "age_days": age,
         "current": True}
-    if current_snooze:
+    # A snooze covering the final two days was only
+    # allowed because the override was in effect
+    # (track BV). If the override has since expired,
+    # the snooze no longer silences those last alerts
+    # (track BX).
+    override_live = store.previous_override_effective(
+        override, override_until, now=moment)
+    if current_snooze and not (
+            age >= store.PREVIOUS_SECRET_REFUSE_DAYS - 1
+            and not override_live):
         entry["snoozed_until"] = current_snooze
         snoozed.append(entry)
     else:
+        if current_snooze:
+            entry["snooze_overridden"] = current_snooze
+            store.void_previous_secret_alert_snooze(
+                db_path, current_hash)
         candidates.append(entry)
     for other in store.recent_overdue_previous_secrets(
             db_path, now=moment):
@@ -1696,8 +1709,20 @@ def evaluate_previous_secret_alert(
 
     named = ", ".join(_key_line(c) for c in candidates)
     snooze_note = ""
+    if entry.get("snooze_overridden"):
+        snooze_note += (
+            " The alert snooze (through "
+            f"{entry['snooze_overridden']} UTC) no "
+            "longer applies: it covered the final "
+            "days only while the override was in "
+            "effect, and the override expired"
+            + (f" after {override_until} UTC."
+               if override_until else ".")
+            + " Renewing the override does not "
+            "restore the snooze; snooze again from "
+            "the ops page if still wanted.")
     if snoozed:
-        snooze_note = (
+        snooze_note += (
             " Also overdue but snoozed, so not alerting: "
             + ", ".join(
                 f"{_slack_text(c['key_id'] or 'previous')} "
@@ -1715,7 +1740,8 @@ def evaluate_previous_secret_alert(
             f"DataWatch operator alert: the previous "
             f"secret (key id {_slack_text(key_id)}) has "
             f"been configured for {age} days, past the "
-            f"seven-day rotation window. {state} ")
+            f"seven-day rotation window. {state}"
+            f"{snooze_note} ")
     message = (
         intro + "Remove "
         "DATAWATCH_SECRET_PREVIOUS, "

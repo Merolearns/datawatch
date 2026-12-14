@@ -1714,44 +1714,133 @@ def _measurement_hooks(app):
     # alert and correcting the rotation date change how
     # long a retired secret stays trusted, so both ask
     # for the admin password again. Failures are rate
-    # limited per admin and audited.
-    ops_reauth_limiter = LoginRateLimiter()
+    # limited per admin in the database and
+    # audited.
+    def _ops_retry_form(action, locked=False):
+        """Rebuild the submitted ops form with its values
+        kept (track BX), so a failed or locked password
+        check does not lose the snooze length or the
+        corrected date and reason. The password field is
+        always blank."""
+        token = escape(generate_csrf())
+        if action == "snooze":
+            days = request.form.get("days", "")
+            radios = "".join(
+                '<label><input type="radio" name="days" '
+                f'value="{value}"'
+                + (" checked" if days == str(value)
+                   else "")
+                + f"> {value} day"
+                + ("s" if value > 1 else "")
+                + "</label> "
+                for value in (1, 3, 7))
+            return (
+                '<form method="post" '
+                'action="/admin/ops/snooze">'
+                '<input type="hidden" name="csrf_token" '
+                f'value="{token}">'
+                f"<p>Snooze for {radios}</p>"
+                '<p><label>Confirm your password '
+                '<input type="password" name="password" '
+                'autocomplete="current-password" '
+                + ("disabled" if locked else "required")
+                + "></label> "
+                '<button type="submit"'
+                + (" disabled" if locked else "")
+                + ">Snooze alert"
+                "</button></p></form>")
+        return (
+            '<form method="post" '
+            'action="/admin/ops/correct-since">'
+            '<input type="hidden" name="csrf_token" '
+            f'value="{token}">'
+            '<p><label>Corrected date '
+            '<input type="date" name="corrected_since" '
+            'value="'
+            + str(escape(request.form.get(
+                "corrected_since", "")))
+            + '" required></label> '
+            "<label>Reason "
+            '<input type="text" name="reason" '
+            'maxlength="200" value="'
+            + str(escape(request.form.get("reason", "")))
+            + '" required></label></p>'
+            '<p><label>Confirm your password '
+            '<input type="password" name="password" '
+            'autocomplete="current-password" '
+            + ("disabled" if locked else "required")
+            + "></label> "
+            '<button type="submit"'
+            + (" disabled" if locked else "")
+            + ">Save correction"
+            "</button></p></form>")
 
     def _ops_reauth(user, action):
-        key = hashlib.sha256(
-            ("ops-reauth:" + str(user["id"])).encode(
-                "utf-8")).digest()
-        if ops_reauth_limiter.is_locked(key):
+        # The failure limit lives in the database
+        # (track BX), so restarting the app cannot
+        # reset it.
+        db_path = app.config["DB_PATH"]
+        if store.ops_reauth_locked(db_path, user["id"]):
+            _count, unlock = \
+                store.ops_reauth_failures_in_window(
+                    db_path, user["id"])
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
-                "Too many failed password checks. Try "
-                "again in 15 minutes. Signing in is not "
-                "affected. If the rotation date itself "
-                "is wrong, fixing "
+                "Too many failed password checks. "
+                "Password confirmation for snooze and "
+                "correction is locked until "
+                + (unlock or "15 minutes from the first "
+                   "failure")
+                + "; attempts during the lock do not "
+                "extend it. Your session and signing in "
+                "are not affected. If the rotation date "
+                "itself is wrong, fixing "
                 "DATAWATCH_SECRET_PREVIOUS_SINCE in the "
                 "environment and restarting works "
-                "without this page.</pre>"
-                '<p><a href="/admin/ops">Back to the '
+                "without this page. Your entries are "
+                "kept below; check them before "
+                "resubmitting once the lock ends.</pre>"
+                + _ops_retry_form(action, locked=True)
+                + '<p><a href="/admin/ops">Back to the '
                 "ops page</a></p>",
                 mimetype="text/html", status=429)
             response.headers["Cache-Control"] = "no-store"
+            response.headers["Retry-After"] = "900"
             return response
         if not auth.verify_password(
                 request.form.get("password", ""),
                 user["password_hash"]):
-            ops_reauth_limiter.record_failure(key)
+            store.record_ops_reauth_failure(
+                db_path, user["id"])
             store.audit_ops_reauth_failure(
-                app.config["DB_PATH"], user["id"], action)
+                db_path, user["id"], action)
+            failures, _unlock = \
+                store.ops_reauth_failures_in_window(
+                    db_path, user["id"])
+            left = max(
+                0, store.OPS_REAUTH_LIMIT - failures)
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
                 "That password did not match, so nothing "
-                "was saved.</pre>"
-                '<p><a href="/admin/ops">Back to the '
+                "was saved. Your entries are kept "
+                "below; only the password needs typing "
+                "again. "
+                + (f"{left} attempt"
+                   + ("s" if left != 1 else "")
+                   + " left before a 15-minute lock."
+                   if left else
+                   "That was the last attempt; password "
+                   "confirmation is now locked for "
+                   "15 minutes.")
+                + "</pre>"
+                + _ops_retry_form(action)
+                + '<p><a href="/admin/ops">Back to the '
                 "ops page</a></p>",
                 mimetype="text/html", status=403)
             response.headers["Cache-Control"] = "no-store"
             return response
-        ops_reauth_limiter.reset(key)
+        store.reset_ops_reauth_failures(
+            db_path, user["id"])
         return None
 
     @app.route("/admin/ops/snooze", methods=["POST"])
