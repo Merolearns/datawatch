@@ -59,8 +59,11 @@ def park(client, mid, body, kind="reply"):
 
 def draft_rows(db):
     with sqlite3.connect(db) as conn:
+        # Live versions only; discarded ones wait out their
+        # undo window (track BM) and are not listed here.
         return conn.execute(
             "SELECT id, body FROM support_drafts"
+            " WHERE discarded_at IS NULL"
             " ORDER BY created_at DESC, id DESC").fetchall()
 
 

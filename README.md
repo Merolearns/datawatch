@@ -805,7 +805,11 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
+<<<<<<< HEAD
 The 1579 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+=======
+The 1568 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+>>>>>>> ec39328 (feat: atomic draft parking, discard undo, eviction notice, version previews (track BM))
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

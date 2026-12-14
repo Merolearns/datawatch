@@ -126,7 +126,8 @@ def _connect(db_path):
             body TEXT NOT NULL,
             final INTEGER NOT NULL DEFAULT 0,
             corrects_note_id INTEGER,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            discarded_at TEXT
         )
         """
     )
@@ -148,7 +149,8 @@ def _connect(db_path):
                 body TEXT NOT NULL,
                 final INTEGER NOT NULL DEFAULT 0,
                 corrects_note_id INTEGER,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                discarded_at TEXT
             )
             """
         )
@@ -169,6 +171,7 @@ def _connect(db_path):
         ("support_events", "detail", "TEXT"),
         ("support_replies", "was_final",
          "INTEGER NOT NULL DEFAULT 0"),
+        ("support_drafts", "discarded_at", "TEXT"),
     ):
         cols = [r[1] for r in conn.execute(
             "PRAGMA table_info(%s)" % table)]
@@ -606,23 +609,44 @@ DRAFT_MAX_AGE_DAYS = 7
 # enough for a few tabs, bounded so parking cannot grow the
 # table without limit. Oldest versions drop first.
 DRAFT_VERSION_CAP = 5
+# A discarded version stays recoverable this long (track
+# BM), then it is deleted for good.
+DRAFT_UNDO_MINUTES = 10
+# Older versions list a short preview, not the full body,
+# so five versions cannot make the admin page endless.
+DRAFT_PREVIEW_CHARS = 200
+DRAFT_PREVIEW_LINES = 2
 
 
 def _save_draft(conn, operator_user_id, message_id, kind, body,
                 final=False, corrects_note_id=None):
-    """Park one draft version (track BL).
+    """Park one draft version atomically (tracks BL, BM).
 
-    Parking text that differs from the newest version keeps
-    both, so two tabs no longer overwrite each other.
+    Parking text that differs from the newest live version
+    keeps both, so two tabs no longer overwrite each other.
     Re-parking identical text only refreshes its timestamp.
-    Versions past the cap drop oldest first.
+    Versions past the cap drop oldest first. The compare,
+    insert, and cap eviction run in one BEGIN IMMEDIATE
+    transaction, so simultaneous parks from two tabs cannot
+    both pass the compare (duplicating identical text) or
+    both insert past the cap. Returns how many oldest
+    versions the cap evicted, so the caller can say so.
+    The caller still commits.
     """
     body = redact_secrets(body)
     final_flag = 1 if final else 0
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    conn.execute(
+        "DELETE FROM support_drafts"
+        " WHERE discarded_at IS NOT NULL AND discarded_at < ?",
+        ((_now() - datetime.timedelta(
+            minutes=DRAFT_UNDO_MINUTES)).isoformat(),))
     newest = conn.execute(
         "SELECT id, body, final, corrects_note_id"
         " FROM support_drafts"
         " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NULL"
         " ORDER BY created_at DESC, id DESC LIMIT 1",
         (operator_user_id, message_id, kind),
     ).fetchone()
@@ -632,7 +656,7 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
         conn.execute(
             "UPDATE support_drafts SET created_at=? WHERE id=?",
             (_now().isoformat(), newest["id"]))
-        return
+        return 0
     conn.execute(
         "INSERT INTO support_drafts"
         " (operator_user_id, message_id, kind, body, final,"
@@ -641,16 +665,108 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
         (operator_user_id, message_id, kind, body, final_flag,
          corrects_note_id, _now().isoformat()),
     )
-    conn.execute(
-        "DELETE FROM support_drafts"
+    # Evicted versions are not deleted outright: they move
+    # to the discarded state, so the operator can undo the
+    # eviction inside the same window as a discard.
+    cur = conn.execute(
+        "UPDATE support_drafts SET discarded_at=?"
         " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NULL"
         " AND id NOT IN (SELECT id FROM support_drafts"
         "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  AND discarded_at IS NULL"
         "  ORDER BY created_at DESC, id DESC LIMIT ?)",
-        (operator_user_id, message_id, kind,
+        (_now().isoformat(), operator_user_id, message_id, kind,
          operator_user_id, message_id, kind,
          DRAFT_VERSION_CAP),
     )
+    return cur.rowcount
+
+
+def _discard_draft(conn, operator_user_id, message_id, kind,
+                   draft_id=None):
+    """Discard one live version, recoverably (track BM).
+
+    The row is marked discarded instead of deleted, so the
+    operator can undo from the admin page for
+    DRAFT_UNDO_MINUTES; after that it is purged. Discard
+    names its version; a pre-versioning form names only the
+    thread and kind, so the newest live version goes.
+    Returns True when a version was discarded.
+    """
+    if draft_id is not None:
+        cur = conn.execute(
+            "UPDATE support_drafts SET discarded_at=?"
+            " WHERE id=? AND operator_user_id=?"
+            " AND message_id=? AND kind=?"
+            " AND discarded_at IS NULL",
+            (_now().isoformat(), draft_id, operator_user_id,
+             message_id, kind),
+        )
+    else:
+        cur = conn.execute(
+            "UPDATE support_drafts SET discarded_at=?"
+            " WHERE id = (SELECT id FROM support_drafts"
+            "  WHERE operator_user_id=? AND message_id=?"
+            "  AND kind=? AND discarded_at IS NULL"
+            "  ORDER BY created_at DESC, id DESC LIMIT 1)",
+            (_now().isoformat(), operator_user_id,
+             message_id, kind),
+        )
+    return cur.rowcount == 1
+
+
+def _undiscard_draft(conn, operator_user_id, message_id, kind,
+                     draft_id):
+    """Undo a discard inside the window (track BM).
+
+    The version comes back live with a refreshed timestamp,
+    so it is the one restored into the form and its expiry
+    restarts. The cap still holds: versions past it drop
+    oldest first. Returns (restored, evicted, expired); a
+    version past the undo window is deleted and reported
+    expired, so the operator hears which happened.
+    """
+    if draft_id is None:
+        return False, 0, False
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    row = conn.execute(
+        "SELECT discarded_at FROM support_drafts"
+        " WHERE id=? AND operator_user_id=?"
+        " AND message_id=? AND kind=?"
+        " AND discarded_at IS NOT NULL",
+        (draft_id, operator_user_id, message_id, kind),
+    ).fetchone()
+    if row is None:
+        return False, 0, False
+    cutoff = (_now() - datetime.timedelta(
+        minutes=DRAFT_UNDO_MINUTES)).isoformat()
+    if row["discarded_at"] < cutoff:
+        conn.execute(
+            "DELETE FROM support_drafts WHERE id=?", (draft_id,))
+        return False, 0, True
+    conn.execute(
+        "UPDATE support_drafts"
+        " SET discarded_at=NULL, created_at=? WHERE id=?",
+        (_now().isoformat(), draft_id),
+    )
+    # Evicted versions are not deleted outright: they move
+    # to the discarded state, so the operator can undo the
+    # eviction inside the same window as a discard.
+    cur = conn.execute(
+        "UPDATE support_drafts SET discarded_at=?"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NULL"
+        " AND id NOT IN (SELECT id FROM support_drafts"
+        "  WHERE operator_user_id=? AND message_id=? AND kind=?"
+        "  AND discarded_at IS NULL"
+        "  ORDER BY created_at DESC, id DESC LIMIT ?)",
+        (_now().isoformat(), operator_user_id, message_id, kind,
+         operator_user_id, message_id, kind,
+         DRAFT_VERSION_CAP),
+    )
+    return True, cur.rowcount, False
 
 
 def _clear_draft(conn, operator_user_id, message_id, kind,
@@ -662,25 +778,26 @@ def _clear_draft(conn, operator_user_id, message_id, kind,
     meanwhile. A form rendered before versioning carries no
     draft id; it clears a version only when its body matches
     what was posted, so an unseen parked version survives.
-    Discard always names its version.
+    Discarded versions waiting out their undo window are
+    never touched here; explicit discard is _discard_draft.
     """
     if draft_id is not None:
         conn.execute(
             "DELETE FROM support_drafts"
             " WHERE id=? AND operator_user_id=?"
-            " AND message_id=? AND kind=?",
+            " AND message_id=? AND kind=?"
+            " AND discarded_at IS NULL",
             (draft_id, operator_user_id, message_id, kind),
         )
         return
     if posted_body is None:
-        # Explicit discard from a pre-versioning form: the
-        # operator named the thread and kind, so the newest
+        # No draft id and no posted body: the newest live
         # version goes.
         conn.execute(
             "DELETE FROM support_drafts WHERE id ="
             " (SELECT id FROM support_drafts"
             "  WHERE operator_user_id=? AND message_id=?"
-            "  AND kind=?"
+            "  AND kind=? AND discarded_at IS NULL"
             "  ORDER BY created_at DESC, id DESC LIMIT 1)",
             (operator_user_id, message_id, kind),
         )
@@ -689,7 +806,7 @@ def _clear_draft(conn, operator_user_id, message_id, kind,
         "DELETE FROM support_drafts WHERE id ="
         " (SELECT id FROM support_drafts"
         "  WHERE operator_user_id=? AND message_id=? AND kind=?"
-        "  AND body=?"
+        "  AND discarded_at IS NULL AND body=?"
         "  ORDER BY created_at DESC, id DESC LIMIT 1)",
         (operator_user_id, message_id, kind,
          redact_secrets(posted_body)),
@@ -700,7 +817,8 @@ def _draft_versions_left(conn, operator_user_id, message_id,
                          kind):
     return conn.execute(
         "SELECT COUNT(*) FROM support_drafts"
-        " WHERE operator_user_id=? AND message_id=? AND kind=?",
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NULL",
         (operator_user_id, message_id, kind),
     ).fetchone()[0]
 
@@ -713,32 +831,82 @@ def _form_draft_id():
         return None
 
 
+def _draft_preview(body):
+    """First lines of a version, for list display (track BM)."""
+    lines = body.splitlines() or [body]
+    preview = "\n".join(lines[:DRAFT_PREVIEW_LINES])
+    if len(preview) > DRAFT_PREVIEW_CHARS:
+        preview = preview[:DRAFT_PREVIEW_CHARS].rstrip()
+    truncated = preview != body
+    if truncated:
+        preview += " ..."
+    return preview, truncated
+
+
+def _annotate_draft(d):
+    try:
+        parked = datetime.datetime.fromisoformat(
+            d["created_at"])
+        d["expires"] = (parked + datetime.timedelta(
+            days=DRAFT_MAX_AGE_DAYS)).date().isoformat()
+    except ValueError:
+        d["expires"] = ""
+    d["preview"], d["preview_truncated"] = _draft_preview(
+        d["body"])
+    return d
+
+
 def _operator_drafts(conn, operator_user_id):
     """Live draft versions, newest first per thread and kind.
 
     Expired versions are dropped. The first entry for each
     (message, kind) is the version restored into the form;
     the rest are older versions the operator can pick.
+    Discarded versions are not live and never listed here.
     """
     cutoff = (_now() - datetime.timedelta(
         days=DRAFT_MAX_AGE_DAYS)).isoformat()
     conn.execute(
-        "DELETE FROM support_drafts WHERE created_at < ?",
+        "DELETE FROM support_drafts"
+        " WHERE created_at < ? AND discarded_at IS NULL",
         (cutoff,))
     drafts = [dict(r) for r in conn.execute(
         "SELECT id, message_id, kind, body, final,"
         " corrects_note_id, created_at FROM support_drafts"
-        " WHERE operator_user_id=?"
+        " WHERE operator_user_id=? AND discarded_at IS NULL"
         " ORDER BY message_id, kind, created_at DESC, id DESC",
         (operator_user_id,))]
+    return [_annotate_draft(d) for d in drafts]
+
+
+def _discarded_drafts(conn, operator_user_id):
+    """Discarded versions still inside the undo window.
+
+    Older ones are purged for good. Newest discard first.
+    """
+    cutoff = (_now() - datetime.timedelta(
+        minutes=DRAFT_UNDO_MINUTES)).isoformat()
+    conn.execute(
+        "DELETE FROM support_drafts"
+        " WHERE discarded_at IS NOT NULL AND discarded_at < ?",
+        (cutoff,))
+    drafts = [dict(r) for r in conn.execute(
+        "SELECT id, message_id, kind, body, final,"
+        " corrects_note_id, created_at, discarded_at"
+        " FROM support_drafts"
+        " WHERE operator_user_id=?"
+        " AND discarded_at IS NOT NULL"
+        " ORDER BY discarded_at DESC, id DESC",
+        (operator_user_id,))]
     for d in drafts:
+        _annotate_draft(d)
         try:
-            parked = datetime.datetime.fromisoformat(
-                d["created_at"])
-            d["expires"] = (parked + datetime.timedelta(
-                days=DRAFT_MAX_AGE_DAYS)).date().isoformat()
+            gone = datetime.datetime.fromisoformat(
+                d["discarded_at"]) + datetime.timedelta(
+                    minutes=DRAFT_UNDO_MINUTES)
+            d["undo_until"] = gone.strftime("%H:%M UTC")
         except ValueError:
-            d["expires"] = ""
+            d["undo_until"] = ""
     return drafts
 
 
@@ -926,6 +1094,8 @@ def admin_support():
         versions = {m["id"]: _thread_version(conn, m["id"])
                     for m in rows}
         drafts = _operator_drafts(conn, session.get("user_id"))
+        discarded_drafts = _discarded_drafts(
+            conn, session.get("user_id"))
         conn.commit()
     for note_list in notes.values():
         _annotate_notes(note_list)
@@ -990,6 +1160,9 @@ def admin_support():
         orphan_drafts=orphan_drafts,
         bad_link=request.args.get("bad_link") == "1",
         draft_left=request.args.get("draft_left") == "1",
+        draft_evicted=request.args.get("draft_evicted") == "1",
+        discarded_drafts=discarded_drafts,
+        draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
         max_thread_replies=MAX_THREAD_REPLIES,
@@ -1284,12 +1457,15 @@ def admin_support_stale_back(message_id):
                 "SELECT 1 FROM support_messages WHERE id=?",
                 (message_id,),
             ).fetchone():
-                _save_draft(
+                evicted = _save_draft(
                     conn, session.get("user_id"), message_id,
                     kind, body,
                     final=request.form.get("final") == "1",
                     corrects_note_id=corrects_note_id)
                 conn.commit()
+                return _admin_back(
+                    done="draft_parked",
+                    draft_evicted=1 if evicted else None)
     return _admin_back()
 
 
@@ -1301,10 +1477,35 @@ def admin_support_draft_discard(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     with _connect(_db()) as conn:
-        _clear_draft(conn, session.get("user_id"),
-                     message_id, kind, _form_draft_id())
+        discarded = _discard_draft(
+            conn, session.get("user_id"), message_id, kind,
+            _form_draft_id())
         conn.commit()
+    if not discarded:
+        return _admin_back(done="draft_undo_gone")
     return _admin_back(done="draft_discarded")
+
+
+@bp.route("/admin/support/<int:message_id>/draft-undiscard",
+          methods=["POST"])
+@_admin_required
+def admin_support_draft_undiscard(message_id):
+    """Undo a discard inside the window (track BM)."""
+    kind = request.form.get("kind", "reply")
+    if kind not in ("reply", "note"):
+        kind = "reply"
+    with _connect(_db()) as conn:
+        restored, evicted, expired = _undiscard_draft(
+            conn, session.get("user_id"), message_id, kind,
+            _form_draft_id())
+        conn.commit()
+    if not restored:
+        return _admin_back(
+            done="draft_undo_expired" if expired
+            else "draft_undo_gone")
+    return _admin_back(
+        done="draft_undiscarded",
+        draft_evicted=1 if evicted else None)
 
 
 @bp.route("/admin/support/<int:message_id>/draft-restore",
@@ -1326,7 +1527,8 @@ def admin_support_draft_restore(message_id):
             conn.execute(
                 "UPDATE support_drafts SET created_at=?"
                 " WHERE id=? AND operator_user_id=?"
-                " AND message_id=? AND kind=?",
+                " AND message_id=? AND kind=?"
+                " AND discarded_at IS NULL",
                 (_now().isoformat(), draft_id,
                  session.get("user_id"), message_id, kind),
             )
