@@ -3,14 +3,23 @@
 {% block content %}
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
-{% if total > messages|length %}<p class="muted">Showing the
-{{ messages|length }} most recent unhandled-first of {{ total }}
-messages.</p>{% endif %}
+<p class="muted">{{ total }} messages, unhandled first.
+Page {{ page }} of {{ pages }}.</p>
 {% for m in messages %}
 <section class="panel">
   <h2>{{ m.subject }}</h2>
   <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}</p>
   <p>{{ m.body }}</p>
+  {% for r in m.replies %}
+  <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
+  {% endfor %}
+  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><label>Reply
+      <textarea name="body" rows="3" maxlength="4000" required></textarea>
+    </label></p>
+    <p><button type="submit" class="btn">Send reply</button></p>
+  </form>
   {% if not m.handled_at %}
   <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -19,4 +28,5 @@ messages.</p>{% endif %}
   {% endif %}
 </section>
 {% endfor %}
+<p>{% if page > 1 %}<a href="{{ url_for('pilot.admin_support', page=page-1) }}">Previous page</a> {% endif %}{% if page < pages %}<a href="{{ url_for('pilot.admin_support', page=page+1) }}">Next page</a>{% endif %}</p>
 {% endblock %}

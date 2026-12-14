@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Account help{% endblock %}
+{% block content %}
+<h1>Account help</h1>
+<p>Locked out, or a sign-in is not working? This page covers
+what you can do without signing in. Support messages need a
+signed-in account, so they cannot help with sign-in itself.</p>
+<h2>Forgot your password</h2>
+<p>Use the <a href="/password-reset">password reset</a> page.
+If your account has a verified email address, a reset link is
+sent there. Email delivery is not enabled for every account
+during the beta, so a reset link may not arrive; there is no
+promised alternative route yet.</p>
+<h2>Too many failed sign-ins</h2>
+<p>Repeated failed sign-ins are throttled for a short time.
+Wait fifteen minutes and try again with the exact username.
+Throttling applies per account and per network address, so a
+shared network can be throttled by other people's failures.</p>
+<h2>Username</h2>
+<p>Sign-in uses your username, not your email address, unless
+you registered with the same text for both. Usernames are
+matched without regard to case.</p>
+<h2>Still stuck</h2>
+<p>During the beta there is no staffed help desk and no
+promised response time. If you can sign in to any account,
+the <a href="/support">support page</a> reaches the person
+running the beta. Keep your datasets exported from the
+account page while you can sign in, so a lockout never traps
+your data.</p>
+{% endblock %}

@@ -29,6 +29,7 @@ bp = Blueprint("pilot", __name__)
 MAX_SUPPORT_PER_HOUR = 5
 MAX_SUBJECT = 120
 MAX_BODY = 4000
+ADMIN_PAGE_SIZE = 25
 
 # Pilot success bar from the plan verdict: same contract on 3 or more
 # separate deliveries, 1 report forwarded, 1 stated price or paid
@@ -53,6 +54,17 @@ def _connect(db_path):
             body TEXT NOT NULL,
             created_at TEXT NOT NULL,
             handled_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS support_replies (
+            id INTEGER PRIMARY KEY,
+            message_id INTEGER NOT NULL,
+            author TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
         """
     )
@@ -102,6 +114,50 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _threads(conn, message_ids):
+    """Replies grouped by message id, oldest first."""
+    grouped = {mid: [] for mid in message_ids}
+    if not message_ids:
+        return grouped
+    marks = ",".join("?" for _ in message_ids)
+    for row in conn.execute(
+        "SELECT id, message_id, author, body, created_at"
+        " FROM support_replies WHERE message_id IN (%s)"
+        " ORDER BY id" % marks,
+        tuple(message_ids),
+    ):
+        grouped[row["message_id"]].append(dict(row))
+    return grouped
+
+
+def _recent_support_writes(conn, user_id):
+    """New messages plus follow-ups in the last hour (one budget)."""
+    hour_ago = (_now() - datetime.timedelta(hours=1)).isoformat()
+    messages = conn.execute(
+        "SELECT COUNT(*) FROM support_messages"
+        " WHERE user_id=? AND created_at>=?",
+        (user_id, hour_ago),
+    ).fetchone()[0]
+    follow_ups = conn.execute(
+        "SELECT COUNT(*) FROM support_replies r"
+        " JOIN support_messages m ON m.id = r.message_id"
+        " WHERE m.user_id=? AND r.author='user'"
+        " AND r.created_at>=?",
+        (user_id, hour_ago),
+    ).fetchone()[0]
+    return messages + follow_ups
+
+
+def _page_args(total):
+    """Clamped 1-based page from the query string."""
+    try:
+        page = int(request.args.get("page", "1"))
+    except ValueError:
+        page = 1
+    pages = max(1, -(-total // ADMIN_PAGE_SIZE))
+    return min(max(1, page), pages), pages
+
+
 @bp.route("/support", methods=["GET", "POST"])
 @_login_required
 def support():
@@ -120,13 +176,8 @@ def support():
             error = "Write a message of at most 4000 characters."
             status = 400
         else:
-            hour_ago = (_now() - datetime.timedelta(hours=1)).isoformat()
             with _connect(_db()) as conn:
-                recent = conn.execute(
-                    "SELECT COUNT(*) FROM support_messages"
-                    " WHERE user_id=? AND created_at>=?",
-                    (session["user_id"], hour_ago),
-                ).fetchone()[0]
+                recent = _recent_support_writes(conn, session["user_id"])
                 if recent >= MAX_SUPPORT_PER_HOUR:
                     error = (
                         "You have sent several messages in the last hour."
@@ -149,16 +200,51 @@ def support():
             "SELECT COUNT(*) FROM support_messages WHERE user_id=?",
             (session["user_id"],),
         ).fetchone()[0]
-        mine = conn.execute(
-            "SELECT subject, created_at, handled_at FROM support_messages"
+        mine = [dict(r) for r in conn.execute(
+            "SELECT id, subject, body, created_at, handled_at"
+            " FROM support_messages"
             " WHERE user_id=? ORDER BY id DESC LIMIT 20",
             (session["user_id"],),
-        ).fetchall()
+        )]
+        replies = _threads(conn, [m["id"] for m in mine])
+    for m in mine:
+        m["replies"] = replies[m["id"]]
     return render_template(
         "support.html", error=error, sent=sent,
         subject=subject, body=body,
-        mine=[dict(r) for r in mine], mine_total=mine_total,
+        mine=mine, mine_total=mine_total,
     ), status
+
+
+@bp.route("/support/<int:message_id>/follow-up", methods=["POST"])
+@_login_required
+def support_follow_up(message_id):
+    body = request.form.get("body", "").strip()
+    if not body or len(body) > MAX_BODY:
+        return redirect(url_for("pilot.support", sent=0))
+    with _connect(_db()) as conn:
+        owned = conn.execute(
+            "SELECT 1 FROM support_messages WHERE id=? AND user_id=?",
+            (message_id, session["user_id"]),
+        ).fetchone()
+        if not owned:
+            abort(404)
+        if _recent_support_writes(conn, session["user_id"]) \
+                >= MAX_SUPPORT_PER_HOUR:
+            return redirect(url_for("pilot.support", sent=0))
+        conn.execute(
+            "INSERT INTO support_replies"
+            " (message_id, author, body, created_at)"
+            " VALUES (?, 'user', ?, ?)",
+            (message_id, redact_secrets(body), _now().isoformat()),
+        )
+        # A follow-up reopens a handled thread.
+        conn.execute(
+            "UPDATE support_messages SET handled_at=NULL WHERE id=?",
+            (message_id,),
+        )
+        conn.commit()
+    return redirect(url_for("pilot.support", sent=1))
 
 
 @bp.route("/admin/support")
@@ -168,16 +254,45 @@ def admin_support():
         total = conn.execute(
             "SELECT COUNT(*) FROM support_messages"
         ).fetchone()[0]
-        rows = conn.execute(
+        page, pages = _page_args(total)
+        rows = [dict(r) for r in conn.execute(
             "SELECT s.id, s.subject, s.body, s.created_at, s.handled_at,"
             " u.username FROM support_messages s"
             " JOIN users u ON u.id = s.user_id"
-            " ORDER BY s.handled_at IS NOT NULL, s.id DESC LIMIT 100"
-        ).fetchall()
+            " ORDER BY s.handled_at IS NOT NULL,"
+            " COALESCE((SELECT MAX(r.id) FROM support_replies r"
+            " WHERE r.message_id = s.id), 0) DESC, s.id DESC"
+            " LIMIT ? OFFSET ?",
+            (ADMIN_PAGE_SIZE, (page - 1) * ADMIN_PAGE_SIZE),
+        )]
+        replies = _threads(conn, [m["id"] for m in rows])
+    for m in rows:
+        m["replies"] = replies[m["id"]]
     return render_template(
-        "admin_support.html", messages=[dict(r) for r in rows],
-        total=total,
+        "admin_support.html", messages=rows,
+        total=total, page=page, pages=pages,
     )
+
+
+@bp.route("/admin/support/<int:message_id>/reply", methods=["POST"])
+@_admin_required
+def admin_support_reply(message_id):
+    body = request.form.get("body", "").strip()
+    if body and len(body) <= MAX_BODY:
+        with _connect(_db()) as conn:
+            if conn.execute(
+                "SELECT 1 FROM support_messages WHERE id=?",
+                (message_id,),
+            ).fetchone():
+                conn.execute(
+                    "INSERT INTO support_replies"
+                    " (message_id, author, body, created_at)"
+                    " VALUES (?, 'operator', ?, ?)",
+                    (message_id, redact_secrets(body),
+                     _now().isoformat()),
+                )
+                conn.commit()
+    return redirect(url_for("pilot.admin_support"))
 
 
 @bp.route("/admin/support/<int:message_id>/handled", methods=["POST"])
@@ -264,6 +379,21 @@ def pilot_dashboard(db_path):
 @bp.route("/admin/pilots")
 @_admin_required
 def admin_pilots():
+    dash = pilot_dashboard(_db())
+    total = len(dash["pilots"])
+    page, pages = _page_args(total)
+    start = (page - 1) * ADMIN_PAGE_SIZE
+    dash["pilots_page"] = dash["pilots"][start:start + ADMIN_PAGE_SIZE]
     return render_template(
-        "admin_pilots.html", dash=pilot_dashboard(_db())
+        "admin_pilots.html", dash=dash,
+        total=total, page=page, pages=pages,
+    )
+
+
+@bp.route("/account-help")
+def account_help():
+    """Signed-out fallback: recovery and lockout, no email promise."""
+    return render_template(
+        "account_help.html",
+        canonical_url=checker.public_base() + "/account-help",
     )

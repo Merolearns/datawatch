@@ -6,9 +6,11 @@
 looks wrong. Messages go to the person running the beta. There is
 no promised response time during the beta; include the dataset
 name and run date if your question is about a specific result.
-Do not paste API keys, share links, or client rows; anything
-that looks like a key is redacted before it is stored, but
-redaction is a safety net, not a guarantee. Only the person
+Do not paste passwords, API keys, share links, bank details,
+tax IDs, client names, or file contents. Some likely secrets
+are hidden automatically before your message is saved, but
+that cannot catch everything. New messages and follow-ups
+share a limit of five per hour. Only the person
 running the beta can read messages. They are kept until you
 delete your account, and deleted with it. See the
 <a href="/beta-terms">draft beta terms</a>.</p>
@@ -28,12 +30,23 @@ delete your account, and deleted with it. See the
 <h2>Your messages</h2>
 <p class="muted">Showing {{ mine|length }} of {{ mine_total }}.
 "Handled" means the message has been read and acted on or
-closed; there is no reply thread in the beta, so include a
-way to reach you in the message if you need an answer back.</p>
-<ul>
-  {% for m in mine %}
-  <li>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.handled_at %} - handled{% endif %}</li>
+closed. Replies from the person running the beta appear here;
+adding a follow-up reopens a handled message.</p>
+{% for m in mine %}
+<section class="panel">
+  <h3>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.handled_at %} - handled{% else %} - open{% endif %}{% if m.replies and m.replies[-1].author == "operator" %} - support replied, your turn{% endif %}</h3>
+  <p>{{ m.body }}</p>
+  {% for r in m.replies %}
+  <p class="muted">{% if r.author == "operator" %}Beta operator{% else %}You{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
-</ul>
+  <form method="post" action="{{ url_for('pilot.support_follow_up', message_id=m.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><label>Add a follow-up
+      <textarea name="body" rows="3" maxlength="4000" required></textarea>
+    </label></p>
+    <p><button type="submit" class="btn">Send follow-up</button></p>
+  </form>
+</section>
+{% endfor %}
 {% endif %}
 {% endblock %}

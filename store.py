@@ -67,6 +67,7 @@ EXPORT_PAGE_SIZES = {
     "measurement_events": EXPORT_MAX_MEASUREMENT_EVENTS,
     "audit_log": EXPORT_MAX_AUDIT_EVENTS,
     "support_messages": EXPORT_MAX_SUPPORT_MESSAGES,
+    "support_replies": EXPORT_MAX_SUPPORT_MESSAGES,
 }
 # Orphan refill slots (no acknowledgement rows left for the rule
 # identity) expire after this many days without an update.
@@ -183,6 +184,14 @@ def init_db(db_path) -> None:
                 body TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 handled_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS support_replies (
+                id INTEGER PRIMARY KEY,
+                message_id INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS pending_contracts (
@@ -7538,6 +7547,34 @@ def export_account(db_path, user_id, since=None, until=None,
         else:
             support_total = 0
             support_messages = []
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='support_replies'"
+        ).fetchone():
+            reply_total = conn.execute(
+                "SELECT COUNT(*) FROM support_replies r"
+                " JOIN support_messages m ON m.id = r.message_id"
+                " WHERE m.user_id = ?" + sup_clause.replace(
+                    "created_at", "r.created_at"),
+                (user_id, *sup_params),
+            ).fetchone()[0]
+            support_replies = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT m.subject AS message_subject, r.author,"
+                    " r.body, r.created_at FROM support_replies r"
+                    " JOIN support_messages m ON m.id = r.message_id"
+                    " WHERE m.user_id = ?"
+                    + sup_clause.replace("created_at", "r.created_at")
+                    + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
+                    (user_id, *sup_params,
+                     EXPORT_MAX_SUPPORT_MESSAGES,
+                     offset_of("support_replies")),
+                )
+            ]
+        else:
+            reply_total = 0
+            support_replies = []
     # Rollup: every list this file does not fully contain, nested
     # lists included, so completeness can be judged at the top
     # level without walking every dataset. A paged list counts as
@@ -7576,6 +7613,7 @@ def export_account(db_path, user_id, since=None, until=None,
             events_total)
     _rollup("audit_log", len(audit_log), audit_total)
     _rollup("support_messages", len(support_messages), support_total)
+    _rollup("support_replies", len(support_replies), reply_total)
     for dataset in datasets:
         for name in (
             "contract_versions", "runs", "webhook_deliveries",
@@ -7594,7 +7632,7 @@ def export_account(db_path, user_id, since=None, until=None,
     summary_omitted = max(
         0, len(truncation_summary) - summary_cap)
     return {
-        "export_schema_version": 4,
+        "export_schema_version": 5,
         "export_dataset_id": dataset_id,
         "truncation_summary_scope": (
             "Lists inside the datasets and runs included in "
@@ -7641,6 +7679,14 @@ def export_account(db_path, user_id, since=None, until=None,
         **_export_page_meta(
             "support_messages", page_of("support_messages"),
             len(support_messages), support_total),
+        "support_replies": support_replies,
+        "support_replies_total": reply_total,
+        "support_replies_included": len(support_replies),
+        "support_replies_truncated": (
+            reply_total > len(support_replies)),
+        **_export_page_meta(
+            "support_replies", page_of("support_replies"),
+            len(support_replies), reply_total),
         "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),
@@ -7681,6 +7727,16 @@ def delete_account(db_path, user_id) -> bool:
             "SELECT 1 FROM sqlite_master WHERE type='table'"
             " AND name='support_messages'"
         ).fetchone():
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='support_replies'"
+            ).fetchone():
+                conn.execute(
+                    "DELETE FROM support_replies WHERE message_id IN"
+                    " (SELECT id FROM support_messages"
+                    " WHERE user_id = ?)",
+                    (user_id,),
+                )
             conn.execute(
                 "DELETE FROM support_messages WHERE user_id = ?", (user_id,)
             )

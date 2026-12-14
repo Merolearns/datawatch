@@ -181,7 +181,7 @@ def test_support_messages_in_export_and_deleted_with_account(app_client):
     )
     uid = store.get_user(db, "tester")["id"]
     data = store.export_account(db, uid)
-    assert data["export_schema_version"] == 4
+    assert data["export_schema_version"] == 5
     assert data["support_messages_total"] == 1
     assert data["support_messages_included"] == 1
     assert data["support_messages_truncated"] is False

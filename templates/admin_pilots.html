@@ -20,11 +20,13 @@ Signups alone do not count.</p>
 <table>
   <thead><tr><th>Pilot</th><th>Stage</th><th>Price response</th></tr></thead>
   <tbody>
-  {% for p in dash.pilots %}
+  {% for p in dash.pilots_page %}
     <tr><td>{{ p.label }}</td><td>{{ p.stage }}</td><td>{{ p.price_response or "not asked" }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
+<p class="muted">{{ total }} pilots recorded. Page {{ page }} of {{ pages }}.</p>
+<p>{% if page > 1 %}<a href="{{ url_for('pilot.admin_pilots', page=page-1) }}">Previous page</a> {% endif %}{% if page < pages %}<a href="{{ url_for('pilot.admin_pilots', page=page+1) }}">Next page</a>{% endif %}</p>
 {% else %}
 <p>No pilots recorded yet. These numbers stay at zero until real
 pilots exist.</p>

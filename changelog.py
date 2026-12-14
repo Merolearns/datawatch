@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Support messages are now threads: replies "
+            "from the person running the beta appear on "
+            "your support page, and adding a follow-up "
+            "reopens a handled message. A public account "
+            "help page at /account-help covers password "
+            "reset and sign-in throttling for anyone "
+            "locked out.",
             "Signed-in users can now reach support from "
             "the Support page; messages stay in the "
             "product, with no promised response time "
