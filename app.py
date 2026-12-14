@@ -2012,6 +2012,7 @@ def create_app(db_path=None):
         template_variant="full",
         example_slug="",
         status=200,
+        create_token=None,
     ):
         if template_variant not in checker.TEMPLATE_VARIANTS:
             template_variant = "full"
@@ -2035,6 +2036,7 @@ def create_app(db_path=None):
             examples=checker.EXAMPLES,
             example_slug=example_slug,
             example_draft=_example_draft(example_slug),
+            create_token=create_token or secrets.token_urlsafe(24),
         ), status
 
     @app.post("/datasets/new/infer")
@@ -2254,6 +2256,7 @@ def create_app(db_path=None):
                 template_slug=template_slug,
                 template_variant=template_variant,
                 example_slug=example_slug,
+                create_token=request.form.get("create_token") or None,
             )
 
         if not contract["columns"]:
@@ -2267,11 +2270,13 @@ def create_app(db_path=None):
                 template_slug=template_slug,
                 template_variant=template_variant,
                 example_slug=example_slug,
+                create_token=request.form.get("create_token") or None,
             )
 
         try:
-            dataset_id = store.create_dataset(
-                db_path, session["user_id"], contract["name"], contract
+            dataset_id, replayed = store.create_dataset_once(
+                db_path, session["user_id"], contract["name"],
+                contract, request.form.get("create_token", ""),
             )
         except store.QuotaExceeded as exc:
             return _render_dataset_new(
@@ -2284,11 +2289,16 @@ def create_app(db_path=None):
                 template_slug=template_slug,
                 template_variant=template_variant,
                 example_slug=example_slug,
+                create_token=request.form.get("create_token") or None,
                 status=400,
             )
         session["builder_saved_draft"] = (
             "datawatch-builder-draft:"
             + session["username"] + ":/datasets/new")
+        if replayed:
+            return redirect(url_for(
+                "dataset_detail", dataset_id=dataset_id,
+                notice="already-created"))
         return redirect(
             url_for("dataset_detail", dataset_id=dataset_id))
 
@@ -2436,6 +2446,16 @@ def create_app(db_path=None):
                     "errors_above": suggestion["errors_above"],
                 }
         notice = None
+        if request.args.get("notice") == "already-created":
+            notice = (
+                f"Already saved. Your earlier submit created "
+                f"\u201c{dataset['name']}\u201d, so no duplicate "
+                "was made and you are viewing that saved "
+                "dataset. Any changes typed after that first "
+                "save were not applied. Need a separate copy? "
+                "Clone this dataset below or start a new one "
+                "from the dashboard."
+            )
         if request.args.get("notice") == "unchanged":
             notice = (
                 "Nothing changed: the contract checks exactly "

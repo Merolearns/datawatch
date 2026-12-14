@@ -37,6 +37,15 @@ ENTRIES = [
             "replies; after that the page asks you to "
             "start a new message instead of silently "
             "growing one thread forever.",
+            "Submitting the dataset builder twice, or "
+            "retrying after the success page was lost, no "
+            "longer creates a second copy: the form "
+            "carries a one-time token and a replay lands "
+            "on the original dataset with a note saying "
+            "so. The expired-form, lockout, and "
+            "draft-banner screens now get the same "
+            "forward and backwards keyboard traversal "
+            "checks as regular pages.",
         ],
     },
     {

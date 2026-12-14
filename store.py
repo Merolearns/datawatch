@@ -772,6 +772,64 @@ def create_dataset(db_path, user_id, name, contract) -> int:
         )
 
 
+def create_dataset_once(db_path, user_id, name, contract, token):
+    """Create a dataset at most once per builder form token.
+
+    Returns (dataset_id, replayed). A double submit, or a retry
+    after the success response was lost, replays to the dataset
+    the first submit created instead of making a second copy.
+    Only the token hash is stored. Tokens older than seven days
+    are pruned, so a replay after that creates afresh.
+    """
+    token = (token or "").strip()
+    if not token:
+        return create_dataset(db_path, user_id, name, contract), False
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=7)).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
+            "user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, "
+            "dataset_id INTEGER NOT NULL, created_at TEXT NOT NULL, "
+            "PRIMARY KEY (user_id, token_hash))"
+        )
+        conn.execute(
+            "DELETE FROM builder_create_tokens WHERE created_at <= ?",
+            (cutoff,),
+        )
+        row = conn.execute(
+            "SELECT dataset_id FROM builder_create_tokens "
+            "WHERE user_id = ? AND token_hash = ?",
+            (user_id, token_hash),
+        ).fetchone()
+        if row is not None:
+            alive = conn.execute(
+                "SELECT 1 FROM datasets WHERE id = ? AND user_id = ?",
+                (row[0], user_id),
+            ).fetchone()
+            if alive is not None:
+                return row[0], True
+            # The original was deleted since; the replay is a
+            # fresh create, not a redirect to a missing page.
+            conn.execute(
+                "DELETE FROM builder_create_tokens "
+                "WHERE user_id = ? AND token_hash = ?",
+                (user_id, token_hash),
+            )
+        dataset_id = _insert_dataset(
+            conn, user_id, name, contract, user_id, "contract_created"
+        )
+        conn.execute(
+            "INSERT INTO builder_create_tokens "
+            "(user_id, token_hash, dataset_id, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (user_id, token_hash, dataset_id, now.isoformat()),
+        )
+        return dataset_id, False
+
+
 def _token_key(token):
     # Only a hash is stored, so a leaked database cannot claim a pending contract.
     return hashlib.sha256(token.encode()).hexdigest()
@@ -6797,6 +6855,14 @@ def _init_recurring(conn):
         CREATE INDEX IF NOT EXISTS ingest_idempotency_expiry
             ON ingest_idempotency(expires_at);
 
+        CREATE TABLE IF NOT EXISTS builder_create_tokens (
+            user_id INTEGER NOT NULL,
+            token_hash TEXT NOT NULL,
+            dataset_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, token_hash)
+        );
+
         CREATE TABLE IF NOT EXISTS api_keys (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL,
@@ -7729,6 +7795,10 @@ def delete_account(db_path, user_id) -> bool:
         # numeric user id is later reused.
         conn.execute("DELETE FROM api_keys WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM ingest_idempotency WHERE user_id = ?", (user_id,))
+        conn.execute(
+            "DELETE FROM builder_create_tokens WHERE user_id = ?",
+            (user_id,),
+        )
         conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
         if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table'"

@@ -838,6 +838,32 @@ async function keyboardTask(sessionId) {
   return { steps };
 }
 
+/* Crisis-state traversal (track BD): expired-form, lockout,
+ * and draft-banner states get the same forward Tab inventory,
+ * Shift+Tab reverse mirror, and tab-stop bound as audited
+ * pages. Runs AUDIT_JS first so proof ids exist, then walks
+ * forward and backwards through the first stops. */
+async function crisisAudit(sessionId, name) {
+  await evaluate(sessionId, AUDIT_JS);
+  const tabs = await tabTraversal(sessionId, 400);
+  const forward = tabs.map((t) => t.proofId)
+    .filter((id) => id !== null).slice(0, 12);
+  let reverse = null;
+  if (forward.length >= 3) {
+    await evaluate(sessionId,
+      "document.querySelector('[data-proof-id=\"" +
+      forward[forward.length - 1] + "\"]').focus(); true");
+    const backward = [];
+    for (let i = 0; i < forward.length - 1; i++) {
+      await pressShiftTab(sessionId);
+      const state = await evaluate(sessionId, FOCUS_STATE_JS);
+      backward.push(state ? state.proofId : null);
+    }
+    reverse = { forward, backward };
+  }
+  return { name, tabStops: tabs.length, reverse };
+}
+
 /* Keyboard failure recovery (track AZ). The messy paths a
  * keyboard user actually hits: wrong password, a builder
  * validation error, a failed check with a warning to
@@ -895,6 +921,7 @@ async function rotatePasswordElsewhere(username, current, next) {
 
 async function keyboardRecovery(sessionId) {
   const steps = [];
+  const crisis = [];
   const step = async (name, ok, detail) => {
     steps.push({ name, ok: !!ok, detail: detail || "",
                  focus: await focusInfo(sessionId) });
@@ -1244,6 +1271,7 @@ async function keyboardRecovery(sessionId) {
     state = await draftState();
     await step("draft-inside-48h", aged && state.banner,
       "banner offered at 47h55m " + state.banner);
+    crisis.push(await crisisAudit(sessionId, "draft-banner"));
     aged = await ageDraft(48 * 3600 * 1000 + 5 * 60 * 1000);
     await navigate(sessionId, config.base + "/datasets/new");
     await sleep(300);
@@ -1291,6 +1319,7 @@ async function keyboardRecovery(sessionId) {
         state.body.includes("builder draft"),
       "focus " + state.focusId + ", heading " +
         JSON.stringify(state.heading));
+    crisis.push(await crisisAudit(sessionId, "expired-form"));
     hit = await tabUntil(sessionId,
       'el.tagName === "A" && el.textContent.trim() === ' +
       '"Return to your datasets"');
@@ -1372,6 +1401,7 @@ async function keyboardRecovery(sessionId) {
         state.summary.includes("15 minutes"),
       "focus " + state.focusId + ", summary " +
         JSON.stringify(state.summary.slice(0, 90)));
+    crisis.push(await crisisAudit(sessionId, "lockout"));
     hit = await tabUntil(sessionId,
       'el.tagName === "A" && el.textContent.trim() === ' +
       '"Forgot your password?"');
@@ -1392,7 +1422,7 @@ async function keyboardRecovery(sessionId) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });
   }
-  return { steps };
+  return { steps, crisis };
 }
 
 async function auditPage(sessionId, page, viewport) {

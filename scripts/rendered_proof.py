@@ -123,6 +123,12 @@ TAB_STOP_BOUNDS = {
 # Pages where Shift+Tab reverse traversal is asserted.
 REVERSE_PAGES = ["builder", "run", "login", "dataset"]
 
+# Crisis states (track BD): states reached mid-recovery, not
+# by URL, with recorded tab-stop bounds like audited pages.
+CRISIS_BOUNDS = {
+    "expired-form": 12, "lockout": 16, "draft-banner": 128,
+}
+
 CONTRACT = {
     "name": "weekly-orders",
     "columns": [
@@ -715,6 +721,43 @@ def recovery_defects(recovery):
     return defects
 
 
+def crisis_defects(recovery):
+    """Judge crisis-state traversal (track BD).
+
+    Each state must be captured, stay within its tab-stop
+    bound, and walk Shift+Tab backwards through the forward
+    stops in exact reverse.
+    """
+    crisis = (recovery or {}).get("crisis") or []
+    by_name = {entry.get("name"): entry for entry in crisis}
+    defects = []
+    for name, bound in CRISIS_BOUNDS.items():
+        entry = by_name.get(name)
+        if entry is None:
+            defects.append(
+                f"crisis {name}: traversal did not run")
+            continue
+        stops = entry.get("tabStops")
+        if not isinstance(stops, int) or stops < 1:
+            defects.append(
+                f"crisis {name}: no tab stops recorded")
+        elif stops > bound:
+            defects.append(
+                f"crisis {name}: {stops} tab stops exceeds "
+                f"the recorded bound of {bound}")
+        reverse = entry.get("reverse")
+        if not reverse:
+            defects.append(
+                f"crisis {name}: Shift+Tab reverse traversal "
+                "did not run")
+        elif reverse["backward"] != reverse["forward"][-2::-1]:
+            defects.append(
+                f"crisis {name}: Shift+Tab sequence "
+                f"{reverse['backward']} does not reverse the "
+                f"forward stops {reverse['forward']}")
+    return defects
+
+
 def position_defects(label, pages, needles):
     """Assert identity needles are placed inside the page box.
 
@@ -1052,6 +1095,10 @@ def write_report(path, browser_name, results, defects, weasy,
         "  validation error (summary focused, link jumps to",
         "  the field), failed check acknowledged, and session",
         "  expiry with builder draft restore after re-login.",
+        "- Crisis states (track BD): expired-form, lockout, and",
+        "  draft-banner states walk forward and Shift+Tab",
+        "  backwards in exact reverse within recorded tab-stop",
+        "  bounds.",
         "- True expiry and lockout (track BC): password changed",
         "  in a second session invalidates this browser session",
         "  server-side (cookie intact) and the draft restores",
@@ -1319,6 +1366,7 @@ def main():
         defects.extend(classify(result))
     defects.extend(task_defects(payload.get("task")))
     defects.extend(recovery_defects(payload.get("recovery")))
+    defects.extend(crisis_defects(payload.get("recovery")))
     chromium_pdf, pdf_defects = check_chromium_pdfs(out_dir, token)
     defects.extend(pdf_defects)
 
