@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Thread changed{% endblock %}
+{% block content %}
+<h1>This conversation changed while you were writing</h1>
+<p class="error" role="alert">Nothing was sent yet. The
+conversation &ldquo;{{ stale.subject }}&rdquo; changed after
+the page loaded{% if stale.closed_at %} and is now closed{%
+elif stale.handled_at %} and is now marked handled{% endif %}.
+Review what is new, then confirm to post anyway or go back
+and re-read the thread.</p>
+{% for r in stale.new_replies %}
+<p class="muted">New {% if r.author == "operator" %}operator{%
+else %}user{% endif %} reply{% if r.final %} (final){% endif %}
+({{ r.created_at[:10] }}): {{ r.body }}</p>
+{% endfor %}
+{% for n in stale.new_notes %}
+<p class="muted">New internal note by {{ n.author or "an operator" }}
+({{ n.created_at[:10] }}): {{ n.body }}</p>
+{% endfor %}
+{% if not stale.new_replies and not stale.new_notes %}
+<p class="muted">No new replies or notes; the handled or
+closed state changed.</p>
+{% endif %}
+<form method="post" action="{{ action }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><label>Your text, not yet sent. Edit it here if the new
+  activity changes what you want to say.
+    <textarea name="body" rows="4" maxlength="4000" required>{{ body }}</textarea>
+  </label></p>
+  {% if final %}<input type="hidden" name="final" value="1">{% endif %}
+  {% if corrects_note_id %}<input type="hidden" name="corrects_note_id" value="{{ corrects_note_id }}">{% endif %}
+  <input type="hidden" name="thread_version" value="{{ stale.current_version }}">
+  <input type="hidden" name="confirm_stale" value="1">
+  <p><button type="submit" class="btn">Post anyway</button>
+  <a href="{{ url_for('pilot.admin_support') }}">Go back and re-read</a></p>
+</form>
+{% endblock %}

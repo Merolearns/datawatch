@@ -37,6 +37,11 @@ ENTRIES = [
             "The final reply is labeled, and a closed "
             "conversation asks you to start a new message "
             "instead of adding follow-ups.",
+            "If a support conversation was closed by "
+            "mistake, the beta operator can reopen it: "
+            "you can add follow-ups again, the reopening "
+            "is labeled on your support page, and the "
+            "close stays in the operator history.",
             "Your support messages now page newest first "
             "with counts, so older conversations stay "
             "reachable. A conversation holds at most 50 "

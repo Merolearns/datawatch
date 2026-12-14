@@ -201,6 +201,16 @@ def init_db(db_path) -> None:
                 message_id INTEGER NOT NULL,
                 author TEXT,
                 body TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                corrects_note_id INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS support_events (
+                id INTEGER PRIMARY KEY,
+                message_id INTEGER NOT NULL,
+                event TEXT NOT NULL,
+                actor TEXT,
+                detail TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -219,6 +229,9 @@ def init_db(db_path) -> None:
         _add_column_if_missing(
             conn, "support_replies", "final", "INTEGER NOT NULL DEFAULT 0")
         _add_column_if_missing(conn, "support_notes", "author", "TEXT")
+        # Track BH: correction-note links.
+        _add_column_if_missing(
+            conn, "support_notes", "corrects_note_id", "INTEGER")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS"
             " idx_support_one_final_reply"
@@ -7852,6 +7865,16 @@ def delete_account(db_path, user_id) -> bool:
             ).fetchone():
                 conn.execute(
                     "DELETE FROM support_notes WHERE message_id IN"
+                    " (SELECT id FROM support_messages"
+                    " WHERE user_id = ?)",
+                    (user_id,),
+                )
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='support_events'"
+            ).fetchone():
+                conn.execute(
+                    "DELETE FROM support_events WHERE message_id IN"
                     " (SELECT id FROM support_messages"
                     " WHERE user_id = ?)",
                     (user_id,),
