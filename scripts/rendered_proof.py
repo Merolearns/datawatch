@@ -705,6 +705,8 @@ RECOVERY_STEPS = [
     "different-user-no-draft", "owner-draft-still-offered",
     "draft-inside-48h", "draft-past-48h-discarded",
     "stale-csrf-message", "stale-csrf-recovery",
+    # Track BF: clone double submit replays, notice focused.
+    "clone-double-submit-replay", "replay-notice-focus",
     "login-lockout-message", "lockout-reset-link",
     "lockout-other-account-signs-in",
 ]

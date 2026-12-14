@@ -46,6 +46,16 @@ ENTRIES = [
             "draft-banner screens now get the same "
             "forward and backwards keyboard traversal "
             "checks as regular pages.",
+            "Contract import and dataset clone now carry "
+            "the same one-time token as the builder: "
+            "submitting either twice, or retrying after "
+            "the success page was lost, lands on the "
+            "dataset the first submit created instead of "
+            "making a second copy. A retry with changed "
+            "values explains itself and creates nothing "
+            "until you submit again on purpose, and the "
+            "already-saved note takes keyboard focus so "
+            "it is announced, not buried mid-page.",
         ],
     },
     {

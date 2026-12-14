@@ -17,6 +17,25 @@
     var heading = document.getElementById("error-heading");
     if (heading && heading.getAttribute("data-autofocus")) {
       heading.focus();
+    } else {
+      // A replay notice (already saved, no duplicate made)
+      // takes focus the same way, so keyboard and
+      // screen-reader users hear why they landed here
+      // instead of tabbing from the top to find it.
+      var notice = document.querySelector("[data-notice-focus]");
+      if (notice) {
+        notice.focus();
+        // Drop the notice parameter so a refresh does not
+        // steal focus back to a notice already read.
+        try {
+          var url = new URL(window.location.href);
+          if (url.searchParams.has("notice")) {
+            url.searchParams.delete("notice");
+            window.history.replaceState(
+              null, "", url.pathname + url.search + url.hash);
+          }
+        } catch (err) { /* ignore */ }
+      }
     }
   }
   // Builder draft cleanup: a successful builder save
