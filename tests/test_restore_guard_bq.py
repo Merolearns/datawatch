@@ -93,7 +93,8 @@ def test_restore_with_known_text_parks_nothing(app_client):
         data={"kind": "reply", "draft_id": str(older_id),
               "current_body": "newest version"},
         follow_redirects=True).get_data(as_text=True)
-    assert "nothing you typed was lost" not in page
+    # Track BU: known text reads as already kept, not lost.
+    assert "already kept as an existing draft version" in page
     assert sorted(live_bodies(db)) == [
         "newest version", "older version"]
 

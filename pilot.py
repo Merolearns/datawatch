@@ -892,11 +892,13 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
     text typed but never parked would be lost on reload.
     When the current text differs from every stored live
     version it is parked first, so nothing typed is lost.
-    Returns (parked, evicted).
+    Returns (state, evicted): state is "parked", "kept"
+    when the text already matches a stored version, or
+    None when there was no text.
     """
     body = (current_body or "").strip()[:MAX_BODY]
     if not body:
-        return False, 0
+        return None, 0
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
     redacted = redact_secrets(body)
@@ -906,10 +908,10 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
         " AND discarded_at IS NULL",
         (operator_user_id, message_id, kind))]
     if redacted in live:
-        return False, 0
+        return "kept", 0
     evicted = _save_draft(
         conn, operator_user_id, message_id, kind, body)
-    return True, evicted
+    return "parked", evicted
 
 
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
@@ -923,21 +925,21 @@ def _park_both_kinds(conn, operator_user_id, message_id, kind):
     "both" when both boxes had unsaved text.
     """
     other = "note" if kind == "reply" else "reply"
-    parked, evicted = _park_displaced(
+    state, evicted = _park_displaced(
         conn, operator_user_id, message_id, kind,
         request.form.get("current_body", ""))
-    other_parked, other_evicted = _park_displaced(
+    other_state, other_evicted = _park_displaced(
         conn, operator_user_id, message_id, other,
         request.form.get("other_body", ""))
-    if parked and other_parked:
-        displaced = "both"
-    elif parked:
-        displaced = kind
-    elif other_parked:
-        displaced = other
-    else:
-        displaced = None
-    return displaced, evicted + other_evicted
+    parked = [k for k, st in ((kind, state), (other, other_state))
+              if st == "parked"]
+    kept = [k for k, st in ((kind, state), (other, other_state))
+            if st == "kept"]
+    displaced = "both" if len(parked) == 2 else (
+        parked[0] if parked else None)
+    already = "both" if len(kept) == 2 else (
+        kept[0] if kept else None)
+    return displaced, already, evicted + other_evicted
 
 
 def purge_expired_drafts(db_path, now=None):
@@ -1315,6 +1317,7 @@ def admin_support():
         draft_evicted=request.args.get("draft_evicted") == "1",
         draft_displaced=request.args.get(
             "draft_displaced") or "",
+        draft_kept=request.args.get("draft_kept") or "",
         discarded_drafts=discarded_drafts,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
@@ -1649,7 +1652,7 @@ def admin_support_draft_undiscard(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     with _connect(_db()) as conn:
-        displaced, park_evicted = _park_both_kinds(
+        displaced, already, park_evicted = _park_both_kinds(
             conn, session.get("user_id"), message_id, kind)
         restored, evicted, expired = _undiscard_draft(
             conn, session.get("user_id"), message_id, kind,
@@ -1659,11 +1662,11 @@ def admin_support_draft_undiscard(message_id):
         return _admin_back(
             done="draft_undo_expired" if expired
             else "draft_undo_gone",
-            draft_displaced=displaced)
+            draft_displaced=displaced, draft_kept=already)
     return _admin_back(
         done="draft_undiscarded",
         draft_evicted=1 if (evicted or park_evicted) else None,
-        draft_displaced=displaced)
+        draft_displaced=displaced, draft_kept=already)
 
 
 @bp.route("/admin/support/<int:message_id>/draft-restore",
@@ -1681,6 +1684,7 @@ def admin_support_draft_restore(message_id):
         kind = "reply"
     draft_id = _form_draft_id()
     displaced = None
+    already = None
     evicted = 0
     if draft_id is not None:
         with _connect(_db()) as conn:
@@ -1693,7 +1697,7 @@ def admin_support_draft_restore(message_id):
                  message_id, kind)).fetchone()
             if live is None:
                 return _admin_back(done="draft_undo_gone")
-            displaced, evicted = _park_both_kinds(
+            displaced, already, evicted = _park_both_kinds(
                 conn, session.get("user_id"), message_id, kind)
             # Parking may have evicted the target itself when
             # the cap was full; the version the operator
@@ -1736,7 +1740,7 @@ def admin_support_draft_restore(message_id):
     return _admin_back(
         done="draft_restored",
         draft_evicted=1 if evicted else None,
-        draft_displaced=displaced)
+        draft_displaced=displaced, draft_kept=already)
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])
