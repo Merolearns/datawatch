@@ -481,7 +481,10 @@ app generates an ephemeral secret at startup and sessions do not survive a
 restart.
 
 Rotating the secret: set `DATAWATCH_SECRET_PREVIOUS` to the old value and
-`DATAWATCH_SECRET_PREVIOUS_KEY_ID` to the old key id, set
+`DATAWATCH_SECRET_PREVIOUS_KEY_ID` to the exact key id the old secret
+issued tokens under (that is `current` if you never set
+`DATAWATCH_SECRET_KEY_ID`; the `previous` default only matches tokens
+issued under that label), set
 `DATAWATCH_SECRET` to the new value with a fresh
 `DATAWATCH_SECRET_KEY_ID`, then restart. Everyone signs in again (session
 cookies were signed with the old secret). For seven days, one-time form
