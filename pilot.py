@@ -30,6 +30,11 @@ MAX_SUPPORT_PER_HOUR = 5
 MAX_SUBJECT = 120
 MAX_BODY = 4000
 ADMIN_PAGE_SIZE = 25
+USER_PAGE_SIZE = 10
+# A thread holds at most this many replies (both sides). Past
+# that, the honest path is a fresh message, not a longer thread.
+MAX_THREAD_REPLIES = 50
+MAX_THREAD_NOTES = 100
 
 # Pilot success bar from the plan verdict: same contract on 3 or more
 # separate deliveries, 1 report forwarded, 1 stated price or paid
@@ -63,6 +68,18 @@ def _connect(db_path):
             id INTEGER PRIMARY KEY,
             message_id INTEGER NOT NULL,
             author TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    # Internal operator notes: admin surfaces only, never shown
+    # to the user and never part of the account export.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS support_notes (
+            id INTEGER PRIMARY KEY,
+            message_id INTEGER NOT NULL,
             body TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
@@ -148,14 +165,69 @@ def _recent_support_writes(conn, user_id):
     return messages + follow_ups
 
 
-def _page_args(total):
+def _page_args(total, size=ADMIN_PAGE_SIZE):
     """Clamped 1-based page from the query string."""
     try:
         page = int(request.args.get("page", "1"))
     except ValueError:
         page = 1
-    pages = max(1, -(-total // ADMIN_PAGE_SIZE))
+    pages = max(1, -(-total // size))
     return min(max(1, page), pages), pages
+
+
+def _insert_reply_capped(conn, message_id, author, body):
+    """Insert a reply only under the cap, atomically.
+
+    One conditional statement, so concurrent user and operator
+    replies at the boundary cannot both slip past a
+    check-then-insert race. Returns True when inserted.
+    """
+    cur = conn.execute(
+        "INSERT INTO support_replies"
+        " (message_id, author, body, created_at)"
+        " SELECT ?, ?, ?, ?"
+        " WHERE (SELECT COUNT(*) FROM support_replies"
+        " WHERE message_id=?) < ?",
+        (message_id, author, redact_secrets(body),
+         _now().isoformat(), message_id, MAX_THREAD_REPLIES),
+    )
+    return cur.rowcount == 1
+
+
+def _notes(conn, message_ids):
+    """Operator notes grouped by message id, oldest first."""
+    grouped = {mid: [] for mid in message_ids}
+    if not message_ids:
+        return grouped
+    marks = ",".join("?" for _ in message_ids)
+    for row in conn.execute(
+        "SELECT id, message_id, body, created_at"
+        " FROM support_notes WHERE message_id IN (%s)"
+        " ORDER BY id" % marks,
+        tuple(message_ids),
+    ):
+        grouped[row["message_id"]].append(dict(row))
+    return grouped
+
+
+def _parse_cursor(raw):
+    """Admin list cursor: handled flag, last activity, id.
+
+    Returns None for a missing or malformed cursor, which the
+    list treats as the first page instead of erroring.
+    """
+    if not raw:
+        return None
+    parts = raw.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        handled, activity, mid = (int(p) for p in parts)
+    except ValueError:
+        return None
+    if handled not in (0, 1) or activity < 0 or mid < 1:
+        return None
+    return handled, activity, mid
 
 
 @bp.route("/support", methods=["GET", "POST"])
@@ -166,6 +238,7 @@ def support():
     subject = ""
     body = ""
     sent = request.args.get("sent") == "1"
+    full = request.args.get("full") == "1"
     if request.method == "POST":
         subject = request.form.get("subject", "").strip()
         body = request.form.get("body", "").strip()
@@ -200,19 +273,26 @@ def support():
             "SELECT COUNT(*) FROM support_messages WHERE user_id=?",
             (session["user_id"],),
         ).fetchone()[0]
+        page, pages = _page_args(mine_total, USER_PAGE_SIZE)
+        # Newest first by id: ids never change, so pages stay
+        # put while replies arrive on older threads.
         mine = [dict(r) for r in conn.execute(
             "SELECT id, subject, body, created_at, handled_at"
             " FROM support_messages"
-            " WHERE user_id=? ORDER BY id DESC LIMIT 20",
-            (session["user_id"],),
+            " WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+            (session["user_id"], USER_PAGE_SIZE,
+             (page - 1) * USER_PAGE_SIZE),
         )]
         replies = _threads(conn, [m["id"] for m in mine])
     for m in mine:
         m["replies"] = replies[m["id"]]
+        m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
     return render_template(
-        "support.html", error=error, sent=sent,
+        "support.html", error=error, sent=sent, full=full,
         subject=subject, body=body,
         mine=mine, mine_total=mine_total,
+        page=page, pages=pages,
+        max_thread_replies=MAX_THREAD_REPLIES,
     ), status
 
 
@@ -232,12 +312,8 @@ def support_follow_up(message_id):
         if _recent_support_writes(conn, session["user_id"]) \
                 >= MAX_SUPPORT_PER_HOUR:
             return redirect(url_for("pilot.support", sent=0))
-        conn.execute(
-            "INSERT INTO support_replies"
-            " (message_id, author, body, created_at)"
-            " VALUES (?, 'user', ?, ?)",
-            (message_id, redact_secrets(body), _now().isoformat()),
-        )
+        if not _insert_reply_capped(conn, message_id, "user", body):
+            return redirect(url_for("pilot.support", full=1))
         # A follow-up reopens a handled thread.
         conn.execute(
             "UPDATE support_messages SET handled_at=NULL WHERE id=?",
@@ -250,28 +326,92 @@ def support_follow_up(message_id):
 @bp.route("/admin/support")
 @_admin_required
 def admin_support():
+    # Cursor pagination, not offsets: marking a thread handled
+    # moves it below every open thread, which under offsets
+    # shifts later pages and can skip an open thread. The
+    # cursor anchors on the last row shown (handled flag,
+    # latest reply id, message id), so the next page starts
+    # strictly after it whatever changed above.
+    cursor = _parse_cursor(request.args.get("cursor", ""))
     with _connect(_db()) as conn:
         total = conn.execute(
             "SELECT COUNT(*) FROM support_messages"
         ).fetchone()[0]
-        page, pages = _page_args(total)
+        unhandled = conn.execute(
+            "SELECT COUNT(*) FROM support_messages"
+            " WHERE handled_at IS NULL"
+        ).fetchone()[0]
+        where = ""
+        params = []
+        if cursor is not None:
+            handled, activity, mid = cursor
+            where = (
+                " WHERE (s.handled_at IS NOT NULL) > ?"
+                " OR ((s.handled_at IS NOT NULL) = ?"
+                " AND COALESCE((SELECT MAX(r.id)"
+                " FROM support_replies r"
+                " WHERE r.message_id = s.id), 0) < ?)"
+                " OR ((s.handled_at IS NOT NULL) = ?"
+                " AND COALESCE((SELECT MAX(r.id)"
+                " FROM support_replies r"
+                " WHERE r.message_id = s.id), 0) = ?"
+                " AND s.id < ?)"
+            )
+            params = [handled, handled, activity,
+                      handled, activity, mid]
         rows = [dict(r) for r in conn.execute(
-            "SELECT s.id, s.subject, s.body, s.created_at, s.handled_at,"
-            " u.username FROM support_messages s"
-            " JOIN users u ON u.id = s.user_id"
-            " ORDER BY s.handled_at IS NOT NULL,"
+            "SELECT s.id, s.subject, s.body, s.created_at,"
+            " s.handled_at, u.username,"
+            " (s.handled_at IS NOT NULL) AS handled_flag,"
             " COALESCE((SELECT MAX(r.id) FROM support_replies r"
-            " WHERE r.message_id = s.id), 0) DESC, s.id DESC"
-            " LIMIT ? OFFSET ?",
-            (ADMIN_PAGE_SIZE, (page - 1) * ADMIN_PAGE_SIZE),
+            " WHERE r.message_id = s.id), 0) AS activity"
+            " FROM support_messages s"
+            " JOIN users u ON u.id = s.user_id"
+            + where +
+            " ORDER BY handled_flag, activity DESC, s.id DESC"
+            " LIMIT ?",
+            (*params, ADMIN_PAGE_SIZE + 1),
         )]
+        has_next = len(rows) > ADMIN_PAGE_SIZE
+        rows = rows[:ADMIN_PAGE_SIZE]
         replies = _threads(conn, [m["id"] for m in rows])
+        notes = _notes(conn, [m["id"] for m in rows])
     for m in rows:
         m["replies"] = replies[m["id"]]
+        m["notes"] = notes[m["id"]]
+        m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
+    next_cursor = None
+    if has_next and rows:
+        last = rows[-1]
+        next_cursor = "%d.%d.%d" % (
+            last["handled_flag"], last["activity"], last["id"])
     return render_template(
         "admin_support.html", messages=rows,
-        total=total, page=page, pages=pages,
+        total=total, unhandled=unhandled,
+        cursor=request.args.get("cursor", "") if cursor else "",
+        next_cursor=next_cursor,
+        full=request.args.get("full") == "1",
+        note_full=request.args.get("note_full") == "1",
+        done=request.args.get("done", ""),
+        max_thread_replies=MAX_THREAD_REPLIES,
+        max_thread_notes=MAX_THREAD_NOTES,
     )
+
+
+def _admin_back(done=None):
+    """Return to the admin page the form was on, cursor intact.
+
+    The done flag confirms the action landed even when the
+    thread moved off the returned page (a reply bumps its
+    activity, a handled thread drops below the open ones).
+    """
+    cursor = _parse_cursor(request.args.get("cursor", ""))
+    args = {}
+    if cursor is not None:
+        args["cursor"] = "%d.%d.%d" % cursor
+    if done:
+        args["done"] = done
+    return redirect(url_for("pilot.admin_support", **args))
 
 
 @bp.route("/admin/support/<int:message_id>/reply", methods=["POST"])
@@ -284,15 +424,42 @@ def admin_support_reply(message_id):
                 "SELECT 1 FROM support_messages WHERE id=?",
                 (message_id,),
             ).fetchone():
-                conn.execute(
-                    "INSERT INTO support_replies"
-                    " (message_id, author, body, created_at)"
-                    " VALUES (?, 'operator', ?, ?)",
+                if not _insert_reply_capped(
+                        conn, message_id, "operator", body):
+                    return redirect(url_for(
+                        "pilot.admin_support", full=1))
+                conn.commit()
+                return _admin_back(done="reply")
+    return _admin_back()
+
+
+@bp.route("/admin/support/<int:message_id>/note", methods=["POST"])
+@_admin_required
+def admin_support_note(message_id):
+    """Internal operator note: admin surfaces only, ever."""
+    body = request.form.get("body", "").strip()
+    if body and len(body) <= MAX_BODY:
+        with _connect(_db()) as conn:
+            if conn.execute(
+                "SELECT 1 FROM support_messages WHERE id=?",
+                (message_id,),
+            ).fetchone():
+                cur = conn.execute(
+                    "INSERT INTO support_notes"
+                    " (message_id, body, created_at)"
+                    " SELECT ?, ?, ?"
+                    " WHERE (SELECT COUNT(*) FROM support_notes"
+                    " WHERE message_id=?) < ?",
                     (message_id, redact_secrets(body),
-                     _now().isoformat()),
+                     _now().isoformat(), message_id,
+                     MAX_THREAD_NOTES),
                 )
                 conn.commit()
-    return redirect(url_for("pilot.admin_support"))
+                if cur.rowcount == 1:
+                    return _admin_back(done="note")
+                return redirect(url_for(
+                    "pilot.admin_support", note_full=1))
+    return _admin_back()
 
 
 @bp.route("/admin/support/<int:message_id>/handled", methods=["POST"])
@@ -305,7 +472,7 @@ def admin_support_handled(message_id):
             (_now().isoformat(), message_id),
         )
         conn.commit()
-    return redirect(url_for("pilot.admin_support"))
+    return _admin_back(done="handled")
 
 
 @bp.route("/beta-terms")

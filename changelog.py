@@ -31,6 +31,12 @@ ENTRIES = [
             "it is cleared only after a save succeeds. "
             "Backwards Shift+Tab traversal is checked "
             "on the login and dataset pages as well.",
+            "Your support messages now page newest first "
+            "with counts, so older conversations stay "
+            "reachable. A conversation holds at most 50 "
+            "replies; after that the page asks you to "
+            "start a new message instead of silently "
+            "growing one thread forever.",
         ],
     },
     {

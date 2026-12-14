@@ -194,6 +194,13 @@ def init_db(db_path) -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS support_notes (
+                id INTEGER PRIMARY KEY,
+                message_id INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS pending_contracts (
                 token TEXT PRIMARY KEY,
                 contract_json TEXT NOT NULL,
@@ -7733,6 +7740,18 @@ def delete_account(db_path, user_id) -> bool:
             ).fetchone():
                 conn.execute(
                     "DELETE FROM support_replies WHERE message_id IN"
+                    " (SELECT id FROM support_messages"
+                    " WHERE user_id = ?)",
+                    (user_id,),
+                )
+            # Operator notes are about the account too: they go
+            # with it, even though the user never saw them.
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table'"
+                " AND name='support_notes'"
+            ).fetchone():
+                conn.execute(
+                    "DELETE FROM support_notes WHERE message_id IN"
                     " (SELECT id FROM support_messages"
                     " WHERE user_id = ?)",
                     (user_id,),

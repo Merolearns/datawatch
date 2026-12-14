@@ -165,20 +165,21 @@ def test_admin_pagination(app_client):
             )
         conn.commit()
     page1 = client.get("/admin/support").get_data(as_text=True)
-    assert "Page 1 of 2" in page1
     assert "Next page" in page1
     assert "subject-00" not in page1
-    page2 = client.get(
-        "/admin/support?page=2"
-    ).get_data(as_text=True)
-    assert "Page 2 of 2" in page2
+    import re
+    href = re.search(
+        r'href="(/admin/support\?cursor=[^"]+)"', page1
+    ).group(1).replace("&amp;", "&")
+    page2 = client.get(href).get_data(as_text=True)
     assert "subject-00" in page2
-    assert "Previous page" in page2
-    # Out-of-range pages clamp instead of erroring.
+    assert "Next page" not in page2
+    assert "First page" in page2
+    # A malformed cursor lands on the first page, not an error.
     clamped = client.get(
-        "/admin/support?page=99"
+        "/admin/support?cursor=bogus"
     ).get_data(as_text=True)
-    assert "Page 2 of 2" in clamped
+    assert "subject-00" not in clamped
 
 
 def test_pilot_pagination(app_client):

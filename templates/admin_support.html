@@ -3,8 +3,16 @@
 {% block content %}
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
-<p class="muted">{{ total }} messages, unhandled first.
-Page {{ page }} of {{ pages }}.</p>
+{% if done == "reply" %}<p class="note">Reply sent. The thread
+may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% endif %}
+{% if note_full %}<p class="error" role="alert">That conversation
+has reached its limit of {{ max_thread_notes }} internal notes,
+so the note was not saved.</p>{% endif %}
+{% if full %}<p class="error" role="alert">That conversation
+has reached its limit of {{ max_thread_replies }} replies, so
+the reply was not sent. The user can start a new message.</p>{% endif %}
+<p class="muted">{{ total }} messages, {{ unhandled }} unhandled,
+unhandled first, then most recent activity.</p>
 {% for m in messages %}
 <section class="panel">
   <h2>{{ m.subject }}</h2>
@@ -13,20 +21,37 @@ Page {{ page }} of {{ pages }}.</p>
   {% for r in m.replies %}
   <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
-  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id) }}">
+  {% for n in m.notes %}
+  <p class="muted">Internal note ({{ n.created_at[:10] }}, never
+  shown to the user): {{ n.body }}</p>
+  {% endfor %}
+  {% if m.thread_full %}
+  <p class="muted">This conversation has reached its limit of
+  {{ max_thread_replies }} replies; no more replies can be
+  added. Internal notes still work.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('pilot.admin_support_reply', message_id=m.id, cursor=cursor) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <p><label>Reply
       <textarea name="body" rows="3" maxlength="4000" required></textarea>
     </label></p>
     <p><button type="submit" class="btn">Send reply</button></p>
   </form>
+  {% endif %}
+  <form method="post" action="{{ url_for('pilot.admin_support_note', message_id=m.id, cursor=cursor) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <p><label>Internal note (never shown to the user)
+      <textarea name="body" rows="2" maxlength="4000" required></textarea>
+    </label></p>
+    <p><button type="submit" class="btn">Add note</button></p>
+  </form>
   {% if not m.handled_at %}
-  <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id) }}">
+  <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id, cursor=cursor) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="btn">Mark handled</button>
   </form>
   {% endif %}
 </section>
 {% endfor %}
-<p>{% if page > 1 %}<a href="{{ url_for('pilot.admin_support', page=page-1) }}">Previous page</a> {% endif %}{% if page < pages %}<a href="{{ url_for('pilot.admin_support', page=page+1) }}">Next page</a>{% endif %}</p>
+<p>{% if cursor %}<a href="{{ url_for('pilot.admin_support') }}">First page</a> {% endif %}{% if next_cursor %}<a href="{{ url_for('pilot.admin_support', cursor=next_cursor) }}">Next page</a>{% endif %}</p>
 {% endblock %}

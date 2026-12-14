@@ -11,12 +11,18 @@ tax IDs, client names, or file contents. Some likely secrets
 are hidden automatically before your message is saved, but
 that cannot catch everything. New messages and follow-ups
 share a limit of five per hour. Only the person
-running the beta can read messages. They are kept until you
-delete your account, and deleted with it. See the
+running the beta can read messages, and may keep internal
+notes on a conversation for triage; notes are never shown to
+you or included in your account export. Messages and notes
+are kept until you delete your account, and deleted with it.
+See the
 <a href="/beta-terms">draft beta terms</a>.</p>
 {% if sent %}<p class="note">Message sent. Thank you.</p>{% endif %}
+{% if full %}<p class="error" role="alert">That conversation has
+reached its limit of {{ max_thread_replies }} replies, so the
+follow-up was not sent. Please start a new message below.</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="{{ url_for('pilot.support') }}">
+<form method="post" id="new-message" action="{{ url_for('pilot.support') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p><label>Subject
     <input type="text" name="subject" maxlength="120" required value="{{ subject }}">
@@ -28,10 +34,13 @@ delete your account, and deleted with it. See the
 </form>
 {% if mine %}
 <h2>Your messages</h2>
-<p class="muted">Showing {{ mine|length }} of {{ mine_total }}.
+<p class="muted">Showing {{ mine|length }} of {{ mine_total }},
+newest conversation first. Page {{ page }} of {{ pages }}.
 "Handled" means the message has been read and acted on or
 closed. Replies from the person running the beta appear here;
-adding a follow-up reopens a handled message.</p>
+adding a follow-up reopens a handled message. A conversation
+holds at most {{ max_thread_replies }} replies; after that,
+start a new message.</p>
 {% for m in mine %}
 <section class="panel">
   <h3>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.handled_at %} - handled{% else %} - open{% endif %}{% if m.replies and m.replies[-1].author == "operator" %} - support replied, your turn{% endif %}</h3>
@@ -39,6 +48,17 @@ adding a follow-up reopens a handled message.</p>
   {% for r in m.replies %}
   <p class="muted">{% if r.author == "operator" %}Beta operator{% else %}You{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
+  {% if m.thread_full %}
+  <p class="muted">This conversation has reached its limit of
+  {{ max_thread_replies }} replies.
+  <a href="#new-message">Start a new message</a> to continue.</p>
+  {% else %}
+  {% if m.replies|length >= max_thread_replies - 10 %}
+  <p class="muted">This conversation has {{ m.replies|length }}
+  of {{ max_thread_replies }} replies. After the limit, start a
+  new message and mention this subject so the context carries
+  over.</p>
+  {% endif %}
   <form method="post" action="{{ url_for('pilot.support_follow_up', message_id=m.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <p><label>Add a follow-up
@@ -46,7 +66,9 @@ adding a follow-up reopens a handled message.</p>
     </label></p>
     <p><button type="submit" class="btn">Send follow-up</button></p>
   </form>
+  {% endif %}
 </section>
 {% endfor %}
+<p>{% if page > 1 %}<a href="{{ url_for('pilot.support', page=page-1) }}">Newer messages</a> {% endif %}{% if page < pages %}<a href="{{ url_for('pilot.support', page=page+1) }}">Older messages</a>{% endif %}</p>
 {% endif %}
 {% endblock %}
