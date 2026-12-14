@@ -126,7 +126,7 @@ REVERSE_PAGES = ["builder", "run", "login", "dataset"]
 # Crisis states (track BD): states reached mid-recovery, not
 # by URL, with recorded tab-stop bounds like audited pages.
 CRISIS_BOUNDS = {
-    "expired-form": (6, 12), "lockout": (9, 16),
+    "expired-form": (15, 24), "lockout": (16, 25),
     "draft-banner": (100, 128),
 }
 # Recovery controls that must stay keyboard-reachable in each

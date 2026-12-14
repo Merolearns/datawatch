@@ -870,11 +870,14 @@ async function crisisAudit(sessionId, name) {
     .filter((id) => id !== null);
   let reverse = null;
   if (forward.length >= 3) {
+    // Start the reverse walk at the second-to-last stop:
+    // Shift+Tab from the wrapped first stop exits to body in
+    // headless Chrome instead of wrapping to the last stop.
     await evaluate(sessionId,
       "document.querySelector('[data-proof-id=\"" +
-      forward[forward.length - 1] + "\"]').focus(); true");
-    const backward = [];
-    for (let i = 0; i < forward.length - 1; i++) {
+      forward[forward.length - 2] + "\"]').focus(); true");
+    const backward = [forward[forward.length - 2]];
+    for (let i = 0; i < forward.length - 2; i++) {
       await pressShiftTab(sessionId);
       const state = await evaluate(sessionId, FOCUS_STATE_JS);
       backward.push(state ? state.proofId : null);
