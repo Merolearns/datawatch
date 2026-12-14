@@ -283,3 +283,21 @@ def test_undo_scoped_to_operator(app_client):
     # Still discarded, still recoverable by its operator.
     assert live_bodies(db) == []
     assert len(draft_rows(db)) == 1
+
+
+def test_discarded_versions_capped(app_client):
+    app, client, db, mid = setup_admin(app_client)
+    for i in range(pilot.DRAFT_DISCARDED_CAP + 3):
+        park(client, mid, f"discard me {i}")
+        draft_id = [r[0] for r in draft_rows(db)
+                    if r[1] == f"discard me {i}"][0]
+        client.post(
+            f"/admin/support/{mid}/draft-discard",
+            data={"kind": "reply", "draft_id": str(draft_id)},
+            follow_redirects=True)
+    discarded = [b for _, b, d in draft_rows(db)
+                 if d is not None]
+    assert len(discarded) == pilot.DRAFT_DISCARDED_CAP
+    assert "discard me 0" not in discarded
+    assert f"discard me {pilot.DRAFT_DISCARDED_CAP + 2}" \
+        in discarded
