@@ -51,7 +51,7 @@ start a new message.</p>
   <h3>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.closed_at %} - closed{% elif m.handled_at %} - handled{% else %} - open{% endif %}{% if m.replies and m.replies[-1].author == "operator" %} - support replied, your turn{% endif %}</h3>
   <p>{{ m.body }}</p>
   {% for r in m.replies %}
-  <p class="muted">{% if r.author == "operator" %}Beta operator{% else %}You{% endif %}{% if r.final %} final reply{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
+  <p class="muted">{% if r.author == "operator" %}Beta operator{% else %}You{% endif %}{% if r.final %} final reply{% elif r.was_final %} final reply (later reopened){% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
   {% for e in m.events if e.event == "reopened" %}
   <p class="muted">This conversation was reopened by the beta operator

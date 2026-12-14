@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Thread changed{% endblock %}
 {% block content %}
-<h1>This conversation changed while you were writing</h1>
+<h1 tabindex="-1" data-autofocus="1">This conversation changed while you were writing</h1>
 <p class="error" role="alert">Nothing was sent yet. The
 conversation &ldquo;{{ stale.subject }}&rdquo; changed after
 the page loaded{% if stale.closed_at %} and is now closed{%
@@ -17,7 +17,11 @@ else %}user{% endif %} reply{% if r.final %} (final){% endif %}
 <p class="muted">New internal note by {{ n.author or "an operator" }}
 ({{ n.created_at[:10] }}): {{ n.body }}</p>
 {% endfor %}
-{% if not stale.new_replies and not stale.new_notes %}
+{% for e in stale.new_events %}
+<p class="muted">Conversation {{ e.event }} by {{ e.actor or "an operator" }}
+({{ e.created_at[:10] }}){% if e.detail %}: {{ e.detail }}{% endif %}.</p>
+{% endfor %}
+{% if not stale.new_replies and not stale.new_notes and not stale.new_events %}
 <p class="muted">No new replies or notes; the handled or
 closed state changed.</p>
 {% endif %}
