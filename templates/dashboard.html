@@ -248,7 +248,7 @@
     </div>
     <div class="field">
       <label for="contract_json">Or paste contract JSON</label>
-      <textarea id="contract_json" name="contract_json" rows="4" placeholder='{"name": "Weekly orders", "columns": [{"name": "order_id", "type": "integer", "required": true, "unique": true}]}'></textarea>
+      <textarea id="contract_json" name="contract_json" rows="4" placeholder='{"name": "Weekly orders", "columns": [{"name": "order_id", "type": "integer", "required": true, "unique": true}]}'>{{ import_text or '' }}</textarea>
     </div>
     <button type="submit" class="btn">Import contract</button>
   </form>

@@ -1412,6 +1412,25 @@ def create_app(db_path=None):
             "(sessions will not survive a restart)."
         )
     app.config["SECRET_KEY"] = secret
+    # Secret rotation window (track BJ): the previous secret
+    # only verifies create tokens and claim fingerprints
+    # issued before rotation; new ones always use the
+    # current secret and its key id. Remove the previous
+    # pair after seven days, the longest token/claim life.
+    app.config["SECRET_KEY_PREVIOUS"] = os.environ.get(
+        "DATAWATCH_SECRET_PREVIOUS", "")
+    app.config["SECRET_KEY_ID"] = os.environ.get(
+        "DATAWATCH_SECRET_KEY_ID", store.DEFAULT_KEY_ID)
+    app.config["SECRET_KEY_PREVIOUS_ID"] = os.environ.get(
+        "DATAWATCH_SECRET_PREVIOUS_KEY_ID",
+        store.DEFAULT_PREVIOUS_KEY_ID)
+    if app.config["SECRET_KEY_PREVIOUS"] and \
+            app.config["SECRET_KEY_ID"] == \
+            app.config["SECRET_KEY_PREVIOUS_ID"]:
+        app.logger.warning(
+            "DATAWATCH_SECRET_KEY_ID matches the previous "
+            "key id; set a fresh label for the current "
+            "secret so rotation generations stay distinct.")
     app.config["DB_PATH"] = db_path
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     # Static assets are referenced through versioned URLs (static_url),
@@ -1544,7 +1563,7 @@ def create_app(db_path=None):
 
     def _render_dashboard(
         error=None, status=200, search="", status_filter="all", tag_filter="",
-        error_link=None,
+        error_link=None, import_text="",
     ):
         if status_filter not in health.STATUS_FILTERS:
             status_filter = "all"
@@ -1597,6 +1616,7 @@ def create_app(db_path=None):
             sample_dataset=sample_dataset,
             sample_run=sample_run,
             error_link=error_link,
+            import_text=import_text,
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
@@ -1715,6 +1735,11 @@ def create_app(db_path=None):
     @app.post("/datasets/import-contract")
     @login_required
     def dataset_contract_import():
+        # Pasted JSON is handed back on every refusal or
+        # conflict below, so recovery never means retyping
+        # or re-pasting the contract (track BJ). File uploads
+        # are not echoed into the textarea.
+        pasted = request.form.get("contract_json", "")
         upload = request.files.get("contract_file")
         if upload is not None and upload.filename:
             raw = upload.read(CONTRACT_IMPORT_MAX_BYTES + 1)
@@ -1740,7 +1765,9 @@ def create_app(db_path=None):
             )
         contract, error = _parse_contract_import(text)
         if error:
-            return _render_dashboard(f"Could not import contract: {error}", 400)
+            return _render_dashboard(
+                f"Could not import contract: {error}", 400,
+                import_text=pasted)
         token, refused, unverified = _resolve_create_token(
             request.form.get("create_token", ""))
         if refused:
@@ -1751,15 +1778,18 @@ def create_app(db_path=None):
                 "15 minutes, then reload this page and "
                 "submit the import again.",
                 429,
+                import_text=pasted,
             )
         try:
             dataset_id, create_state = store.create_dataset_once(
                 db_path, session["user_id"], contract["name"],
                 contract, token, kind="import",
                 secret=app.config["SECRET_KEY"],
+                **_secret_ring_kwargs(),
             )
         except store.QuotaExceeded as exc:
-            return _render_dashboard(str(exc), 400)
+            return _render_dashboard(
+                str(exc), 400, import_text=pasted)
         if create_state == "mismatch":
             original = store.get_dataset(db_path, dataset_id)
             return _render_dashboard(
@@ -1770,13 +1800,17 @@ def create_app(db_path=None):
                 f"from your dashboard (it is at "
                 f"/datasets/{dataset_id}), or submit the "
                 "import again to create a separate dataset; "
-                "the first dataset stays as it is either way.",
+                "the first dataset stays as it is either way."
+                + ("" if pasted.strip() else
+                   " Choose the contract file again first: "
+                   "uploads are not kept on this page."),
                 409,
                 error_link=(
                     url_for("dataset_detail",
                             dataset_id=dataset_id),
                     f"Open \u201c{original['name']}\u201d",
                 ),
+                import_text=pasted,
             )
         if create_state == "expired":
             return _render_dashboard(
@@ -1786,6 +1820,7 @@ def create_app(db_path=None):
                 "for the dataset it created, or submit the "
                 "import again to create a separate dataset.",
                 409,
+                import_text=pasted,
             )
         if create_state == "gone":
             return _render_dashboard(
@@ -1795,6 +1830,7 @@ def create_app(db_path=None):
                 "again to create a new dataset, or leave "
                 "this page to cancel.",
                 409,
+                import_text=pasted,
             )
         if create_state == "replay":
             return redirect(url_for(
@@ -2067,15 +2103,28 @@ def create_app(db_path=None):
             f"{session.get('session_version', 0)}"
         )
 
+    def _secret_ring_kwargs():
+        return {
+            "previous_secret":
+                app.config.get("SECRET_KEY_PREVIOUS", ""),
+            "key_id": app.config.get(
+                "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
+            "previous_key_id": app.config.get(
+                "SECRET_KEY_PREVIOUS_ID",
+                store.DEFAULT_PREVIOUS_KEY_ID),
+        }
+
     def _issue_create_token():
         return store.issue_create_token(
             app.config["SECRET_KEY"], session["user_id"],
-            epoch=_token_epoch())
+            epoch=_token_epoch(),
+            key_id=app.config.get(
+                "SECRET_KEY_ID", store.DEFAULT_KEY_ID))
 
     def _valid_create_token(token):
         return store.valid_create_token(
             app.config["SECRET_KEY"], session["user_id"], token,
-            epoch=_token_epoch())
+            epoch=_token_epoch(), **_secret_ring_kwargs())
 
     def _stale_legit_create_token(raw):
         """True when the token was genuinely issued to this
@@ -2086,7 +2135,9 @@ def create_app(db_path=None):
         invalid-token limit."""
         secret = app.config["SECRET_KEY"]
         user_id = session["user_id"]
-        if store.valid_create_token(secret, user_id, raw):
+        if store.valid_create_token(
+                secret, user_id, raw,
+                **_secret_ring_kwargs()):
             return True
         epoch = session.get("session_epoch", "")
         current = session.get("session_version", 0)
@@ -2096,7 +2147,8 @@ def create_app(db_path=None):
                              max(-1, current - 11), -1):
             if store.valid_create_token(
                     secret, user_id, raw,
-                    epoch=f"{epoch}:{version}"):
+                    epoch=f"{epoch}:{version}",
+                    **_secret_ring_kwargs()):
                 return True
         return False
 
@@ -2436,6 +2488,7 @@ def create_app(db_path=None):
                 db_path, session["user_id"], contract["name"],
                 contract, token,
                 secret=app.config["SECRET_KEY"],
+                **_secret_ring_kwargs(),
             )
         except store.QuotaExceeded as exc:
             return _render_dataset_new(
