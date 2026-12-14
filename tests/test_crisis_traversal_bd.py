@@ -239,8 +239,8 @@ def _crisis(name, stops, forward=(0, 1, 2, 3)):
 
 def _recovery():
     return {"steps": [], "crisis": [
-        _crisis("expired-form", 8),
-        _crisis("lockout", 11),
+        _crisis("expired-form", 19),
+        _crisis("lockout", 20),
         _crisis("draft-banner", 112),
     ]}
 
