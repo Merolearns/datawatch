@@ -1,0 +1,178 @@
+// Contract builder draft safety: unsaved-work warning plus a
+// browser-local draft that survives navigation and session expiry.
+//
+// The draft lives only in this browser (localStorage), keyed by the
+// builder path, so /datasets/new and each dataset edit keep separate
+// drafts. It is cleared on a successful submit click. Nothing is
+// sent to the server until the owner saves. On return, a banner
+// offers Restore or Discard; restoring never happens silently,
+// because the server-rendered form may hold a newer saved version.
+(function () {
+  var form = document.getElementById("contract-builder");
+  if (!form || !window.localStorage) {
+    return;
+  }
+  var KEY = "datawatch-builder-draft:" +
+    (form.getAttribute("data-draft-user") || "anon") + ":" +
+    window.location.pathname;
+  var submitting = false;
+
+  function fields() {
+    return Array.prototype.filter.call(
+      form.querySelectorAll("input[name], select[name], textarea[name]"),
+      function (el) {
+        return el.name !== "csrf_token" && el.type !== "file" &&
+          el.type !== "submit" && el.type !== "button";
+      });
+  }
+
+  function snapshot() {
+    var data = {};
+    fields().forEach(function (el) {
+      var value = (el.type === "checkbox" || el.type === "radio")
+        ? (el.checked ? el.value : null)
+        : el.value;
+      if (!data[el.name]) {
+        data[el.name] = [];
+      }
+      data[el.name].push(value);
+    });
+    return data;
+  }
+
+  var initial = JSON.stringify(snapshot());
+
+  function isDirty() {
+    return JSON.stringify(snapshot()) !== initial;
+  }
+
+  var saveTimer = null;
+  function queueSave() {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(function () {
+      try {
+        if (isDirty()) {
+          window.localStorage.setItem(KEY, JSON.stringify({
+            saved_at: new Date().toISOString(),
+            fields: snapshot()
+          }));
+        } else {
+          window.localStorage.removeItem(KEY);
+        }
+      } catch (err) {
+        // Storage full or blocked: the beforeunload warning below
+        // still protects the work in this tab.
+      }
+    }, 400);
+  }
+
+  form.addEventListener("input", queueSave);
+  form.addEventListener("change", queueSave);
+  form.addEventListener("submit", function () {
+    submitting = true;
+    try {
+      window.localStorage.removeItem(KEY);
+    } catch (err) { /* ignore */ }
+  });
+
+  window.addEventListener("beforeunload", function (event) {
+    if (!submitting && isDirty()) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+
+  function restore(data) {
+    // Grow column rows first so every drafted column has a home.
+    var wanted = (data.col_name || []).length;
+    var addCol = document.getElementById("add-col");
+    var guard = 0;
+    while (addCol && guard < 250 &&
+           form.querySelectorAll('[name="col_name"]').length < wanted) {
+      addCol.click();
+      guard += 1;
+    }
+    var seen = {};
+    fields().forEach(function (el) {
+      var index = seen[el.name] || 0;
+      seen[el.name] = index + 1;
+      var values = data[el.name];
+      if (!values || index >= values.length) {
+        return;
+      }
+      if (el.type === "checkbox" || el.type === "radio") {
+        el.checked = values[index] !== null && values[index] === el.value;
+      } else {
+        el.value = values[index] === null ? "" : values[index];
+      }
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  var raw = null;
+  try {
+    raw = window.localStorage.getItem(KEY);
+  } catch (err) { /* ignore */ }
+  if (!raw) {
+    return;
+  }
+  var draft;
+  try {
+    draft = JSON.parse(raw);
+  } catch (err) {
+    return;
+  }
+  if (!draft || !draft.fields ||
+      JSON.stringify(draft.fields) === initial) {
+    return;
+  }
+
+  var banner = document.createElement("section");
+  banner.className = "note";
+  banner.setAttribute("aria-label", "Unsaved builder draft");
+  // Drafts expire after 48 hours so client details do not linger
+  // on a shared computer.
+  var age = draft.saved_at
+    ? Date.now() - Date.parse(draft.saved_at) : Infinity;
+  if (!(age >= 0 && age <= 48 * 3600 * 1000)) {
+    try {
+      window.localStorage.removeItem(KEY);
+    } catch (err) { /* ignore */ }
+    return;
+  }
+  var text = document.createElement("p");
+  var when = " from " +
+    draft.saved_at.replace("T", " ").slice(0, 16) + " UTC";
+  var name = draft.fields.dataset_name &&
+    draft.fields.dataset_name[0];
+  text.textContent = "An unsaved builder draft" +
+    (name ? " for \"" + name + "\"" : "") + " was saved on this " +
+    "computer" + when + ", when you left or your session " +
+    "expired. Restoring replaces what the form shows now. On a " +
+    "shared computer, discard it instead: anyone using this " +
+    "browser could restore it. Drafts delete themselves after " +
+    "48 hours.";
+  var restoreBtn = document.createElement("button");
+  restoreBtn.type = "button";
+  restoreBtn.className = "btn";
+  restoreBtn.textContent = "Restore draft";
+  var discardBtn = document.createElement("button");
+  discardBtn.type = "button";
+  discardBtn.className = "btn";
+  discardBtn.textContent = "Discard draft";
+  restoreBtn.addEventListener("click", function () {
+    restore(draft.fields);
+    banner.remove();
+    queueSave();
+  });
+  discardBtn.addEventListener("click", function () {
+    try {
+      window.localStorage.removeItem(KEY);
+    } catch (err) { /* ignore */ }
+    banner.remove();
+  });
+  banner.appendChild(text);
+  banner.appendChild(restoreBtn);
+  banner.appendChild(discardBtn);
+  form.parentNode.insertBefore(banner, form);
+})();

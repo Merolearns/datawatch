@@ -13,8 +13,11 @@ HSTS. It is only honored when the immediate TCP peer is loopback or a
 private address, which in production is our own Caddy container and
 locally is a developer process. External clients cannot reach this app
 except through Caddy, so they cannot spoof it. It is never used for
-auth, client IP, host allowlisting, or URL building; public URLs keep
-using the allowlist in checker.public_base().
+auth, host allowlisting, or URL building; public URLs keep
+using the allowlist in checker.public_base(). X-Forwarded-For is read
+for exactly one decision, the per-IP login throttle key, under the
+same peer condition: Caddy is the only ingress and replaces the
+header with the address it accepted the connection from.
 
 Loopback and localhost hosts never redirect, and /healthz never
 redirects, so the container healthcheck (localhost:5001) and the
@@ -30,6 +33,25 @@ from flask import g, redirect, render_template, request
 
 _DEFAULT_PUBLIC_HOSTS = "datawatch.40.160.149.104.nip.io"
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+_TRUSTED_PEER_NETWORKS = [
+    ipaddress.ip_network(cidr)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                 "fc00::/7")
+]
+
+
+def _is_trusted_peer(ip):
+    """Loopback or RFC1918/ULA peer: our own proxy or a developer.
+
+    ipaddress.is_private is deliberately not used: it also covers
+    documentation and reserved ranges (203.0.113.0/24 and friends),
+    which must never be treated as a trusted proxy.
+    """
+    return ip.is_loopback or any(
+        ip.version == net.version and ip in net
+        for net in _TRUSTED_PEER_NETWORKS)
 
 
 def _public_hostnames():
@@ -85,7 +107,7 @@ def edge_scheme():
         ip = ipaddress.ip_address(peer)
     except ValueError:
         return request.scheme
-    if ip.is_loopback or ip.is_private:
+    if _is_trusted_peer(ip):
         proto = (
             request.headers.get("X-Forwarded-Proto", "")
             .split(",")[0]
@@ -95,6 +117,40 @@ def edge_scheme():
         if proto in ("http", "https"):
             return proto
     return request.scheme
+
+
+def client_ip():
+    """Best client address for rate limiting, never for auth.
+
+    Behind Caddy (loopback/RFC1918 peer) the LAST X-Forwarded-For
+    entry is used: it is the hop our own proxy appended (or the
+    single value it set), while earlier entries are client-supplied
+    and spoofable. From any other peer the header is ignored and
+    the TCP peer is used. IPv6 addresses bucket by /64 so one
+    allocation cannot rotate through unlimited throttle keys.
+    Returns "" when no usable address exists; callers bucket that
+    together.
+    """
+    peer = request.remote_addr or ""
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    chosen = peer_ip
+    if _is_trusted_peer(peer_ip):
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        for part in reversed(forwarded.split(",")):
+            try:
+                chosen = ipaddress.ip_address(part.strip())
+                break
+            except ValueError:
+                continue
+    if chosen.version == 6:
+        if chosen.ipv4_mapped is not None:
+            return str(chosen.ipv4_mapped)
+        network = ipaddress.ip_network(f"{chosen}/64", strict=False)
+        return str(network.network_address) + "/64"
+    return str(chosen)
 
 
 def csp_nonce():

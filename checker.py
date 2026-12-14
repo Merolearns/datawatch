@@ -2643,6 +2643,7 @@ def _public_urls():
             "/changelog",
             "/privacy",
             "/terms",
+            "/accessibility",
         )
     ]
 
@@ -2651,6 +2652,14 @@ def _public_urls():
 def api_docs():
     return render_template(
         "api_docs.html", canonical_url=public_base() + "/api-docs"
+    )
+
+
+@bp.route("/accessibility")
+def accessibility_page():
+    return render_template(
+        "accessibility.html",
+        canonical_url=public_base() + "/accessibility",
     )
 
 

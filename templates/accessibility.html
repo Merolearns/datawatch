@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}Accessibility{% endblock %}
+{% block meta_description %}<meta name="description" content="How DataWatch supports keyboard, screen magnification, forced-colors, and print use, and the limits we know about.">{% endblock %}
+
+{% block content %}
+<h1>Accessibility</h1>
+<p>Our target is WCAG 2.2 AA. This statement was last checked
+against the product on December 13, 2026, using automated browser
+checks in CI plus the test suite; it is a statement of what we
+have verified, not a conformance claim.</p>
+<p>DataWatch is built so the core work, checking a file and reading
+what broke, does not depend on a mouse, on color alone, or on a
+large screen. This page states what we have actually tested, and
+what we have not, in plain terms.</p>
+
+<h2>What is supported</h2>
+<ul>
+  <li><strong>Keyboard.</strong> Every control is reachable by Tab in
+  reading order, with a visible focus ring. A skip link is the first
+  stop on each page. Radio choices move with the arrow keys. These
+  are exercised by automated browser checks on every change.</li>
+  <li><strong>Color and contrast.</strong> Text meets WCAG AA contrast
+  ratios, checked in the test suite. Status is always a text label
+  (Passed, Failed, Late, Healthy), never color alone. Amber means
+  warning and red means failure, consistently.</li>
+  <li><strong>Forced colors.</strong> In Windows High Contrast and
+  similar forced-colors modes, the palette remaps to system colors,
+  borders stay visible, and links are underlined.</li>
+  <li><strong>Small screens and zoom.</strong> Pages are checked at
+  phone widths (320px and 375px), landscape, and 200% zoom for
+  sideways scrolling and tap targets of at least 44px.</li>
+  <li><strong>Motion.</strong> Hover and press effects are subtle and
+  are turned off when your system asks for reduced motion. There is
+  no blue tap flash on touch devices.</li>
+  <li><strong>Print.</strong> Run reports, share pages, and summaries
+  print on white with dark text, page numbers, and the dataset, run,
+  and verification details on the page.</li>
+</ul>
+
+<h2>Known limits</h2>
+<ul>
+  <li>We have not yet completed a screen-reader pass (such as NVDA,
+  JAWS, or VoiceOver) or a real-phone pass. The checks above run in
+  an emulated browser. Semantic HTML, labels, and heading order are
+  in place, but we will not claim screen-reader support we have not
+  tested end to end.</li>
+  <li>The theme is dark only, apart from forced-colors and print.
+  There is no light theme yet.</li>
+  <li>Charts carry text labels for their values, but there is no
+  data-table alternative for the trend chart yet.</li>
+</ul>
+
+<h2>Reporting a problem</h2>
+<p>If something is hard or impossible to use, tell us and we
+will help you get the same result another way while we fix it.
+Please report it
+through the public issue tracker at
+<a href="https://github.com/Merolearns/datawatch/issues" rel="noopener">github.com/Merolearns/datawatch/issues</a>.
+Do not post private data, API keys, or share links in a public
+issue. Say which page, which browser or assistive tool, and what
+you expected to happen.</p>
+{% endblock %}

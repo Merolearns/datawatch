@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Login throttling now layers per-address limits "
+            "on top of the per-account lock, so an attacker "
+            "cannot lock you out of your own account from "
+            "another address, and one address spraying many "
+            "usernames is stopped too. The contract builder "
+            "warns before you leave with unsaved work and keeps "
+            "a draft in your browser across navigation and "
+            "session expiry, offered back for restore when you "
+            "return. A new accessibility page states what is "
+            "supported and what is not yet tested.",
             "Automated accessibility and print checks now "
             "press real arrow keys on the dataset-retention "
             "choices (focus and selection cycle together and "

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}{% if edit_dataset %}Edit contract{% else %}New dataset{% endif %}{% endblock %}
+{% block title %}{% if edit_dataset %}Edit contract{% else %}New dataset{% endif %}<script src="{{ static_url('builder-draft.js') }}" defer></script>
+{% endblock %}
 
 {% block content %}
 {% if edit_dataset %}
@@ -243,7 +244,7 @@
 {% endif %}
 {% endif %}
 
-<form method="post" action="{{ '/datasets/%d/edit' % edit_dataset.id if edit_dataset else '/datasets/new' }}">
+<form method="post" id="contract-builder" data-draft-user="{{ session.username or '' }}" action="{{ '/datasets/%d/edit' % edit_dataset.id if edit_dataset else '/datasets/new' }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if not edit_dataset %}
   <input type="hidden" name="contract_origin" value="{{ contract_origin or 'manual' }}">
@@ -849,4 +850,5 @@ document.getElementById('add-rule').addEventListener('click', function () {
   refreshRulePreviews();
 });
 </script>
+<script src="{{ static_url('builder-draft.js') }}" defer></script>
 {% endblock %}

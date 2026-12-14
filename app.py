@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 from collections import deque
 
 from flask import (
@@ -977,6 +978,12 @@ def login_required(view):
         if not session.get("user_id"):
             if request.path.startswith("/api/"):
                 return jsonify({"error": "login required"}), 401
+            # Preserve the return path so an expired session lands
+            # back where the owner was (the builder draft itself is
+            # kept in the browser; see static/builder-draft.js).
+            if request.method == "GET":
+                return redirect(
+                    url_for("login", next=request.full_path.rstrip("?")))
             return redirect(url_for("login"))
         return view(*args, **kwargs)
 
@@ -984,14 +991,16 @@ def login_required(view):
 
 
 class LoginRateLimiter:
-    # In-memory and username-keyed by design: state resets on restart and
+    # In-memory and keyed by design: state resets on restart and
     # is per-process, which is sound only because the Dockerfile runs a
-    # single gunicorn worker. Tracked usernames are capped so a flood of
-    # distinct usernames cannot grow the map without bound.
-    def __init__(self, max_tracked=10000):
+    # single gunicorn worker. Tracked keys are capped so a flood of
+    # distinct keys cannot grow the map without bound. One instance
+    # keys on (username, client IP) pairs, another on client IPs.
+    def __init__(self, max_tracked=10000, limit=5):
         self._failures = {}
         self._lock = threading.Lock()
         self._max_tracked = max_tracked
+        self._limit = limit
 
     def _prune(self, username, now):
         failures = self._failures.get(username)
@@ -1006,7 +1015,7 @@ class LoginRateLimiter:
         with self._lock:
             now = time.monotonic() if now is None else now
             failures = self._prune(username, now)
-            return failures is not None and len(failures) >= 5
+            return failures is not None and len(failures) >= self._limit
 
     def record_failure(self, username, now=None):
         with self._lock:
@@ -1015,7 +1024,7 @@ class LoginRateLimiter:
             if failures:
                 # Already locked: extra failures must not extend the lock
                 # or grow the deque.
-                if len(failures) < 5:
+                if len(failures) < self._limit:
                     failures.append(now)
                 return
             while len(self._failures) >= self._max_tracked:
@@ -1465,6 +1474,14 @@ def create_app(db_path=None):
 
     csrf = CSRFProtect(app)
     login_limiter = LoginRateLimiter()
+    ip_login_limiter = LoginRateLimiter(limit=30)
+    # Aggregate brake: pair/IP limits stop single-address attacks;
+    # this high username-only ceiling only bites distributed
+    # credential stuffing (100 failures/15min), where a temporary
+    # lock is the lesser harm. Success resets pair and aggregate,
+    # never the IP counter, so interleaved valid logins cannot
+    # refill an attacker's IP budget.
+    account_login_limiter = LoginRateLimiter(limit=100)
     app.register_blueprint(checker.bp)
     app.register_blueprint(recurring.bp)
     # The ingest API authenticates with API keys, not cookies, so CSRF
@@ -1812,14 +1829,47 @@ def create_app(db_path=None):
             error = str(e)
         return render_template("auth.html", mode="register", error=error)
 
+    def _safe_next(value):
+        # Local paths only, validated after decoding so encoded
+        # slashes and control characters cannot smuggle a host.
+        if not value or len(value) > 512:
+            return None
+        decoded = urllib.parse.unquote(value)
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded):
+            return None
+        if "\\" in decoded or not decoded.startswith("/"):
+            return None
+        if decoded.startswith("//") or decoded.startswith("/\\"):
+            return None
+        parts = urllib.parse.urlsplit(decoded)
+        if parts.scheme or parts.netloc:
+            return None
+        if parts.path in ("/logout", "/login", "/register"):
+            return None
+        return value
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         error = None
         if request.method == "POST":
             username = store.normalize_identity(request.form.get("username", ""))
             password = request.form.get("password", "")
-            limiter_key = hashlib.sha256(username.encode("utf-8")).digest()
-            if login_limiter.is_locked(limiter_key):
+            # Layered throttle: failures lock the (username, client
+            # IP) pair at 5 and the client IP alone at 30, both per
+            # 15 minutes. Keying the account lock to the pair means
+            # an attacker cannot lock a victim out from another
+            # address, and the per-IP cap still stops one address
+            # spraying many usernames. The 429 wording is identical
+            # for unknown usernames, so neither layer enumerates.
+            ip_key = hashlib.sha256(
+                ("ip:" + edge.client_ip()).encode("utf-8")).digest()
+            limiter_key = hashlib.sha256(
+                (username + "\x00").encode("utf-8") + ip_key).digest()
+            account_key = hashlib.sha256(
+                ("account:" + username).encode("utf-8")).digest()
+            if (login_limiter.is_locked(limiter_key)
+                    or ip_login_limiter.is_locked(ip_key)
+                    or account_login_limiter.is_locked(account_key)):
                 app.logger.info("event=login_rate_limited")
                 return render_template(
                     "auth.html",
@@ -1838,6 +1888,8 @@ def create_app(db_path=None):
                 )
             if not password_ok:
                 login_limiter.record_failure(limiter_key)
+                ip_login_limiter.record_failure(ip_key)
+                account_login_limiter.record_failure(account_key)
                 app.logger.info("event=login_failed")
                 error = "Wrong username or password."
             else:
@@ -1846,12 +1898,15 @@ def create_app(db_path=None):
                         db_path, user["id"], auth.hash_password(password)
                     )
                 login_limiter.reset(limiter_key)
+                account_login_limiter.reset(account_key)
                 app.logger.info("event=login_success")
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 trust.stamp_session(user)
                 pending = checker.claim_pending_contract(db_path, user["id"])
-                return redirect(pending or url_for("dashboard"))
+                return redirect(
+                    pending or _safe_next(request.args.get("next"))
+                    or url_for("dashboard"))
         return render_template("auth.html", mode="login", error=error)
 
     @app.post("/logout")
