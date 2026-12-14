@@ -5,6 +5,7 @@
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
 {% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
 may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded. You can <a href="#discarded-drafts">undo this below</a> for {{ draft_undo_minutes }} minutes; after that it is deleted for good.</p>{% elif done == "draft_undiscarded" %}<p class="note">Discard undone. That version is back in the form below and is kept for another 7 days unless you post or discard it.</p>{% elif done == "draft_undo_expired" %}<p class="note">The {{ draft_undo_minutes }}-minute undo period ended, so that discarded draft was permanently deleted.</p>{% elif done == "draft_undo_gone" %}<p class="note">That draft version is no longer there to restore; it may already have been restored or posted.</p>{% elif done == "draft_parked" %}<p class="note">Unsent text parked as a private draft for you, restored in the matching form below.</p>{% elif done == "draft_restored" %}<p class="note">Older draft version restored into the form. The version it replaced is kept below as an older version.</p>{% endif %}
+{% if draft_displaced %}<p class="note">The text you had typed in the {{ draft_displaced }} box was saved as another version below, so nothing you typed was lost. The form now shows the version you picked.</p>{% endif %}
 {% if draft_evicted %}<p class="note">Keeping only the
 newest {{ draft_version_cap }} parked versions of that text
 moved the oldest version to the
@@ -58,13 +59,15 @@ to see the latest order from the first page.</p>
   the user){% endif %} from
   {{ d.created_at[:16].replace("T", " ") }} UTC
   ({{ d.body|length }} characters). You can undo this
-  discard until {{ d.undo_until }}; after that the version
+  discard until {{ d.undo_until }} ({{ d.undo_remaining }}
+  left at page load); after that the version
   is deleted for good: {{ d.preview }}</p>
   {{ draft_expand(d) }}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_undiscard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
     <input type="hidden" name="draft_id" value="{{ d.id }}">
+    <input type="hidden" name="current_body" value="" data-current-body="{{ d.kind }}">
     <p><button type="submit" class="btn">Undo discard</button></p>
   </form>
 </section>
@@ -95,6 +98,7 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
     <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <input type="hidden" name="current_body" value="" data-current-body="{{ d.kind }}">
     <button type="submit" class="btn">Restore this version</button>
   </form>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
@@ -209,6 +213,7 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ kind }}">
     <input type="hidden" name="draft_id" value="{{ old.id }}">
+    <input type="hidden" name="current_body" value="" data-current-body="{{ kind }}">
     <button type="submit" class="btn">Restore this version instead</button>
   </form>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">

@@ -884,6 +884,59 @@ def _draft_versions_left(conn, operator_user_id, message_id,
     ).fetchone()[0]
 
 
+def _park_displaced(conn, operator_user_id, message_id, kind,
+                    current_body):
+    """Park unsaved form text before restore/undo (track BQ).
+
+    Restoring a version replaces what the form shows, so
+    text typed but never parked would be lost on reload.
+    When the current text differs from every stored live
+    version it is parked first, so nothing typed is lost.
+    Returns (parked, evicted).
+    """
+    body = (current_body or "").strip()[:MAX_BODY]
+    if not body:
+        return False, 0
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    redacted = redact_secrets(body)
+    live = [r[0] for r in conn.execute(
+        "SELECT body FROM support_drafts"
+        " WHERE operator_user_id=? AND message_id=? AND kind=?"
+        " AND discarded_at IS NULL",
+        (operator_user_id, message_id, kind))]
+    if redacted in live:
+        return False, 0
+    evicted = _save_draft(
+        conn, operator_user_id, message_id, kind, body)
+    return True, evicted
+
+
+def purge_expired_drafts(db_path, now=None):
+    """Delete expired drafts of every operator (track BQ).
+
+    Live versions past DRAFT_MAX_AGE_DAYS and discarded
+    versions past the undo window. Run daily by the
+    scheduler so rows do not linger until the next admin
+    page load. Returns how many rows were deleted; callers
+    log the count only, never draft text.
+    """
+    now = now or _now()
+    live_cutoff = (now - datetime.timedelta(
+        days=DRAFT_MAX_AGE_DAYS)).isoformat()
+    undo_cutoff = (now - datetime.timedelta(
+        minutes=DRAFT_UNDO_MINUTES)).isoformat()
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM support_drafts WHERE"
+            " (discarded_at IS NULL AND created_at < ?)"
+            " OR (discarded_at IS NOT NULL"
+            "     AND discarded_at < ?)",
+            (live_cutoff, undo_cutoff))
+        conn.commit()
+        return cur.rowcount
+
+
 def _form_draft_id():
     raw = request.form.get("draft_id", "").strip()
     try:
@@ -966,8 +1019,18 @@ def _discarded_drafts(conn, operator_user_id):
                 d["discarded_at"]) + datetime.timedelta(
                     minutes=DRAFT_UNDO_MINUTES)
             d["undo_until"] = gone.strftime("%H:%M UTC")
+            remaining = gone - _now()
+            minutes = int(remaining.total_seconds() // 60)
+            if remaining.total_seconds() > 0 and minutes < 1:
+                d["undo_remaining"] = "less than a minute"
+            elif minutes == 1:
+                d["undo_remaining"] = "about 1 minute"
+            else:
+                d["undo_remaining"] = (
+                    f"about {max(minutes, 0)} minutes")
         except ValueError:
             d["undo_until"] = ""
+            d["undo_remaining"] = ""
     return drafts
 
 
@@ -1222,6 +1285,8 @@ def admin_support():
         bad_link=request.args.get("bad_link") == "1",
         draft_left=request.args.get("draft_left") == "1",
         draft_evicted=request.args.get("draft_evicted") == "1",
+        draft_displaced=request.args.get(
+            "draft_displaced") or "",
         discarded_drafts=discarded_drafts,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
@@ -1556,6 +1621,9 @@ def admin_support_draft_undiscard(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     with _connect(_db()) as conn:
+        parked, park_evicted = _park_displaced(
+            conn, session.get("user_id"), message_id, kind,
+            request.form.get("current_body", ""))
         restored, evicted, expired = _undiscard_draft(
             conn, session.get("user_id"), message_id, kind,
             _form_draft_id())
@@ -1563,10 +1631,12 @@ def admin_support_draft_undiscard(message_id):
     if not restored:
         return _admin_back(
             done="draft_undo_expired" if expired
-            else "draft_undo_gone")
+            else "draft_undo_gone",
+            draft_displaced=kind if parked else None)
     return _admin_back(
         done="draft_undiscarded",
-        draft_evicted=1 if evicted else None)
+        draft_evicted=1 if (evicted or park_evicted) else None,
+        draft_displaced=kind if parked else None)
 
 
 @bp.route("/admin/support/<int:message_id>/draft-restore",
@@ -1583,18 +1653,64 @@ def admin_support_draft_restore(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     draft_id = _form_draft_id()
+    parked = False
+    evicted = 0
     if draft_id is not None:
         with _connect(_db()) as conn:
-            conn.execute(
-                "UPDATE support_drafts SET created_at=?"
+            live = conn.execute(
+                "SELECT id FROM support_drafts"
                 " WHERE id=? AND operator_user_id=?"
                 " AND message_id=? AND kind=?"
                 " AND discarded_at IS NULL",
-                (_now().isoformat(), draft_id,
-                 session.get("user_id"), message_id, kind),
+                (draft_id, session.get("user_id"),
+                 message_id, kind)).fetchone()
+            if live is None:
+                return _admin_back(done="draft_undo_gone")
+            parked, evicted = _park_displaced(
+                conn, session.get("user_id"), message_id, kind,
+                request.form.get("current_body", ""))
+            # Parking may have evicted the target itself when
+            # the cap was full; the version the operator
+            # picked still wins and becomes the newest.
+            conn.execute(
+                "UPDATE support_drafts"
+                " SET discarded_at=NULL, created_at=?"
+                " WHERE id=? AND operator_user_id=?"
+                " AND message_id=? AND kind=?",
+                (_next_draft_stamp(
+                    conn, session.get("user_id"),
+                    message_id, kind),
+                 draft_id, session.get("user_id"),
+                 message_id, kind),
             )
+            # Reviving an evicted target can leave cap+1 live
+            # versions; drop the oldest other version into
+            # the undoable discarded state so the cap holds.
+            cur = conn.execute(
+                "UPDATE support_drafts SET discarded_at=?"
+                " WHERE operator_user_id=? AND message_id=?"
+                " AND kind=? AND discarded_at IS NULL"
+                " AND id != ?"
+                " AND id NOT IN (SELECT id FROM support_drafts"
+                "  WHERE operator_user_id=? AND message_id=?"
+                "  AND kind=? AND discarded_at IS NULL"
+                "  AND id != ?"
+                "  ORDER BY created_at DESC, id DESC LIMIT ?)",
+                (_now().isoformat(), session.get("user_id"),
+                 message_id, kind, draft_id,
+                 session.get("user_id"), message_id, kind,
+                 draft_id, DRAFT_VERSION_CAP - 1),
+            )
+            if cur.rowcount:
+                evicted += cur.rowcount
+                _cap_discarded(
+                    conn, session.get("user_id"),
+                    message_id, kind)
             conn.commit()
-    return _admin_back(done="draft_restored")
+    return _admin_back(
+        done="draft_restored",
+        draft_evicted=1 if evicted else None,
+        draft_displaced=kind if parked else None)
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])

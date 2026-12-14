@@ -56,6 +56,28 @@
   // native validation, so invalid forms stay usable.
   document.querySelectorAll("form").forEach(function (form) {
     form.addEventListener("submit", function () {
+      // Draft restore/undo displacement guard (track BQ):
+      // send the text currently in the matching reply or
+      // note box so the server can park it before the
+      // restored version replaces it.
+      var carry = form.querySelector("[data-current-body]");
+      if (carry) {
+        var kind = carry.getAttribute("data-current-body");
+        var section = form.closest("section");
+        if (section) {
+          var boxes = section.querySelectorAll("textarea");
+          for (var i = 0; i < boxes.length; i++) {
+            var owner = boxes[i].closest("form");
+            var action = owner
+              ? (owner.getAttribute("action") || "") : "";
+            var isNote = action.indexOf("/note") !== -1;
+            if ((kind === "note") === isNote) {
+              carry.value = boxes[i].value;
+              break;
+            }
+          }
+        }
+      }
       // Logging out clears builder drafts so the next person on
       // this browser cannot restore them.
       if ((form.getAttribute("action") || "").indexOf("logout") !== -1 &&

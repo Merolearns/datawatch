@@ -1524,11 +1524,38 @@ def _retention_cleanup(db_path, now):
             )
 
 
+def purge_support_drafts(db_path):
+    """Delete expired support drafts, logging count only.
+
+    Track BQ: discarded versions past their undo window and
+    live versions past their expiry used to linger until the
+    next admin page load. The scheduler now purges daily.
+    """
+    import pilot
+
+    count = pilot.purge_expired_drafts(db_path)
+    if count:
+        logger.info(
+            "event=support_draft_purge count=%s", count)
+    return count
+
+
 def start_scheduler(db_path, interval_seconds=60):
     """Start a daemon thread that runs due checks forever. Never raises."""
+    last_purge_day = [None]
 
     def _loop():
         while True:
+            today = datetime.datetime.now(
+                datetime.timezone.utc).date()
+            if last_purge_day[0] != today:
+                last_purge_day[0] = today
+                try:
+                    purge_support_drafts(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=support_draft_purge_error"
+                        " error_type=%s", type(exc).__name__)
             try:
                 evaluate_freshness(db_path)
             except Exception as exc:
