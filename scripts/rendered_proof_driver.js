@@ -1541,7 +1541,11 @@ async function keyboardRecovery(sessionId) {
         state.body.includes(
           "Typed in the reply box, unparked.") &&
         state.reply === "Older parked reply version.",
-      "reply box " + JSON.stringify(state.reply));
+      "reply box " + JSON.stringify(state.reply) +
+        " typed-present " + state.body.includes(
+          "Typed in the reply box, unparked.") +
+        " notice " + state.body.includes(
+          "nothing you typed was lost"));
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });
