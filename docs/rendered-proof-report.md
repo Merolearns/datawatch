@@ -149,7 +149,7 @@ run, not a claim that the pages are defect-free.
 - focus-file-input: ok (tabbed 18 stops)
 - pick-file: ok (picked keyboard-proof.csv)
 - focus-run-check: ok (tabbed 2 stops)
-- read-run-result: ok (landed on /runs/3, banner "100.0/100 — Pass")
+- read-run-result: ok (landed on /runs/3, banner "100.0/100: Pass")
 - focus-create-share: ok (tabbed 11 stops)
 - create-share-link: ok (share URL shown once)
 - focus-revoke: ok (tabbed 13 stops)
