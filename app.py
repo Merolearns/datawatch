@@ -1642,6 +1642,11 @@ def _measurement_hooks(app):
                 f'<input type="hidden" name="csrf_token" '
                 f'value="{token}">'
                 "<p>Snooze the daily overdue alert for "
+                "this previous secret. Snoozing silences "
+                "the webhook reminder only; it does not "
+                "extend verification, silence this page, "
+                "or prevent startup refusal past "
+                "fourteen days.</p><p>Snooze for "
                 '<label><input type="radio" name="days" '
                 'value="1" checked> 1 day</label> '
                 '<label><input type="radio" name="days" '
@@ -1657,7 +1662,14 @@ def _measurement_hooks(app):
                 "<p>Correct the rotation date if "
                 "DATAWATCH_SECRET_PREVIOUS_SINCE was "
                 "recorded too old. The corrected date "
-                "cannot be later than the first sighting."
+                "cannot be later than the first sighting, "
+                "the first day this deployment saw this "
+                "secret configured. The correction takes "
+                "effect immediately and persists across "
+                "restarts until the environment variable "
+                "is fixed to match; moving the date "
+                "earlier can stop verification at once "
+                "past fourteen days."
                 "</p>"
                 '<p><label>Corrected date '
                 '<input type="date" name="corrected_since" '

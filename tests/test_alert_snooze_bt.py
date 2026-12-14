@@ -75,6 +75,10 @@ def test_snooze_window_and_audit(tmp_path, monkeypatch):
         db, now=NOW + timedelta(days=3),
         environ=_alert_env())
     assert result["ok"] and len(sent) == 1
+    # Cumulative cap: 3 + 7 exceeds seven total days.
+    assert store.snooze_previous_secret_alert(
+        db, "previous-secret", "k2026", days=7,
+        now=NOW) == ""
     # Invalid snooze lengths refuse.
     assert store.snooze_previous_secret_alert(
         db, "previous-secret", "k2026", days=2,
@@ -82,7 +86,8 @@ def test_snooze_window_and_audit(tmp_path, monkeypatch):
     events_seen = _audit_events(db)
     assert events_seen[0][0] == \
         "previous_secret_alert_snoozed"
-    assert json.loads(events_seen[0][1]) == {"days": 3}
+    assert json.loads(events_seen[0][1])["days"] == 3
+    assert json.loads(events_seen[0][1])["total_days"] == 3
     assert "previous-secret" not in str(events_seen)
 
 

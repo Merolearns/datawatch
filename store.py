@@ -1186,23 +1186,47 @@ def snooze_previous_secret_alert(
     moment = now or datetime.now(timezone.utc)
     until = (moment.date() + timedelta(days=days - 1)
              ).isoformat()
+    digest = _previous_secret_hash(previous_secret)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
         _ensure_audit_table(conn)
+        columns = [row[1] for row in conn.execute(
+            "PRAGMA table_info("
+            "previous_secret_alert_snoozes)")]
+        if "total_days" not in columns:
+            conn.execute(
+                "ALTER TABLE "
+                "previous_secret_alert_snoozes "
+                "ADD COLUMN total_days INTEGER "
+                "NOT NULL DEFAULT 0")
+        row = conn.execute(
+            "SELECT total_days FROM "
+            "previous_secret_alert_snoozes "
+            "WHERE secret_hash = ?", (digest,)).fetchone()
+        total = (row[0] if row else 0) + days
+        # Cumulative cap (track BT review): renewable
+        # snoozes must not silence the alert for the
+        # whole window. Seven days total per secret,
+        # then the daily alert resumes for good.
+        if total > max(PREVIOUS_SECRET_ALERT_SNOOZE_DAYS):
+            return ""
         conn.execute(
             "INSERT INTO previous_secret_alert_snoozes "
             "(secret_hash, key_id, snoozed_until, "
-            "created_at) VALUES (?, ?, ?, ?) "
+            "created_at, total_days) "
+            "VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(secret_hash) DO UPDATE SET "
             "key_id = excluded.key_id, "
             "snoozed_until = excluded.snoozed_until, "
-            "created_at = excluded.created_at",
-            (_previous_secret_hash(previous_secret),
-             previous_key_id or "", until, _utc_now()))
+            "created_at = excluded.created_at, "
+            "total_days = excluded.total_days",
+            (digest, previous_key_id or "", until,
+             _utc_now(), total))
         _audit(
             conn, "previous_secret_alert_snoozed",
             "Overdue previous-secret alert snoozed",
-            actor_user_id=actor_user_id, days=days)
+            actor_user_id=actor_user_id, days=days,
+            total_days=total, snoozed_until=until)
     return until
 
 
@@ -1272,7 +1296,9 @@ def correct_previous_secret_since(
     if first_seen and corrected > first_seen:
         return False, (
             "The corrected date is later than the first "
-            f"sighting ({first_seen}). The earliest "
+            f"sighting ({first_seen}), the first day this "
+            "deployment saw this secret configured. The "
+            "earliest "
             "credible date wins, so a correction cannot "
             "extend the window past fourteen days from "
             "first sighting; nothing was saved.")
@@ -1298,7 +1324,9 @@ def correct_previous_secret_since(
             conn, "previous_secret_since_corrected",
             "Previous-secret rotation date corrected",
             actor_user_id=actor_user_id,
-            reason_given=True)
+            reason_given=True,
+            corrected_since=corrected,
+            first_seen=first_seen)
     return True, ""
 
 

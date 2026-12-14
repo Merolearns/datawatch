@@ -1613,22 +1613,31 @@ def evaluate_previous_secret_alert(
         return None
     current_hash = store._previous_secret_hash(previous)
     candidates = []
-    if not store._snoozed_until_for_hash(
-            db_path, current_hash, now=moment):
-        candidates.append({
-            "secret_hash": current_hash,
-            "key_id": key_id, "age_days": age,
-            "current": True})
+    snoozed = []
+    current_snooze = store._snoozed_until_for_hash(
+        db_path, current_hash, now=moment)
+    entry = {
+        "secret_hash": current_hash,
+        "key_id": key_id, "age_days": age,
+        "current": True}
+    if current_snooze:
+        entry["snoozed_until"] = current_snooze
+        snoozed.append(entry)
+    else:
+        candidates.append(entry)
     for other in store.recent_overdue_previous_secrets(
             db_path, now=moment):
         if other["secret_hash"] == current_hash:
             continue
-        if store._snoozed_until_for_hash(
-                db_path, other["secret_hash"], now=moment):
-            continue
         other = dict(other)
         other["current"] = False
-        candidates.append(other)
+        until = store._snoozed_until_for_hash(
+            db_path, other["secret_hash"], now=moment)
+        if until:
+            other["snoozed_until"] = until
+            snoozed.append(other)
+        else:
+            candidates.append(other)
     if not candidates:
         # Every overdue secret is snoozed; burn no claim,
         # so the alert resumes the day the snooze ends.
@@ -1670,15 +1679,37 @@ def evaluate_previous_secret_alert(
             "It has stopped verifying form tokens past "
             "the fourteen-day limit, so removing it now "
             "breaks nothing that still works.")
-    named = ", ".join(
-        f"{_slack_text(c['key_id'] or 'previous')} "
-        f"({c['age_days']} days)"
-        for c in candidates)
-    if len(candidates) > 1:
+    def _key_line(c):
+        cutoff = moment.date() + datetime.timedelta(
+            days=store.PREVIOUS_SECRET_REFUSE_DAYS
+            - c["age_days"])
+        if c["age_days"] > \
+                store.PREVIOUS_SECRET_REFUSE_DAYS:
+            return (
+                f"{_slack_text(c['key_id'] or 'previous')} "
+                f"({c['age_days']} days, verification "
+                "ended)")
+        return (
+            f"{_slack_text(c['key_id'] or 'previous')} "
+            f"({c['age_days']} days, verification ends "
+            f"after {cutoff.isoformat()} UTC)")
+
+    named = ", ".join(_key_line(c) for c in candidates)
+    snooze_note = ""
+    if snoozed:
+        snooze_note = (
+            " Also overdue but snoozed, so not alerting: "
+            + ", ".join(
+                f"{_slack_text(c['key_id'] or 'previous')} "
+                f"({c['age_days']} days, alerts resume "
+                f"after {c['snoozed_until']} UTC)"
+                for c in snoozed) + ".")
+    if len(candidates) > 1 or snoozed:
         intro = (
             "DataWatch operator alert: previous secrets "
             f"{named} are past the seven-day rotation "
-            f"window. For the configured one: {state} ")
+            f"window. For the configured one: {state}"
+            f"{snooze_note} ")
     else:
         intro = (
             f"DataWatch operator alert: the previous "
