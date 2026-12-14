@@ -8,13 +8,13 @@ stated price or paid pilot. First milestone: {{ dash.milestone_active }}
 active pilots, {{ dash.milestone_repeat }} hitting the repeat bar.
 Signups alone do not count.</p>
 <ul>
-  <li>Active pilots: {{ dash.active }} of {{ dash.milestone_active }}</li>
-  <li>Pilots with a contract run on 3+ deliveries: {{ dash.pilot_repeat }} of {{ dash.milestone_repeat }}</li>
-  <li>All accounts with a contract run on 3+ deliveries: {{ dash.repeat_users }}</li>
+  <li>Active pilots (recorded, not churned): {{ dash.active }} of {{ dash.milestone_active }}</li>
+  <li>Pilots with a contract run on 3+ separate delivery days: {{ dash.pilot_repeat }} of {{ dash.milestone_repeat }}</li>
+  <li>All accounts with a contract run on 3+ separate delivery days: {{ dash.repeat_users }}</li>
   <li>Pilots who forwarded a report: {{ dash.forwarded }}</li>
   <li>Pilots with a stated price: {{ dash.stated_price }}</li>
   <li>Paid pilots: {{ dash.paid }}</li>
-  <li>Fix-list link opens (all time): {{ dash.fix_list_opens }}</li>
+  <li>Fix-list link opens, raw count including bots and internal testing (all time): {{ dash.fix_list_opens }}</li>
 </ul>
 {% if dash.pilots %}
 <table>

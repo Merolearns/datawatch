@@ -6,10 +6,12 @@
 looks wrong. Messages go to the person running the beta. There is
 no promised response time during the beta; include the dataset
 name and run date if your question is about a specific result.
-Do not paste API keys or share links; anything that
-looks like one is redacted before it is stored. Only the
-person running the beta can read messages. They are deleted
-with your account.</p>
+Do not paste API keys, share links, or client rows; anything
+that looks like a key is redacted before it is stored, but
+redaction is a safety net, not a guarantee. Only the person
+running the beta can read messages. They are kept until you
+delete your account, and deleted with it. See the
+<a href="/beta-terms">draft beta terms</a>.</p>
 {% if sent %}<p class="note">Message sent. Thank you.</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="{{ url_for('pilot.support') }}">

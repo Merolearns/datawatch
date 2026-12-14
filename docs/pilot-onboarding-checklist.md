@@ -40,7 +40,13 @@ run the next four deliveries through it.
   save only what they agree the file should follow.
 - Run the current delivery; walk the fix list together. Create a
   share link and show expiry and revoke before they forward
-  anything.
+  anything. Say it out loud: anyone with the link sees the
+  violation values, so forward deliberately, shortest expiry
+  that works.
+- Demo export and account deletion so the exit is real, not a
+  promise. Never paste secrets or client rows into support.
+- If the call is recorded, get consent first. Confirm the
+  pilot has the right to use the file they brought.
 - Agree the next four delivery dates and how the file will
   arrive (upload, API key, or scheduled URL fetch).
 - Ask the price question once, plainly: what would this be worth

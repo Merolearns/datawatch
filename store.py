@@ -176,6 +176,15 @@ def init_db(db_path) -> None:
                 acknowledged INTEGER NOT NULL DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS support_messages (
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                handled_at TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS pending_contracts (
                 token TEXT PRIMARY KEY,
                 contract_json TEXT NOT NULL,

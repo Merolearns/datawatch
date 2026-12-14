@@ -86,7 +86,7 @@ def _admin_required(view):
 
 _SECRET_PATTERNS = (
     # Share links are bearer credentials; API keys and tokens too.
-    re.compile(r"/share/[A-Za-z0-9_-]{16,}"),
+    re.compile(r"/share/[A-Za-z0-9_-]{16,}(?:[?#][^\s]*)?"),
     re.compile(r"\b(?:sk|api|key|token)[-_][A-Za-z0-9_-]{12,}\b", re.I),
     re.compile(r"\b[A-Za-z0-9_-]{40,}\b"),
 )
@@ -195,10 +195,17 @@ def admin_support_handled(message_id):
 
 @bp.route("/beta-terms")
 def beta_terms():
-    return render_template(
+    # Draft pending owner and attorney review: keep it out of
+    # search indexes until it is final, so nobody relies on a
+    # draft found through search. It stays linked in-product.
+    from flask import make_response
+
+    resp = make_response(render_template(
         "beta_terms.html",
         canonical_url=checker.public_base() + "/beta-terms",
-    )
+    ))
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
 
 
 def pilot_dashboard(db_path):
