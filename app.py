@@ -40,6 +40,7 @@ import health
 import mailer
 import monitor
 import onboarding
+import pilot
 import print_identity
 import recurring
 import store
@@ -1484,6 +1485,7 @@ def create_app(db_path=None):
     account_login_limiter = LoginRateLimiter(limit=100)
     app.register_blueprint(checker.bp)
     app.register_blueprint(recurring.bp)
+    app.register_blueprint(pilot.bp)
     # The ingest API authenticates with API keys, not cookies, so CSRF
     # tokens do not apply there.
     csrf.exempt(recurring.api_bp)

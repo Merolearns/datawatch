@@ -7596,6 +7596,13 @@ def delete_account(db_path, user_id) -> bool:
         conn.execute("DELETE FROM api_keys WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM ingest_idempotency WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='support_messages'"
+        ).fetchone():
+            conn.execute(
+                "DELETE FROM support_messages WHERE user_id = ?", (user_id,)
+            )
         conn.execute(
             "DELETE FROM workspace_members WHERE user_id = ? OR workspace_id IN"
             " (SELECT id FROM workspaces WHERE owner_user_id = ?)",

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Support{% endblock %}
+{% block content %}
+<h1>Support</h1>
+<p>Send a message about your account, a dataset, or a result that
+looks wrong. Messages go to the person running the beta. There is
+no promised response time during the beta; include the dataset
+name and run date if your question is about a specific result.
+Do not paste API keys or share links; anything that
+looks like one is redacted before it is stored. Only the
+person running the beta can read messages. They are deleted
+with your account.</p>
+{% if sent %}<p class="note">Message sent. Thank you.</p>{% endif %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ url_for('pilot.support') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><label>Subject
+    <input type="text" name="subject" maxlength="120" required>
+  </label></p>
+  <p><label>Message
+    <textarea name="body" rows="8" maxlength="4000" required></textarea>
+  </label></p>
+  <p><button type="submit" class="btn">Send message</button></p>
+</form>
+{% if mine %}
+<h2>Your messages</h2>
+<ul>
+  {% for m in mine %}
+  <li>{{ m.subject }} ({{ m.created_at[:10] }}){% if m.handled_at %} - handled{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

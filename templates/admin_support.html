@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Support messages{% endblock %}
+{% block content %}
+<h1>Support messages</h1>
+{% if not messages %}<p>No support messages yet.</p>{% endif %}
+{% for m in messages %}
+<section class="panel">
+  <h2>{{ m.subject }}</h2>
+  <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}</p>
+  <p>{{ m.body }}</p>
+  {% if not m.handled_at %}
+  <form method="post" action="{{ url_for('pilot.admin_support_handled', message_id=m.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn">Mark handled</button>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

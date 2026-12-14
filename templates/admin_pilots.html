@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Pilot success{% endblock %}
+{% block content %}
+<h1>Pilot success</h1>
+<p>Success bar per pilot: same contract on 3 or more separate
+deliveries, 1 report forwarded to a client or partner, and 1
+stated price or paid pilot. First milestone: {{ dash.milestone_active }}
+active pilots, {{ dash.milestone_repeat }} hitting the repeat bar.
+Signups alone do not count.</p>
+<ul>
+  <li>Active pilots: {{ dash.active }} of {{ dash.milestone_active }}</li>
+  <li>Accounts with a contract run on 3+ deliveries: {{ dash.repeat_users }} of {{ dash.milestone_repeat }}</li>
+  <li>Pilots who forwarded a report: {{ dash.forwarded }}</li>
+  <li>Pilots with a stated price: {{ dash.stated_price }}</li>
+  <li>Paid pilots: {{ dash.paid }}</li>
+  <li>Fix-list link opens (all time): {{ dash.fix_list_opens }}</li>
+</ul>
+{% if dash.pilots %}
+<table>
+  <thead><tr><th>Pilot</th><th>Stage</th><th>Price response</th></tr></thead>
+  <tbody>
+  {% for p in dash.pilots %}
+    <tr><td>{{ p.label }}</td><td>{{ p.stage }}</td><td>{{ p.price_response or "not asked" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No pilots recorded yet. These numbers stay at zero until real
+pilots exist.</p>
+{% endif %}
+{% endblock %}

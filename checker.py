@@ -2644,6 +2644,7 @@ def _public_urls():
             "/privacy",
             "/terms",
             "/accessibility",
+            "/beta-terms",
         )
     ]
 

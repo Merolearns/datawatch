@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-13",
         "title": "Cadence-aware review windows and archiving",
         "items": [
+            "Signed-in users can now reach support from "
+            "the Support page; messages stay in the "
+            "product, with no promised response time "
+            "during the beta. Draft beta terms at "
+            "/beta-terms describe data handling, what "
+            "happens if the name changes, and post-beta "
+            "pricing and exit, pending owner and "
+            "attorney review.",
             "Login throttling now layers per-address limits "
             "on top of the per-account lock, so an attacker "
             "cannot lock you out of your own account from "
