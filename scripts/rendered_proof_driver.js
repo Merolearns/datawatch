@@ -1501,6 +1501,47 @@ async function keyboardRecovery(sessionId) {
     path = await waitPath(sessionId, "^/$");
     await step("lockout-other-account-signs-in",
       path === "/", "landed on " + path);
+
+    // Admin displacement (track BS): type in the reply box,
+    // restore the older parked version, and prove the typed
+    // text was parked instead of lost. Exercises the app.js
+    // carry-field matching in a real browser.
+    await navigate(sessionId, config.base + "/");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Log out"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!document.querySelector('form[action$=logout]')");
+    await navigate(sessionId, config.base + "/login");
+    await keyboardLogin(config.adminUsername, config.password);
+    path = await waitPath(sessionId, "^/$");
+    await navigate(sessionId, config.base + "/admin/support");
+    await sleep(300);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "TEXTAREA" && el.name === "body" && ' +
+      'el.closest("form").action.includes("/reply")');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "Typed in the reply box, unparked.");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === ' +
+      '"Restore this version instead"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.textContent.includes(" +
+      "'nothing you typed was lost')");
+    state = await evaluate(sessionId, `(() => ({
+      body: document.body.textContent.replace(/\\s+/g, " "),
+      reply: (document.querySelector(
+        'form[action*="/reply"] textarea[name="body"]') || {})
+        .value || "",
+    }))()`);
+    await step("admin-displacement-parked",
+      state.body.includes("nothing you typed was lost") &&
+        state.body.includes(
+          "Typed in the reply box, unparked.") &&
+        state.reply === "Older parked reply version.",
+      "reply box " + JSON.stringify(state.reply));
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });

@@ -219,6 +219,34 @@ def seed(db_path, password):
     # disturb the task or recovery accounts.
     store.create_user(db_path, "proof-lockout",
                       auth.hash_password(password))
+    # Admin displacement fixture (track BS): an operator with
+    # a support thread and two parked reply versions, so the
+    # recovery script can type in the reply box, restore the
+    # older version, and prove the typed text was parked.
+    import sqlite3
+    admin_id = store.create_user(
+        db_path, "proof-admin", auth.hash_password(password))
+    now = datetime.datetime.now(
+        datetime.timezone.utc).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET is_admin=1 WHERE id=?",
+            (admin_id,))
+        cur = conn.execute(
+            "INSERT INTO support_messages"
+            " (user_id, subject, body, created_at)"
+            " VALUES (?, 'Proof support thread',"
+            " 'The checker rejected my file.', ?)",
+            (task_user, now))
+        message_id = cur.lastrowid
+        for body in ("Older parked reply version.",
+                     "Newest parked reply version."):
+            conn.execute(
+                "INSERT INTO support_drafts"
+                " (operator_user_id, message_id, kind, body,"
+                " created_at) VALUES (?, ?, 'reply', ?, ?)",
+                (admin_id, message_id, body, now))
+        conn.commit()
     # Recovery fixture (track AZ): a failed run with a
     # warning-severity violation the keyboard script
     # acknowledges from the dataset page.
@@ -709,6 +737,8 @@ RECOVERY_STEPS = [
     "clone-double-submit-replay", "replay-notice-focus",
     "login-lockout-message", "lockout-reset-link",
     "lockout-other-account-signs-in",
+    # Track BS: admin restore parks typed reply text.
+    "admin-displacement-parked",
 ]
 
 
@@ -945,6 +975,7 @@ def run_browser(browser, base, pages, out_dir, password):
             "username2": "proof-empty",
             "taskUsername": "proof-task",
             "lockoutUsername": "proof-lockout",
+            "adminUsername": "proof-admin",
             "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
             "recoveryDatasetId": RECOVERY[0],
             "recoveryRunId": RECOVERY[1],
