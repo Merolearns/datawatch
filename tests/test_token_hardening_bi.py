@@ -89,7 +89,7 @@ def test_stored_fingerprint_is_keyed_and_replays(env):
     claims = _claims(db_path)
     assert len(claims) == 1
     fingerprint = claims[0][1]
-    assert fingerprint.startswith("v1:")
+    assert fingerprint.startswith("v2:current:")
     legacy = hashlib.sha256(json.dumps(
         {"kind": "import", "name": CONTRACT["name"],
          "contract": CONTRACT},

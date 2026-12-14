@@ -329,10 +329,23 @@ def register_routes(
             diff=diff,
         )
 
+    def _secret_ring_kwargs():
+        return {
+            "previous_secret": current_app.config.get(
+                "SECRET_KEY_PREVIOUS", ""),
+            "key_id": current_app.config.get(
+                "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
+            "previous_key_id": current_app.config.get(
+                "SECRET_KEY_PREVIOUS_ID",
+                store.DEFAULT_PREVIOUS_KEY_ID),
+        }
+
     def _stale_legit_clone_token(raw_token):
         secret = current_app.config["SECRET_KEY"]
         user_id = session["user_id"]
-        if store.valid_create_token(secret, user_id, raw_token):
+        if store.valid_create_token(
+                secret, user_id, raw_token,
+                **_secret_ring_kwargs()):
             return True
         epoch = session.get("session_epoch", "")
         current = session.get("session_version", 0)
@@ -342,7 +355,8 @@ def register_routes(
                              max(-1, current - 11), -1):
             if store.valid_create_token(
                     secret, user_id, raw_token,
-                    epoch=f"{epoch}:{version}"):
+                    epoch=f"{epoch}:{version}",
+                    **_secret_ring_kwargs()):
                 return True
         return False
 
@@ -356,7 +370,7 @@ def register_routes(
         )
         token = store.valid_create_token(
             current_app.config["SECRET_KEY"], session["user_id"],
-            raw_token, epoch=epoch,
+            raw_token, epoch=epoch, **_secret_ring_kwargs(),
         )
         unverified = False
         if raw_token and not token:
@@ -394,6 +408,7 @@ def register_routes(
                 db_path, dataset_id, session["user_id"],
                 request.form.get("new_name"), token,
                 secret=current_app.config["SECRET_KEY"],
+                **_secret_ring_kwargs(),
             )
         except ValueError as exc:
             return render_dataset(owned(dataset_id), str(exc)), 400

@@ -791,15 +791,78 @@ CREATE_TOKEN_MAX_AGE = 7 * 24 * 3600
 INVALID_CREATE_TOKEN_LIMIT = 10
 INVALID_CREATE_TOKEN_WINDOW = 900
 
+# Secret rotation (track BJ): every new token signature and
+# claim fingerprint carries a key id, so the operator can
+# rotate DATAWATCH_SECRET by moving the old value to
+# DATAWATCH_SECRET_PREVIOUS for one rotation window. New
+# tokens and claims always use the current key; verification
+# also accepts the previous key, so an identical retry after
+# rotation still replays instead of reading as an edited
+# mismatch. Key ids are operator labels, never derived from
+# the secret value.
+DEFAULT_KEY_ID = "current"
+DEFAULT_PREVIOUS_KEY_ID = "previous"
 
-def _create_token_sig(secret, user_id, epoch, issued, raw):
+# Legacy unkeyed fingerprints (pre-track-BI claims) stop
+# being accepted on this date. Keyed fingerprints shipped
+# 2026-12-14 and claims live seven days, so every legacy
+# claim has aged out long before; the fixed date only bounds
+# how long the acceptance code path stays live. After the
+# sunset an identical retry of a legacy claim reads as a
+# mismatch (409, nothing created), never a silent duplicate.
+LEGACY_FINGERPRINT_SUNSET = datetime(
+    2027, 1, 14, tzinfo=timezone.utc)
+
+
+def _valid_key_id(key_id, fallback):
+    if isinstance(key_id, str) and 1 <= len(key_id) <= 32 \
+            and all(c.isalnum() or c in "-_" for c in key_id):
+        return key_id
+    return fallback
+
+
+def _secret_ring(secret, previous_secret="", key_id=None,
+                 previous_key_id=None):
+    """[(key_id, secret)] current first, previous second when
+    configured. An empty current secret yields an empty ring
+    (direct store callers without a secret keep legacy
+    behavior)."""
+    ring = []
+    if secret:
+        ring.append((
+            _valid_key_id(key_id, DEFAULT_KEY_ID), secret))
+    if previous_secret:
+        ring.append((
+            _valid_key_id(
+                previous_key_id, DEFAULT_PREVIOUS_KEY_ID),
+            previous_secret))
+    return ring
+
+
+def legacy_fingerprint_accepted(now=None):
+    """True while legacy unkeyed claim fingerprints still
+    replay; False from LEGACY_FINGERPRINT_SUNSET on."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment < LEGACY_FINGERPRINT_SUNSET
+
+
+def _create_token_sig(secret, user_id, epoch, issued, raw,
+                      key_id=None):
     # Epoch-bound tokens (track BI) use a v2 domain so a token
     # issued before a password change, which bumps the account
     # session version folded into the epoch, no longer
     # validates as an unclaimed create capability. Tokens
     # issued without an epoch keep the original signature so
-    # direct store callers and tests are unchanged.
-    if epoch:
+    # direct store callers and tests are unchanged. Key-id
+    # tokens (track BJ) use a v3 domain carrying the key id,
+    # so the id in the token cannot be swapped to point
+    # verification at a different configured secret.
+    if key_id:
+        message = (
+            f"v3:{key_id}:{user_id}:{epoch}:{issued}:{raw}")
+    elif epoch:
         message = f"v2:{user_id}:{epoch}:{issued}:{raw}"
     else:
         message = f"{user_id}:{issued}:{raw}"
@@ -808,7 +871,7 @@ def _create_token_sig(secret, user_id, epoch, issued, raw):
     ).hexdigest()[:32]
 
 
-def issue_create_token(secret, user_id, epoch=""):
+def issue_create_token(secret, user_id, epoch="", key_id=None):
     """Server-issued one-time create token, signed for this
     user, so a token planted in a draft or form by someone
     else can never bind a later submission (token fixation).
@@ -816,30 +879,58 @@ def issue_create_token(secret, user_id, epoch=""):
     Shared by the builder, contract import, and clone forms.
     The signed issuance time bounds an unclaimed token to
     seven days, so a stale cached form is not a live create
-    capability forever.
+    capability forever. The trailing key id names the secret
+    generation that signed it, so verification after a
+    rotation knows which configured secret to check.
     """
     issued = int(time.time())
     raw = secrets.token_urlsafe(24)
-    sig = _create_token_sig(secret, user_id, epoch, issued, raw)
-    return f"{issued}.{raw}.{sig}"
+    kid = _valid_key_id(key_id, DEFAULT_KEY_ID)
+    sig = _create_token_sig(
+        secret, user_id, epoch, issued, raw, key_id=kid)
+    return f"{issued}.{raw}.{sig}.{kid}"
 
 
-def valid_create_token(secret, user_id, token, epoch=""):
+def valid_create_token(secret, user_id, token, epoch="",
+                       previous_secret="", key_id=None,
+                       previous_key_id=None):
     """The token itself when its signature checks out for this
     user and it was issued within seven days, else ""
     (treated as no token: creates normally with no duplicate
-    protection, never binds)."""
+    protection, never binds). A key-id token verifies only
+    against the configured secret carrying that id (current
+    or previous during a rotation window); a pre-key-id
+    three-part token verifies against either configured
+    secret with its original signature."""
     parts = (token or "").split(".")
-    if len(parts) != 3:
+    if len(parts) not in (3, 4):
         return ""
-    issued, raw, sig = parts
+    issued, raw, sig = parts[:3]
     if not raw or not sig or not issued.isdigit():
         return ""
     if not 0 <= int(time.time()) - int(issued) \
             <= CREATE_TOKEN_MAX_AGE:
         return ""
-    want = _create_token_sig(secret, user_id, epoch, issued, raw)
-    return token if hmac.compare_digest(sig, want) else ""
+    ring = _secret_ring(
+        secret, previous_secret, key_id, previous_key_id)
+    if len(parts) == 4:
+        token_kid = parts[3]
+        candidates = [
+            (kid, value) for kid, value in ring
+            if kid == token_kid]
+        for kid, value in candidates:
+            want = _create_token_sig(
+                value, user_id, epoch, issued, raw,
+                key_id=kid)
+            if hmac.compare_digest(sig, want):
+                return token
+        return ""
+    for _kid, value in ring:
+        want = _create_token_sig(
+            value, user_id, epoch, issued, raw)
+        if hmac.compare_digest(sig, want):
+            return token
+    return ""
 
 
 def create_token_claimed(db_path, user_id, token):
@@ -909,25 +1000,67 @@ def _canonical_payload(payload):
 
 def _create_fingerprint(payload):
     """Legacy unkeyed fingerprint. Kept only so claims recorded
-    before track BI still replay during their seven-day
-    window; new claims store the keyed form and the legacy
-    values age out with their claims."""
+    before track BI still replay until
+    LEGACY_FINGERPRINT_SUNSET; new claims store the keyed
+    form and the legacy values age out with their claims."""
     return hashlib.sha256(
         _canonical_payload(payload).encode()).hexdigest()
 
 
-def _keyed_create_fingerprint(secret, kind, user_id, payload):
+def _keyed_create_fingerprint(secret, kind, user_id, payload,
+                              key_id=None):
     """HMAC fingerprint, domain-separated per form kind and
     bound to the account, so a leaked database does not let
     anyone test guessed contract contents against stored
     fingerprints offline or correlate identical payloads
-    across accounts."""
+    across accounts. With a key id the stored form is
+    v2:<key id>:<hmac> and the id is inside the signed
+    message; without one it is the track-BI v1 form, kept
+    as a verification candidate for claims recorded before
+    key ids existed."""
+    if key_id:
+        return f"v2:{key_id}:" + hmac.new(
+            secret.encode(),
+            f"datawatch-create-fingerprint:v2:{key_id}:"
+            f"{kind}:{user_id}:"
+            f"{_canonical_payload(payload)}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
     return "v1:" + hmac.new(
         secret.encode(),
         f"datawatch-create-fingerprint:v1:{kind}:{user_id}:"
         f"{_canonical_payload(payload)}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def _create_fingerprint_candidates(
+        secret, previous_secret, kind, user_id, payload,
+        key_id=None, previous_key_id=None, now=None):
+    """(primary, candidates) for one payload. The primary is
+    what a new claim stores: always the current key. The
+    candidate list is every stored form an identical retry
+    may legitimately carry: the current key, the previous
+    key during a rotation window, the track-BI v1 form under
+    either configured secret, and the legacy unkeyed form
+    until its sunset. Without a secret the legacy form is
+    both, preserving direct-caller behavior."""
+    legacy = _create_fingerprint(payload)
+    ring = _secret_ring(
+        secret, previous_secret, key_id, previous_key_id)
+    if not ring:
+        return legacy, [legacy]
+    primary = _keyed_create_fingerprint(
+        ring[0][1], kind, user_id, payload, key_id=ring[0][0])
+    candidates = [primary]
+    for kid, value in ring:
+        candidates.append(_keyed_create_fingerprint(
+            value, kind, user_id, payload, key_id=kid))
+        candidates.append(_keyed_create_fingerprint(
+            value, kind, user_id, payload))
+    if legacy_fingerprint_accepted(now):
+        candidates.append(legacy)
+    return primary, list(dict.fromkeys(candidates))
 
 
 def _claim_create_token(conn, user_id, token, fingerprint,
@@ -984,12 +1117,25 @@ def _claim_create_token(conn, user_id, token, fingerprint,
     if result_name and row[5] is not None \
             and row[5] != result_name:
         return row[0], "mismatch"
-    if fingerprint is not None and row[1] is not None \
-            and not hmac.compare_digest(row[1], fingerprint) \
-            and not (legacy_fingerprint is not None
-                     and hmac.compare_digest(
-                         row[1], legacy_fingerprint)):
-        return row[0], "mismatch"
+    if fingerprint is not None and row[1] is not None:
+        # fingerprint is one stored form or the candidate
+        # list for an identical retry across secret
+        # generations; legacy_fingerprint is an extra
+        # candidate kept for older callers.
+        candidates = (
+            list(fingerprint)
+            if isinstance(fingerprint, (list, tuple))
+            else [fingerprint])
+        if legacy_fingerprint is not None:
+            candidates.append(legacy_fingerprint)
+        # Compare every candidate without short-circuiting,
+        # so timing does not reveal which form matched.
+        matched = False
+        for candidate in candidates:
+            matched = hmac.compare_digest(
+                row[1], candidate) or matched
+        if not matched:
+            return row[0], "mismatch"
     return row[0], "replay"
 
 
@@ -1009,7 +1155,9 @@ def _record_create_token(conn, user_id, token, dataset_id,
 
 
 def create_dataset_once(db_path, user_id, name, contract, token,
-                        kind="builder", secret=None):
+                        kind="builder", secret=None, previous_secret="",
+                        key_id=None, previous_key_id=None,
+                        now=None):
     """Create a dataset at most once per form token.
 
     Returns (dataset_id, state) where state is "created",
@@ -1035,16 +1183,14 @@ def create_dataset_once(db_path, user_id, name, contract, token,
     payload = {"name": name, "contract": contract}
     if kind != "builder":
         payload = {"kind": kind, **payload}
-    legacy = _create_fingerprint(payload)
-    fingerprint = (
-        _keyed_create_fingerprint(secret, kind, user_id, payload)
-        if secret else legacy
-    )
+    fingerprint, candidates = _create_fingerprint_candidates(
+        secret, previous_secret, kind, user_id, payload,
+        key_id=key_id, previous_key_id=previous_key_id,
+        now=now)
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         claimed = _claim_create_token(
-            conn, user_id, token, fingerprint, kind,
-            legacy_fingerprint=legacy)
+            conn, user_id, token, candidates, kind)
         if claimed is not None:
             return claimed
         dataset_id = _insert_dataset(
@@ -6969,7 +7115,9 @@ def clone_dataset(db_path, dataset_id, user_id, new_name=None):
 
 
 def clone_dataset_once(db_path, dataset_id, user_id, new_name, token,
-                       secret=None):
+                       secret=None, previous_secret="",
+                       key_id=None, previous_key_id=None,
+                       now=None):
     """Clone at most once per form token, with the same
     created/replay/mismatch/gone semantics as
     create_dataset_once. Returns (new_id, state), or
@@ -7005,16 +7153,14 @@ def clone_dataset_once(db_path, dataset_id, user_id, new_name, token,
             "kind": "clone", "source": dataset_id,
             "name": name, "contract": contract,
         }
-        legacy = _create_fingerprint(clone_payload)
-        fingerprint = (
-            _keyed_create_fingerprint(
-                secret, "clone", user_id, clone_payload)
-            if secret else legacy
-        )
+        fingerprint, candidates = \
+            _create_fingerprint_candidates(
+                secret, previous_secret, "clone", user_id,
+                clone_payload, key_id=key_id,
+                previous_key_id=previous_key_id, now=now)
         claimed = _claim_create_token(
-            conn, user_id, token, fingerprint, "clone",
-            source_id=dataset_id, result_name=name,
-            legacy_fingerprint=legacy)
+            conn, user_id, token, candidates, "clone",
+            source_id=dataset_id, result_name=name)
         if claimed is not None:
             return claimed
         new_id = _insert_dataset(

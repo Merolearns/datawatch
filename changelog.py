@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "If an import retry conflicts with the "
+            "dataset an earlier submit created, the "
+            "contract JSON you pasted is now handed back "
+            "in the form, so creating a separate dataset "
+            "never means pasting it again. The builder "
+            "already kept your entries the same way, and "
+            "that is now covered by a check too.",
             "The one-time form tokens behind dataset "
             "creation, contract import, and clone are "
             "hardened: the stored fingerprint of what was "

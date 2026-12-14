@@ -462,6 +462,9 @@ Environment variables:
 | Variable | Purpose |
 |---|---|
 | `DATAWATCH_SECRET` | Flask session secret. Required in production — the deploy script generates it on first install. Without it the app logs a warning and uses an ephemeral secret (sessions do not survive a restart). |
+| `DATAWATCH_SECRET_PREVIOUS` | Previous secret during a rotation window. It only verifies one-time form tokens and claim fingerprints issued before rotation; new tokens always use `DATAWATCH_SECRET`. Remove it seven days after rotating. |
+| `DATAWATCH_SECRET_KEY_ID` | Label for the current secret generation, carried on form tokens and claim fingerprints (letters, digits, `-`, `_`, up to 32 characters). Defaults to `current`; set a fresh label at each rotation, for example `k2027`. |
+| `DATAWATCH_SECRET_PREVIOUS_KEY_ID` | Label matching `DATAWATCH_SECRET_PREVIOUS`, the value `DATAWATCH_SECRET_KEY_ID` had before rotation. Defaults to `previous`. |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_PUBLIC_ORIGIN` | Public HTTPS origin, with no path, query, fragment, or trailing slash. Used for share and report links. |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
@@ -475,7 +478,27 @@ Environment variables:
 
 Set `DATAWATCH_SECRET` to a long random value in production; without it the
 app generates an ephemeral secret at startup and sessions do not survive a
-restart. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
+restart.
+
+Rotating the secret: set `DATAWATCH_SECRET_PREVIOUS` to the old value and
+`DATAWATCH_SECRET_PREVIOUS_KEY_ID` to the old key id, set
+`DATAWATCH_SECRET` to the new value with a fresh
+`DATAWATCH_SECRET_KEY_ID`, then restart. Everyone signs in again (session
+cookies were signed with the old secret). For seven days, one-time form
+tokens issued before rotation still verify and an identical retry of a
+dataset create, contract import, or clone still lands on the dataset the
+first submit created instead of conflicting. After seven days, remove the
+previous pair; tokens and claims live at most seven days, so nothing
+legitimate still needs them. Write the removal date down when you
+rotate, and do not rotate again inside the seven-day window: there is
+only one previous slot, so a second rotation would evict the first
+previous secret early (compromise is the exception, and then the
+overlap is skipped anyway). Never reuse a key id with a different secret,
+and run the same current/previous pair on every instance during the
+window. That overlap is for routine rotation only: if the old secret may
+be compromised, skip the previous pair entirely and accept that
+outstanding form tokens stop verifying, because anyone holding the old
+secret can still sign tokens under its key id while it is configured. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
 Uploads are limited to 5 MB.
 
 Edge behavior lives in the app (`edge.py`), not the shared Caddyfile:
@@ -760,7 +783,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1542 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1548 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
