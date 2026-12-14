@@ -1386,6 +1386,97 @@ def _measurement_hooks(app):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.route("/admin/ops")
+    def ops_note():
+        # Operator note (track BO): which key generations
+        # are configured and how old the previous secret
+        # is. Key ids and dates only, never secret values.
+        user = store.get_user_by_id(
+            app.config["DB_PATH"], session.get("user_id"))
+        if not user or not user["is_admin"]:
+            abort(404)
+        lines = [
+            "Current key id: "
+            + app.config.get("SECRET_KEY_ID",
+                             store.DEFAULT_KEY_ID),
+        ]
+        if app.config.get("SECRET_KEY_PREVIOUS"):
+            since = app.config.get(
+                "SECRET_KEY_PREVIOUS_SINCE", "")
+            age = store.previous_secret_age_days(since)
+            lines.append(
+                "Previous key id: "
+                + app.config.get(
+                    "SECRET_KEY_PREVIOUS_ID",
+                    store.DEFAULT_PREVIOUS_KEY_ID))
+            lines.append(
+                "Previous secret since: "
+                + (since or "not recorded"))
+            lines.append(
+                "Previous secret age: "
+                + (f"{age} days" if age is not None
+                   else "unknown (record the rotation "
+                   "date)"))
+            since_date = store.parse_previous_since(since)
+            if since_date is not None:
+                remove_by = since_date.date() + \
+                    datetime.timedelta(
+                        days=store
+                        .PREVIOUS_SECRET_WARN_DAYS)
+                refuse_after = since_date.date() + \
+                    datetime.timedelta(
+                        days=store
+                        .PREVIOUS_SECRET_REFUSE_DAYS)
+                lines.append(
+                    "Remove previous secret by: "
+                    + remove_by.isoformat())
+                lines.append(
+                    "Startup refuses after: "
+                    + refuse_after.isoformat()
+                    + " without the override")
+                if age is not None:
+                    lines.append(
+                        "Status: "
+                        + ("overdue" if age > store
+                           .PREVIOUS_SECRET_WARN_DAYS
+                           else "in window"))
+            lines.append(
+                "Current and previous values differ: yes")
+            lines.append(
+                "Previous secret override: "
+                + ("ON, active exception, remove with "
+                   "the previous secret"
+                   if app.config.get(
+                       "SECRET_KEY_PREVIOUS_OVERRIDE")
+                   else "off"))
+            lines.append(
+                "Cleanup removes DATAWATCH_SECRET_"
+                "PREVIOUS, DATAWATCH_SECRET_PREVIOUS_"
+                "KEY_ID, DATAWATCH_SECRET_PREVIOUS_"
+                "SINCE, and any override together, "
+                "then restart.")
+        else:
+            lines.append(
+                "Previous secret: not configured "
+                "(no rotation window open)")
+            if app.config.get(
+                    "SECRET_KEY_PREVIOUS_SINCE") or \
+                    app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE"):
+                lines.append(
+                    "Leftover previous-secret date or "
+                    "override is set without a previous "
+                    "secret. Remove it so the next "
+                    "rotation does not inherit it.")
+        response = Response(
+            "<!doctype html><title>Ops</title><pre>"
+            + str(escape("\n".join(lines)))
+            + "</pre>",
+            mimetype="text/html",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     return safe_emit
 
 
@@ -1442,13 +1533,51 @@ def create_app(db_path=None):
     # invalid or duplicate label would silently break
     # token verification or rotation, so refuse to start
     # with a plain operator message instead of warning.
+    app.config["SECRET_KEY_PREVIOUS_SINCE"] = os.environ.get(
+        "DATAWATCH_SECRET_PREVIOUS_SINCE", "").strip()
+    app.config["SECRET_KEY_PREVIOUS_OVERRIDE"] = \
+        os.environ.get(
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE",
+            "").strip() == "1"
     config_error = store.key_config_error(
         app.config["SECRET_KEY_ID"],
         app.config["SECRET_KEY_PREVIOUS"],
-        app.config["SECRET_KEY_PREVIOUS_ID"])
+        app.config["SECRET_KEY_PREVIOUS_ID"],
+        current_secret=secret)
     if config_error:
         raise RuntimeError(
             "Refusing to start: " + config_error)
+    # Previous-secret retirement guard (track BO): warn
+    # past the seven-day window, refuse past fourteen
+    # without the explicit override.
+    guard_error, guard_warning = \
+        store.previous_secret_guard(
+            app.config["SECRET_KEY_PREVIOUS"],
+            app.config["SECRET_KEY_PREVIOUS_SINCE"],
+            override=app.config[
+                "SECRET_KEY_PREVIOUS_OVERRIDE"])
+    if guard_error:
+        raise RuntimeError(
+            "Refusing to start: " + guard_error)
+    if guard_warning:
+        app.logger.warning("%s", guard_warning)
+    if not app.config["SECRET_KEY_PREVIOUS"] and (
+            app.config["SECRET_KEY_PREVIOUS_SINCE"]
+            or app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]):
+        app.logger.warning(
+            "DATAWATCH_SECRET_PREVIOUS_SINCE or "
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE is set "
+            "without DATAWATCH_SECRET_PREVIOUS. Remove "
+            "the leftover variables so the next rotation "
+            "does not inherit a stale date or override.")
+    if app.config["SECRET_KEY_PREVIOUS"] and \
+            app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]:
+        app.logger.warning(
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE is on: "
+            "the previous secret may stay past fourteen "
+            "days. Remove the previous secret, its key "
+            "id, its date, and the override together as "
+            "soon as the window ends.")
     app.config["DB_PATH"] = db_path
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     # Static assets are referenced through versioned URLs (static_url),

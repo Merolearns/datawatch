@@ -864,8 +864,108 @@ def valid_key_id_format(key_id):
         and all(c.isalnum() or c in "-_" for c in key_id)
 
 
+PREVIOUS_SECRET_WARN_DAYS = 7
+PREVIOUS_SECRET_REFUSE_DAYS = 14
+
+
+def parse_previous_since(text):
+    """Date the previous secret was configured, as an aware
+    UTC datetime at midnight, or None when unset or not a
+    plain YYYY-MM-DD date. Blank means unset, matching the
+    key id convention for deploy templates."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc)
+
+
+def previous_secret_age_days(since_text, now=None):
+    """Whole days since the previous secret was configured,
+    or None when no valid date is recorded. Negative when
+    the recorded date is in the future."""
+    since = parse_previous_since(since_text)
+    if since is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    return (now.date() - since.date()).days
+
+
+def previous_secret_guard(previous_secret, since_text="",
+                          override=False, now=None):
+    """(error, warning) for the previous-secret retirement
+    guard (track BO). The rotation window is seven days,
+    the longest token or claim life; a previous secret left
+    configured past that only widens who can sign tokens.
+    With a recorded start date, startup warns loudly after
+    seven days and refuses after fourteen unless the
+    operator sets the explicit override. An unparseable or
+    future date refuses: the guard cannot judge age from
+    it, and silently ignoring it would defeat the guard.
+    Without a recorded date the age is unknown, so startup
+    warns and asks for the date to be recorded."""
+    if not previous_secret:
+        return "", ""
+    text = (since_text or "").strip()
+    if not text:
+        return "", (
+            "DATAWATCH_SECRET_PREVIOUS is configured but "
+            "DATAWATCH_SECRET_PREVIOUS_SINCE is not set, so "
+            "its age is unknown. Record the rotation date "
+            "(YYYY-MM-DD) and remove the previous pair "
+            "seven days after rotating.")
+    if parse_previous_since(text) is None:
+        return (
+            "DATAWATCH_SECRET_PREVIOUS_SINCE is not a "
+            "YYYY-MM-DD date, so the previous secret age "
+            "cannot be judged. Set it to the rotation "
+            "date, or remove DATAWATCH_SECRET_PREVIOUS to "
+            "end the rotation window."), ""
+    age = previous_secret_age_days(text, now=now)
+    if age < -1:
+        today = (now or datetime.now(timezone.utc)).date()
+        return (
+            "DATAWATCH_SECRET_PREVIOUS_SINCE is "
+            f"{text}, in the future (server date "
+            f"{today.isoformat()} UTC), so the previous "
+            "secret age cannot be judged. Set it to the "
+            "rotation date, the date the old secret "
+            "became the previous secret, in UTC, or "
+            "remove DATAWATCH_SECRET_PREVIOUS, "
+            "DATAWATCH_SECRET_PREVIOUS_KEY_ID, and "
+            "DATAWATCH_SECRET_PREVIOUS_SINCE to end the "
+            "rotation window."), ""
+    if age > PREVIOUS_SECRET_REFUSE_DAYS and not override:
+        return (
+            "DATAWATCH_SECRET_PREVIOUS has been configured "
+            f"for {age} days, past the "
+            f"{PREVIOUS_SECRET_REFUSE_DAYS}-day limit. "
+            "Tokens and claims live at most seven days, "
+            "so remove DATAWATCH_SECRET_PREVIOUS, "
+            "DATAWATCH_SECRET_PREVIOUS_KEY_ID, and "
+            "DATAWATCH_SECRET_PREVIOUS_SINCE now and "
+            "restart; keep DATAWATCH_SECRET as it is. "
+            "Only if a longer window is truly needed, "
+            "set DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1 "
+            "(exactly 1) and restart, then remove all "
+            "four variables together."), ""
+    if age > PREVIOUS_SECRET_WARN_DAYS:
+        return "", (
+            "DATAWATCH_SECRET_PREVIOUS has been configured "
+            f"for {age} days, past the seven-day rotation "
+            "window. Remove the previous pair; startup "
+            f"refuses after {PREVIOUS_SECRET_REFUSE_DAYS} "
+            "days unless "
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1 is set.")
+    return "", ""
+
+
 def key_config_error(key_id, previous_secret="",
-                     previous_key_id=None):
+                     previous_key_id=None,
+                     current_secret=""):
     """Plain operator message when the configured key ids
     cannot work, else "". Startup refuses on any message
     (track BN, fail closed): an invalid current id would
@@ -882,6 +982,20 @@ def key_config_error(key_id, previous_secret="",
             "underscores, for example k2027, or unset it to "
             "use the default label current.")
     if previous_secret:
+        if current_secret and hmac.compare_digest(
+                str(current_secret).strip().encode(
+                    "utf-8", "surrogatepass"),
+                str(previous_secret).strip().encode(
+                    "utf-8", "surrogatepass")):
+            return (
+                "DATAWATCH_SECRET_PREVIOUS matches "
+                "DATAWATCH_SECRET, so the rotation changed "
+                "nothing and the old secret still signs new "
+                "tokens. Set DATAWATCH_SECRET to a fresh "
+                "value with a fresh "
+                "DATAWATCH_SECRET_KEY_ID, or remove "
+                "DATAWATCH_SECRET_PREVIOUS if no rotation "
+                "is in progress.")
         if not valid_key_id_format(previous_key_id):
             return (
                 "DATAWATCH_SECRET_PREVIOUS_KEY_ID is not a "

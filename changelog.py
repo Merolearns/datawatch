@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: a previous secret left "
+            "configured past its rotation window now "
+            "warns at startup and then refuses, and a "
+            "rotation that reuses the same secret value "
+            "refuses outright. The admin ops page shows "
+            "the key labels in use and the previous "
+            "secret age, never secret values.",
             "When a contract import from a file cannot "
             "finish, the page now names the file you chose "
             "and asks you to choose it again, since "

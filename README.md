@@ -465,6 +465,8 @@ Environment variables:
 | `DATAWATCH_SECRET_PREVIOUS` | Previous secret during a rotation window. It only verifies one-time form tokens and claim fingerprints issued before rotation; new tokens always use `DATAWATCH_SECRET`. Remove it seven days after rotating. |
 | `DATAWATCH_SECRET_KEY_ID` | Label for the current secret generation, carried on form tokens and claim fingerprints (letters, digits, `-`, `_`, up to 32 characters). Defaults to `current`; set a fresh label at each rotation, for example `k2027`. The app refuses to start on an invalid label, or on a label that matches the previous one while a previous secret is configured. Blank means unset. Use a fresh label for every new secret and keep it stable for that secret's life; a UUID is too long. |
 | `DATAWATCH_SECRET_PREVIOUS_KEY_ID` | Label matching `DATAWATCH_SECRET_PREVIOUS`, the value `DATAWATCH_SECRET_KEY_ID` had before rotation. Defaults to `previous`. While a previous secret is configured, the app refuses to start on an invalid label here too. |
+| `DATAWATCH_SECRET_PREVIOUS_SINCE` | Rotation date (`YYYY-MM-DD`) for `DATAWATCH_SECRET_PREVIOUS`. Startup warns when the previous secret is over seven days old and refuses after fourteen days unless the override below is set. An invalid or future date refuses startup. |
+| `DATAWATCH_SECRET_PREVIOUS_OVERRIDE` | Set to `1` only to keep a previous secret past fourteen days. Startup still warns. Remove it with the previous pair. |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_PUBLIC_ORIGIN` | Public HTTPS origin, with no path, query, fragment, or trailing slash. Used for share and report links. |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
@@ -480,7 +482,9 @@ Set `DATAWATCH_SECRET` to a long random value in production; without it the
 app generates an ephemeral secret at startup and sessions do not survive a
 restart.
 
-Rotating the secret: set `DATAWATCH_SECRET_PREVIOUS` to the old value and
+Rotating the secret: set `DATAWATCH_SECRET_PREVIOUS` to the old value,
+`DATAWATCH_SECRET_PREVIOUS_SINCE` to the rotation date (`YYYY-MM-DD`),
+and
 `DATAWATCH_SECRET_PREVIOUS_KEY_ID` to the exact key id the old secret
 issued tokens under (that is `current` if you never set
 `DATAWATCH_SECRET_KEY_ID`; the `previous` default only matches tokens
@@ -492,8 +496,20 @@ tokens issued before rotation still verify and an identical retry of a
 dataset create, contract import, or clone still lands on the dataset the
 first submit created instead of conflicting. After seven days, remove the
 previous pair; tokens and claims live at most seven days, so nothing
-legitimate still needs them. Write the removal date down when you
-rotate, and do not rotate again inside the seven-day window: there is
+legitimate still needs them. The recorded rotation date (the date the old secret became the
+previous secret, in UTC) enforces this: startup warns once the
+previous secret is over seven days old and refuses after fourteen
+days unless `DATAWATCH_SECRET_PREVIOUS_OVERRIDE=1` (exactly `1`) is
+set, and a previous secret equal to the current one refuses startup
+because changing only the label is not a rotation. Set a calendar
+reminder for the removal date when you rotate, since the warning
+only appears at startup and on the admin ops page at `/admin/ops`,
+which shows the key ids in use, the previous secret age, and the
+remove-by date, never secret values. Cleanup removes
+`DATAWATCH_SECRET_PREVIOUS`, `DATAWATCH_SECRET_PREVIOUS_KEY_ID`,
+`DATAWATCH_SECRET_PREVIOUS_SINCE`, and any override together, then
+restart and confirm `/admin/ops` shows no previous secret, so the
+next rotation inherits no stale date or override. Do not rotate again inside the seven-day window: there is
 only one previous slot, so a second rotation would evict the first
 previous secret early (compromise is the exception, and then the
 overlap is skipped anyway). Never reuse a key id with a different secret,
@@ -789,7 +805,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1573 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1579 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
