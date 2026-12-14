@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "When a contract import from a file cannot "
+            "finish, the page now names the file you chose "
+            "and asks you to choose it again, since "
+            "uploads are not kept on the page.",
             "If an import retry conflicts with the "
             "dataset an earlier submit created, the "
             "contract JSON you pasted is now handed back "

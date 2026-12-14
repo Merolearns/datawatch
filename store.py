@@ -841,10 +841,69 @@ DEFAULT_PREVIOUS_KEY_ID = "previous"
 LEGACY_FINGERPRINT_SUNSET = datetime(
     2027, 1, 14, tzinfo=timezone.utc)
 
+# Pre-key-id three-part create tokens (issued before track
+# BJ) stop verifying on the same date. Every token issued
+# since carries a key id and tokens live seven days, so no
+# legitimate three-part token can still be live then; the
+# fixed date only bounds how long the acceptance code path
+# stays live. After the sunset a three-part token is
+# treated as no token: the create runs without duplicate
+# protection and never binds, same as an unsigned form.
+LEGACY_TOKEN_SUNSET = LEGACY_FINGERPRINT_SUNSET
+
+
+def valid_key_id_format(key_id):
+    """True when a configured key id is a usable label:
+    1 to 32 letters, digits, dashes, or underscores. The id
+    travels inside tokens and fingerprints, so anything
+    else (spaces, dots, empty) would corrupt parsing or
+    silently fall back to a default label that matches no
+    issued token."""
+    return isinstance(key_id, str) \
+        and 1 <= len(key_id) <= 32 \
+        and all(c.isalnum() or c in "-_" for c in key_id)
+
+
+def key_config_error(key_id, previous_secret="",
+                     previous_key_id=None):
+    """Plain operator message when the configured key ids
+    cannot work, else "". Startup refuses on any message
+    (track BN, fail closed): an invalid current id would
+    label new tokens with a fallback that matches nothing
+    the operator configured, an invalid previous id would
+    silently break rotation verification, and duplicate
+    ids make the two secret generations indistinguishable.
+    The previous id is only judged when a previous secret
+    is configured; without one it labels nothing."""
+    if not valid_key_id_format(key_id):
+        return (
+            "DATAWATCH_SECRET_KEY_ID is not a valid key id. "
+            "Use 1 to 32 letters, digits, dashes, or "
+            "underscores, for example k2027, or unset it to "
+            "use the default label current.")
+    if previous_secret:
+        if not valid_key_id_format(previous_key_id):
+            return (
+                "DATAWATCH_SECRET_PREVIOUS_KEY_ID is not a "
+                "valid key id. Set it to the exact label "
+                "the previous secret issued tokens under "
+                "(1 to 32 letters, digits, dashes, or "
+                "underscores), or remove "
+                "DATAWATCH_SECRET_PREVIOUS to end the "
+                "rotation window.")
+        if key_id == previous_key_id:
+            return (
+                "DATAWATCH_SECRET_KEY_ID matches "
+                "DATAWATCH_SECRET_PREVIOUS_KEY_ID, so the "
+                "current and previous secret generations "
+                "cannot be told apart. Set a fresh label "
+                "for the current secret, for example "
+                "k2027, and restart.")
+    return ""
+
 
 def _valid_key_id(key_id, fallback):
-    if isinstance(key_id, str) and 1 <= len(key_id) <= 32 \
-            and all(c.isalnum() or c in "-_" for c in key_id):
+    if valid_key_id_format(key_id):
         return key_id
     return fallback
 
@@ -865,6 +924,15 @@ def _secret_ring(secret, previous_secret="", key_id=None,
                 previous_key_id, DEFAULT_PREVIOUS_KEY_ID),
             previous_secret))
     return ring
+
+
+def legacy_token_accepted(now=None):
+    """True while pre-key-id three-part create tokens still
+    verify; False from LEGACY_TOKEN_SUNSET on."""
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment < LEGACY_TOKEN_SUNSET
 
 
 def legacy_fingerprint_accepted(now=None):
@@ -921,7 +989,7 @@ def issue_create_token(secret, user_id, epoch="", key_id=None):
 
 def valid_create_token(secret, user_id, token, epoch="",
                        previous_secret="", key_id=None,
-                       previous_key_id=None):
+                       previous_key_id=None, now=None):
     """The token itself when its signature checks out for this
     user and it was issued within seven days, else ""
     (treated as no token: creates normally with no duplicate
@@ -929,7 +997,8 @@ def valid_create_token(secret, user_id, token, epoch="",
     against the configured secret carrying that id (current
     or previous during a rotation window); a pre-key-id
     three-part token verifies against either configured
-    secret with its original signature."""
+    secret with its original signature, until the legacy
+    token sunset (track BN), after which it never verifies."""
     parts = (token or "").split(".")
     if len(parts) not in (3, 4):
         return ""
@@ -952,6 +1021,8 @@ def valid_create_token(secret, user_id, token, epoch="",
                 key_id=kid)
             if hmac.compare_digest(sig, want):
                 return token
+        return ""
+    if not legacy_token_accepted(now):
         return ""
     for _kid, value in ring:
         want = _create_token_sig(

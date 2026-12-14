@@ -1424,13 +1424,17 @@ def create_app(db_path=None):
     app.config["SECRET_KEY_PREVIOUS_ID"] = os.environ.get(
         "DATAWATCH_SECRET_PREVIOUS_KEY_ID",
         store.DEFAULT_PREVIOUS_KEY_ID)
-    if app.config["SECRET_KEY_PREVIOUS"] and \
-            app.config["SECRET_KEY_ID"] == \
-            app.config["SECRET_KEY_PREVIOUS_ID"]:
-        app.logger.warning(
-            "DATAWATCH_SECRET_KEY_ID matches the previous "
-            "key id; set a fresh label for the current "
-            "secret so rotation generations stay distinct.")
+    # Fail closed on unusable key ids (track BN): an
+    # invalid or duplicate label would silently break
+    # token verification or rotation, so refuse to start
+    # with a plain operator message instead of warning.
+    config_error = store.key_config_error(
+        app.config["SECRET_KEY_ID"],
+        app.config["SECRET_KEY_PREVIOUS"],
+        app.config["SECRET_KEY_PREVIOUS_ID"])
+    if config_error:
+        raise RuntimeError(
+            "Refusing to start: " + config_error)
     app.config["DB_PATH"] = db_path
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     # Static assets are referenced through versioned URLs (static_url),
@@ -1563,7 +1567,7 @@ def create_app(db_path=None):
 
     def _render_dashboard(
         error=None, status=200, search="", status_filter="all", tag_filter="",
-        error_link=None, import_text="",
+        error_link=None, import_text="", import_filename="",
     ):
         if status_filter not in health.STATUS_FILTERS:
             status_filter = "all"
@@ -1617,6 +1621,7 @@ def create_app(db_path=None):
             sample_run=sample_run,
             error_link=error_link,
             import_text=import_text,
+            import_filename=import_filename,
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
@@ -1741,33 +1746,41 @@ def create_app(db_path=None):
         # are not echoed into the textarea.
         pasted = request.form.get("contract_json", "")
         upload = request.files.get("contract_file")
+        # Display name only: basename, bounded. The upload
+        # itself is never kept, so every refusal below names
+        # the file and asks for it again (track BN).
+        import_filename = ""
+        if upload is not None and upload.filename:
+            import_filename = upload.filename.replace(
+                "\\", "/").rsplit("/", 1)[-1][:120]
         if upload is not None and upload.filename:
             raw = upload.read(CONTRACT_IMPORT_MAX_BYTES + 1)
             if len(raw) > CONTRACT_IMPORT_MAX_BYTES:
                 return _render_dashboard(
-                    "Contract JSON is larger than the 1 MB limit.", 400
-                )
+                    "Contract JSON is larger than the 1 MB limit.", 400,
+                    import_filename=import_filename)
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
                 return _render_dashboard(
-                    "Contract file is not UTF-8 text.", 400
-                )
+                    "Contract file is not UTF-8 text.", 400,
+                    import_filename=import_filename)
         else:
             text = request.form.get("contract_json", "")
             if len(text.encode("utf-8", "ignore")) > CONTRACT_IMPORT_MAX_BYTES:
                 return _render_dashboard(
-                    "Contract JSON is larger than the 1 MB limit.", 400
-                )
+                    "Contract JSON is larger than the 1 MB limit.", 400,
+                    import_filename=import_filename)
         if not text.strip():
             return _render_dashboard(
-                "Choose a contract JSON file or paste the JSON.", 400
-            )
+                "Choose a contract JSON file or paste the JSON.", 400,
+                import_filename=import_filename)
         contract, error = _parse_contract_import(text)
         if error:
             return _render_dashboard(
                 f"Could not import contract: {error}", 400,
-                import_text=pasted)
+                import_text=pasted,
+                import_filename=import_filename)
         token, refused, unverified = _resolve_create_token(
             request.form.get("create_token", ""))
         if refused:
@@ -1779,6 +1792,7 @@ def create_app(db_path=None):
                 "submit the import again.",
                 429,
                 import_text=pasted,
+                import_filename=import_filename,
             )
         try:
             dataset_id, create_state = store.create_dataset_once(
@@ -1789,7 +1803,8 @@ def create_app(db_path=None):
             )
         except store.QuotaExceeded as exc:
             return _render_dashboard(
-                str(exc), 400, import_text=pasted)
+                str(exc), 400, import_text=pasted,
+                import_filename=import_filename)
         if create_state == "mismatch":
             original = store.get_dataset(db_path, dataset_id)
             return _render_dashboard(
@@ -1811,6 +1826,7 @@ def create_app(db_path=None):
                     f"Open \u201c{original['name']}\u201d",
                 ),
                 import_text=pasted,
+                import_filename=import_filename,
             )
         if create_state == "expired":
             return _render_dashboard(
@@ -1821,6 +1837,7 @@ def create_app(db_path=None):
                 "import again to create a separate dataset.",
                 409,
                 import_text=pasted,
+                import_filename=import_filename,
             )
         if create_state == "gone":
             return _render_dashboard(
@@ -1831,6 +1848,7 @@ def create_app(db_path=None):
                 "this page to cancel.",
                 409,
                 import_text=pasted,
+                import_filename=import_filename,
             )
         if create_state == "replay":
             return redirect(url_for(

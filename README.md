@@ -463,8 +463,8 @@ Environment variables:
 |---|---|
 | `DATAWATCH_SECRET` | Flask session secret. Required in production — the deploy script generates it on first install. Without it the app logs a warning and uses an ephemeral secret (sessions do not survive a restart). |
 | `DATAWATCH_SECRET_PREVIOUS` | Previous secret during a rotation window. It only verifies one-time form tokens and claim fingerprints issued before rotation; new tokens always use `DATAWATCH_SECRET`. Remove it seven days after rotating. |
-| `DATAWATCH_SECRET_KEY_ID` | Label for the current secret generation, carried on form tokens and claim fingerprints (letters, digits, `-`, `_`, up to 32 characters). Defaults to `current`; set a fresh label at each rotation, for example `k2027`. |
-| `DATAWATCH_SECRET_PREVIOUS_KEY_ID` | Label matching `DATAWATCH_SECRET_PREVIOUS`, the value `DATAWATCH_SECRET_KEY_ID` had before rotation. Defaults to `previous`. |
+| `DATAWATCH_SECRET_KEY_ID` | Label for the current secret generation, carried on form tokens and claim fingerprints (letters, digits, `-`, `_`, up to 32 characters). Defaults to `current`; set a fresh label at each rotation, for example `k2027`. The app refuses to start on an invalid label, or on a label that matches the previous one while a previous secret is configured. |
+| `DATAWATCH_SECRET_PREVIOUS_KEY_ID` | Label matching `DATAWATCH_SECRET_PREVIOUS`, the value `DATAWATCH_SECRET_KEY_ID` had before rotation. Defaults to `previous`. While a previous secret is configured, the app refuses to start on an invalid label here too. |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_PUBLIC_ORIGIN` | Public HTTPS origin, with no path, query, fragment, or trailing slash. Used for share and report links. |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
@@ -498,7 +498,9 @@ only one previous slot, so a second rotation would evict the first
 previous secret early (compromise is the exception, and then the
 overlap is skipped anyway). Never reuse a key id with a different secret,
 and run the same current/previous pair on every instance during the
-window. That overlap is for routine rotation only: if the old secret may
+window. Invalid or duplicate key ids refuse startup with a plain
+message naming the variable to fix, rather than silently breaking
+verification. That overlap is for routine rotation only: if the old secret may
 be compromised, skip the previous pair entirely and accept that
 outstanding form tokens stop verifying, because anyone holding the old
 secret can still sign tokens under its key id while it is configured. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
@@ -786,7 +788,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1567 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1573 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

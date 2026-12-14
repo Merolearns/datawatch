@@ -245,6 +245,9 @@
     <div class="field">
       <label for="contract_file">Contract JSON file</label>
       <input type="file" id="contract_file" name="contract_file" accept=".json,application/json">
+      {% if import_filename %}
+      <p class="muted">You chose &ldquo;{{ import_filename }}&rdquo;. Uploads are not kept on this page, so choose that file again before submitting.</p>
+      {% endif %}
     </div>
     <div class="field">
       <label for="contract_json">Or paste contract JSON</label>
