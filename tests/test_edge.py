@@ -401,13 +401,14 @@ def test_builder_fields_have_accessible_names(client):
     )
     body = client.get("/datasets/new").get_data(as_text=True)
     for label in (
-        "Column name",
-        "Column type",
-        "Required",
-        "Unique",
-        "Minimum",
-        "Maximum",
-        "Pattern",
-        "Allowed values",
+        "Column 1 name",
+        "Column 1 type",
+        "Column 1 required",
+        "Column 1 unique",
+        "Column 1 minimum",
+        "Column 1 maximum",
+        "Column 1 pattern",
+        "Column 1 allowed values",
+        "Column 2 name",
     ):
         assert f'aria-label="{label}"' in body

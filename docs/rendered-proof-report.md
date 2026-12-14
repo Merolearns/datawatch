@@ -1,6 +1,6 @@
 # Rendered accessibility checks (sampled)
 
-Generated 2026-12-13 by `scripts/rendered_proof.py` against a
+Generated 2026-12-14 by `scripts/rendered_proof.py` against a
 scratch loopback instance with seeded data (long dataset
 name, dirty run with violations, share link). Engine:
 HeadlessChrome/159.0.8154.6 headless shell via the DevTools protocol,
@@ -54,6 +54,14 @@ plus WeasyPrint for print-to-PDF text proof.
   zero duration.
 - Print media: navigation hidden, identity block visible on
   run and share; Chromium print-to-PDF produced for both.
+- Accessibility tree: primary controls on landing,
+  builder, dataset, run, and share announce a role and
+  a page-unique name in Chromium's tree.
+- Keyboard-only task: sign in, create a dataset from a
+  vendor template, add a contract column with the
+  add-row button, save, upload through the file picker,
+  read the run result, create and revoke a share link,
+  with focus asserted after every step.
 - WeasyPrint PDF text: identity block, verification code,
   server print date, margin-box page furniture, share link
   with expiry and QR caption.
@@ -116,6 +124,37 @@ run, not a claim that the pages are defect-free.
 - empty-dashboard @desktop: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 1265/1280
 - empty-dashboard @small: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 320/320
 
+## Keyboard-only task completion
+
+- find-log-out: ok (tabbed 7 stops)
+- log-out: ok (logout form gone)
+- focus-username: ok (tabbed 6 stops)
+- tab-to-password: ok (focus on password)
+- focus-log-in: ok (tabbed 1 stops)
+- sign-in: ok (landed on /)
+- focus-new-dataset: ok (tabbed 9 stops)
+- open-builder: ok (landed on /datasets/new)
+- focus-template: ok (tabbed 8 stops)
+- pick-template: ok (select value quickbooks-customers)
+- tab-to-variant: ok (focus on template_variant_pick)
+- pick-required-only: ok (variant required)
+- focus-use-template: ok (tabbed 1 stops)
+- template-draft: ok (1 column rows, draft heading true)
+- focus-dataset-name: ok (tabbed 19 stops)
+- focus-add-column: ok (tabbed 35 stops)
+- add-column: ok (2 rows, focus col_name in new row true, announced "Column 2 added. Name the new column.")
+- name-new-column: ok (column name value proof_note)
+- focus-save: ok (tabbed 35 stops)
+- save-dataset: ok (landed on /datasets/2)
+- focus-file-input: ok (tabbed 18 stops)
+- pick-file: ok (picked keyboard-proof.csv)
+- focus-run-check: ok (tabbed 2 stops)
+- read-run-result: ok (landed on /runs/3, banner "100.0/100 — Pass")
+- focus-create-share: ok (tabbed 11 stops)
+- create-share-link: ok (share URL shown once)
+- focus-revoke: ok (tabbed 13 stops)
+- revoke-share-link: ok (status Revoked true, revoke buttons left 0)
+
 ## Defects
 
 None found by these checks in this run.
@@ -150,8 +189,8 @@ None found by these checks in this run.
 
 ## Chromium print-to-PDF text
 
-- run: 3 page(s), 2311 extracted characters, verification code DW-UZLU-BSOM, all expected strings present
-- share: 3 page(s), 1562 extracted characters, verification code DW-UZLU-BSOM, all expected strings present
+- run: 3 page(s), 2311 extracted characters, verification code DW-FGBO-X34L, all expected strings present
+- share: 3 page(s), 1561 extracted characters, verification code DW-FGBO-X34L, all expected strings present
 
 ## Honest engine limits
 
@@ -160,9 +199,12 @@ None found by these checks in this run.
   Chromium defaults, not a user's theme.
 - 375px device emulation is not a real phone: no real
   touch, no mobile browser chrome, no iOS Safari quirks.
-- Tab traversal proves reachability and a visible
-  indicator; it does not prove screen-reader announcement
-  quality or reading order sense.
+- Tab traversal and the keyboard task prove
+  reachability, a visible indicator, and task
+  completion; they do not prove screen-reader
+  announcement quality or reading order sense. The
+  file picker step uses CDP file-chooser interception,
+  not an operating-system dialog.
 - QR decode uses a screenshot under print emulation at
   desktop width, decoded by jsQR; a physical printout
   scanned by a phone camera, real-printer scaling, and
@@ -177,19 +219,20 @@ None found by these checks in this run.
   dated too. Other print engines may omit furniture.
 - Traversal completeness covers elements present in the
   DOM with details expanded. Interactive nodes injected
-  by script after load are flagged as blind spots, but
-  injection that only happens after a user action the
-  harness never takes (such as an add-row button) is
-  still not exercised; the builder's dynamic rows are
-  the known case.
+  by script after load are flagged as blind spots. The
+  keyboard task exercises the builder add-row button
+  for real; other action-triggered injection (add-rule,
+  add-list, promote) is not exercised.
 - PDF positions are text-run origins inside the page box
   (CropBox where present); they do not prove glyphs are
   not clipped by a clipping path, covered by later
   paint, rendered invisible (rendering mode, opacity,
   optional content), or colored to match the paper.
-- No accessibility-tree or screen-reader assertions:
-  accessible names, roles, states, relationships, and
-  announcement behavior are not checked by this proof.
+- Accessibility-tree assertions cover primary-control
+  roles and names on five pages at desktop width. They
+  are not a screen-reader session: announcement order,
+  states, relationships, and live-region timing in a
+  real reader (VoiceOver, NVDA, JAWS) are unproven.
 - Radio exercise focuses the group programmatically;
   that Tab reaches the group's stop is proven by the
   traversal completeness check, and Shift+Tab exit and

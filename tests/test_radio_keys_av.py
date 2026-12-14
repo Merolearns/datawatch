@@ -33,6 +33,7 @@ def _result(**overrides):
         "page": "dataset",
         "width": 1280,
         "viewport": "desktop",
+        "ax": [{"role": "button", "name": "Save"}],
         "fullTabs": True,
         "audit": {
             "scrollWidth": 1280,

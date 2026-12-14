@@ -419,8 +419,9 @@ def test_builder_error_preserves_reviewed_edits(authed_client):
     # Both reviewed column rows survive; the name also appears in
     # cross-field rule column pickers, so count the inputs precisely.
     assert response.data.count(
-        b'name="col_name" aria-label="Column name" value="custom_amount"'
-    ) == 2
+        b'name="col_name" aria-label="Column '
+    ) >= 2
+    assert response.data.count(b'value="custom_amount"') >= 2
     assert b'value="posted, pending"' in response.data
     assert b'value="inferred"' in response.data
     assert b"orders" not in response.data

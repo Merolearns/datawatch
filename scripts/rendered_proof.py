@@ -1,4 +1,4 @@
-"""Rendered accessibility proof for DataWatch (AP, AQ, AT, AV).
+"""Rendered accessibility proof for DataWatch (AP-AW).
 
 Boots a scratch instance on loopback with a seeded database, drives
 a headless Chromium shell over the DevTools protocol (Node driver in
@@ -14,7 +14,11 @@ AV exercises radio arrow keys for real, fails on inventory
 blind spots (shadow DOM, iframes, canvas, ARIA-role widgets,
 post-load script injection) unless allowlisted with a reason,
 and asserts identity text is positioned inside the PDF page
-box in both engines. A second
+box in both engines. Track AW completes the core loop
+keyboard-only (sign in, template dataset, add-row column, save,
+file-picker upload, run result, share create and revoke, focus
+asserted after every step) and asserts accessibility-tree roles
+and names for primary controls on the core pages. A second
 step renders the run and share pages through WeasyPrint (when its
 venv is present) and asserts the print identity block, margin-box
 furniture, and share expiry survive into extracted PDF text.
@@ -80,6 +84,18 @@ BLIND_SPOT_ALLOWLIST = [
     # {"page": "builder", "kind": "canvas",
     #  "match": "canvas#chart",
     #  "reason": "decorative; data table beside it is inventoried"},
+]
+
+# Accessibility-tree pages (track AW): primary controls must
+# carry a role and a non-empty, page-unique accessible name.
+AX_PAGES = ["landing", "builder", "dataset", "run", "share"]
+# Duplicate-name allowlist: exact page + role + name + count
+# with a reason a reviewer can judge, so an allowlisted
+# duplicate cannot silently proliferate. Empty is healthy.
+AX_DUPLICATE_ALLOWLIST = [
+    # {"page": "builder", "role": "button", "name": "Remove",
+    #  "count": 3,
+    #  "reason": "one per row; row context is the heading"},
 ]
 
 CONTRACT = {
@@ -156,6 +172,8 @@ def seed(db_path, password):
             - datetime.timedelta(days=1)).isoformat()
     store.create_share_link(db_path, run_id, expired_token, past)
     store.create_user(db_path, "proof-empty",
+                      auth.hash_password(password))
+    store.create_user(db_path, "proof-task",
                       auth.hash_password(password))
     return dataset_id, run_id, token, expired_token
 
@@ -498,6 +516,73 @@ def classify(result):
                 f"{where}: QR payload {decode['payload']!r} does "
                 f"not equal the printed share link "
                 f"{decode.get('expected')!r}")
+    # Accessibility tree (track AW): primary controls on the
+    # core pages must announce a role and a name, and the name
+    # must identify the control on its page. A missing tree on
+    # an AX page is a defect, never a silent skip.
+    if result["page"] in AX_PAGES and \
+            result.get("viewport") == "desktop":
+        ax = result.get("ax")
+        if ax is None:
+            defects.append(
+                f"{where}: accessibility tree was not captured")
+        else:
+            seen = {}
+            for control in ax:
+                if not control["name"]:
+                    defects.append(
+                        f"{where}: {control['role']} control "
+                        "has no accessible name")
+                key = (control["role"], control["name"])
+                seen[key] = seen.get(key, 0) + 1
+            for (role, name), count in sorted(seen.items()):
+                if count < 2 or not name:
+                    continue
+                allowed = any(
+                    entry["page"] == result["page"]
+                    and entry["role"] == role
+                    and entry["name"] == name
+                    and entry.get("count") == count
+                    and len(entry.get("reason", "").strip()) >= 20
+                    for entry in AX_DUPLICATE_ALLOWLIST)
+                if not allowed:
+                    defects.append(
+                        f"{where}: {count} {role} controls share "
+                        f"the accessible name {name!r}; a screen "
+                        "reader user cannot tell them apart")
+    return defects
+
+
+TASK_STEPS = [
+    "find-log-out", "log-out", "focus-username",
+    "tab-to-password", "focus-log-in", "sign-in",
+    "focus-new-dataset", "open-builder", "focus-template",
+    "pick-template", "tab-to-variant", "pick-required-only",
+    "focus-use-template", "template-draft",
+    "focus-dataset-name", "focus-add-column", "add-column",
+    "name-new-column", "focus-save", "save-dataset",
+    "focus-file-input", "pick-file", "focus-run-check",
+    "read-run-result", "focus-create-share",
+    "create-share-link", "focus-revoke", "revoke-share-link",
+]
+
+
+def task_defects(task):
+    """Judge the keyboard-only task run (track AW)."""
+    if not task or not task.get("steps"):
+        return ["keyboard task: did not run"]
+    defects = []
+    done = {}
+    for entry in task["steps"]:
+        done[entry["name"]] = entry
+        if not entry["ok"]:
+            defects.append(
+                f"keyboard task: step {entry['name']} failed: "
+                f"{entry.get('detail', '')}")
+    for name in TASK_STEPS:
+        if name not in done:
+            defects.append(
+                f"keyboard task: step {name} never ran")
     return defects
 
 
@@ -664,12 +749,23 @@ def run_browser(browser, base, pages, out_dir, password):
             "base": base,
             "username": "proof-owner",
             "username2": "proof-empty",
+            "taskUsername": "proof-task",
+            "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
+            "axPages": AX_PAGES,
+            "taskOnly": os.environ.get(
+                "DATAWATCH_RENDERED_TASK_ONLY") == "1",
+            "axOnly": os.environ.get(
+                "DATAWATCH_RENDERED_AX_ONLY") == "1",
             "password": password,
             "pages": pages,
             "viewports": VIEWPORTS,
             "outDir": out_dir,
             "screenshotDir": out_dir,
         }
+        with open(config["taskCsv"], "w") as handle:
+            handle.write("Customer,proof_note\n"
+                         "Acme Corp,first delivery\n"
+                         "Globex,second delivery\n")
         config_path = os.path.join(out_dir, "driver-config.json")
         # The config carries the per-run seeded password.
         fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
@@ -682,7 +778,9 @@ def run_browser(browser, base, pages, out_dir, password):
         done = subprocess.run(
             [node, os.path.join(REPO, "scripts",
                                 "rendered_proof_driver.js"), config_path],
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True,
+            timeout=int(os.environ.get(
+                "DATAWATCH_RENDERED_DRIVER_TIMEOUT", "600")))
         if done.returncode != 0:
             raise RuntimeError(
                 f"driver failed: {done.stderr.strip()[-2000:]}")
@@ -751,7 +849,7 @@ def run_weasy(app, dataset_id, run_id, token, out_dir, password):
 
 
 def write_report(path, browser_name, results, defects, weasy,
-                 weasy_note, chromium_pdf=None):
+                 weasy_note, chromium_pdf=None, task=None):
     today = datetime.date.today().isoformat()
     lines = [
         "# Rendered accessibility checks (sampled)",
@@ -810,6 +908,14 @@ def write_report(path, browser_name, results, defects, weasy,
         "  zero duration.",
         "- Print media: navigation hidden, identity block visible on",
         "  run and share; Chromium print-to-PDF produced for both.",
+        "- Accessibility tree: primary controls on landing,",
+        "  builder, dataset, run, and share announce a role and",
+        "  a page-unique name in Chromium's tree.",
+        "- Keyboard-only task: sign in, create a dataset from a",
+        "  vendor template, add a contract column with the",
+        "  add-row button, save, upload through the file picker,",
+        "  read the run result, create and revoke a share link,",
+        "  with focus asserted after every step.",
         "- WeasyPrint PDF text: identity block, verification code,",
         "  server print date, margin-box page furniture, share link",
         "  with expiry and QR caption.",
@@ -863,6 +969,16 @@ def write_report(path, browser_name, results, defects, weasy,
                 if decode.get("payload") == decode.get("expected")
                 else f"  QR decode: payload {decode.get('payload')!r}"
                 f" vs expected {decode.get('expected')!r}")
+    lines += ["", "## Keyboard-only task completion", ""]
+    if task and task.get("steps"):
+        for entry in task["steps"]:
+            lines.append(
+                f"- {entry['name']}: "
+                f"{'ok' if entry['ok'] else 'FAILED'}"
+                + (f" ({entry['detail']})"
+                   if entry.get("detail") else ""))
+    else:
+        lines.append("- not run")
     lines += ["", "## Defects", ""]
     if defects:
         lines += [f"- {d}" for d in defects]
@@ -928,9 +1044,12 @@ def write_report(path, browser_name, results, defects, weasy,
         "  Chromium defaults, not a user's theme.",
         "- 375px device emulation is not a real phone: no real",
         "  touch, no mobile browser chrome, no iOS Safari quirks.",
-        "- Tab traversal proves reachability and a visible",
-        "  indicator; it does not prove screen-reader announcement",
-        "  quality or reading order sense.",
+        "- Tab traversal and the keyboard task prove",
+        "  reachability, a visible indicator, and task",
+        "  completion; they do not prove screen-reader",
+        "  announcement quality or reading order sense. The",
+        "  file picker step uses CDP file-chooser interception,",
+        "  not an operating-system dialog.",
         "- QR decode uses a screenshot under print emulation at",
         "  desktop width, decoded by jsQR; a physical printout",
         "  scanned by a phone camera, real-printer scaling, and",
@@ -945,19 +1064,20 @@ def write_report(path, browser_name, results, defects, weasy,
         "  dated too. Other print engines may omit furniture.",
         "- Traversal completeness covers elements present in the",
         "  DOM with details expanded. Interactive nodes injected",
-        "  by script after load are flagged as blind spots, but",
-        "  injection that only happens after a user action the",
-        "  harness never takes (such as an add-row button) is",
-        "  still not exercised; the builder's dynamic rows are",
-        "  the known case.",
+        "  by script after load are flagged as blind spots. The",
+        "  keyboard task exercises the builder add-row button",
+        "  for real; other action-triggered injection (add-rule,",
+        "  add-list, promote) is not exercised.",
         "- PDF positions are text-run origins inside the page box",
         "  (CropBox where present); they do not prove glyphs are",
         "  not clipped by a clipping path, covered by later",
         "  paint, rendered invisible (rendering mode, opacity,",
         "  optional content), or colored to match the paper.",
-        "- No accessibility-tree or screen-reader assertions:",
-        "  accessible names, roles, states, relationships, and",
-        "  announcement behavior are not checked by this proof.",
+        "- Accessibility-tree assertions cover primary-control",
+        "  roles and names on five pages at desktop width. They",
+        "  are not a screen-reader session: announcement order,",
+        "  states, relationships, and live-region timing in a",
+        "  real reader (VoiceOver, NVDA, JAWS) are unproven.",
         "- Radio exercise focuses the group programmatically;",
         "  that Tab reaches the group's stop is proven by the",
         "  traversal completeness check, and Shift+Tab exit and",
@@ -978,6 +1098,14 @@ def main():
     parser.add_argument("--skip-weasy", action="store_true")
     args = parser.parse_args()
 
+    # Subset flags are a local iteration aid. In CI they would
+    # silently shrink the gate, so refuse them there.
+    if os.environ.get("CI") and (
+            os.environ.get("DATAWATCH_RENDERED_TASK_ONLY") == "1"
+            or os.environ.get("DATAWATCH_RENDERED_AX_ONLY") == "1"):
+        print("subset flags are not allowed in CI",
+              file=sys.stderr)
+        return 2
     browser = find_browser()
     if not browser:
         print("no headless Chromium found; set "
@@ -1010,6 +1138,7 @@ def main():
     defects = []
     for result in results:
         defects.extend(classify(result))
+    defects.extend(task_defects(payload.get("task")))
     chromium_pdf, pdf_defects = check_chromium_pdfs(out_dir, token)
     defects.extend(pdf_defects)
 
@@ -1044,12 +1173,14 @@ def main():
 
     os.makedirs(os.path.dirname(args.report), exist_ok=True)
     write_report(args.report, payload["browser"], results, defects,
-                 weasy, weasy_note, chromium_pdf)
+                 weasy, weasy_note, chromium_pdf,
+                 task=payload.get("task"))
     summary = {
         "browser": payload["browser"],
         "pages": len(results),
         "defects": defects,
         "chromium_pdf": chromium_pdf,
+        "task": payload.get("task"),
         "weasy": weasy,
         "out_dir": out_dir,
         "report": args.report,

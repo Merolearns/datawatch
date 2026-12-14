@@ -23,7 +23,21 @@ const JSQR_SOURCE = fs.readFileSync(
 
 let nextId = 1;
 const pending = new Map();
+const eventWaiters = new Map();
 let ws;
+
+function waitEvent(method, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("timed out waiting for " + method)),
+      timeoutMs || 10000);
+    if (!eventWaiters.has(method)) eventWaiters.set(method, []);
+    eventWaiters.get(method).push((params) => {
+      clearTimeout(timer);
+      resolve(params);
+    });
+  });
+}
 
 function send(method, params, sessionId) {
   const id = nextId++;
@@ -378,6 +392,9 @@ const RADIO_STATE_JS = `(() => {
 async function pressKey(sessionId, key, code, vk) {
   await send("Input.dispatchKeyEvent", {
     type: "keyDown", key, code,
+    // Enter only activates buttons and links when the event
+    // carries its text, as a real keyboard sends.
+    text: key === "Enter" ? "\r" : undefined,
     windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
   }, sessionId);
   await send("Input.dispatchKeyEvent", {
@@ -431,6 +448,355 @@ async function radioExercise(sessionId) {
   return { groups: results, totalGroups: found.totalGroups };
 }
 
+
+/* Accessibility-tree capture (track AW). Roles and accessible
+ * names for primary controls, straight from Chromium's tree:
+ * what a screen reader would announce, not what the markup
+ * intends. The classifier fails on missing or duplicate names. */
+const AX_ROLES = new Set([
+  "button", "link", "textbox", "combobox", "checkbox", "radio",
+  "switch", "slider", "spinbutton", "searchbox", "menuitem",
+  "tab",
+]);
+
+async function axTree(sessionId) {
+  await send("Accessibility.enable", {}, sessionId);
+  const res = await send("Accessibility.getFullAXTree", {}, sessionId);
+  const controls = [];
+  for (const node of res.nodes || []) {
+    if (node.ignored) continue;
+    const role = node.role && node.role.value;
+    if (!AX_ROLES.has(role)) continue;
+    controls.push({
+      role,
+      name: ((node.name && node.name.value) || "").trim(),
+    });
+  }
+  return controls;
+}
+
+/* Keyboard-only task completion (track AW). One account walks
+ * the core loop with nothing but Tab, Shift+Tab, arrows, Space,
+ * Enter, and typing: sign in, create a dataset from a vendor
+ * template, add a contract column with the add-row button,
+ * save, upload a file through the file picker, read the run
+ * result, create a share link, and revoke it. Focus is asserted
+ * after every step. Navigation to the starting page is the one
+ * non-keyboard act, like opening the site. Each step records
+ * ok/detail/focus; the classifier judges completeness. */
+const FOCUS_INFO_JS = `(() => {
+  const el = document.activeElement;
+  if (!el || el === document.body) return { tag: "body" };
+  return {
+    tag: el.tagName.toLowerCase(),
+    id: el.id || "",
+    name: el.getAttribute("name") || "",
+    type: el.getAttribute("type") || "",
+    text: (el.textContent || "").trim().replace(/\\s+/g, " ")
+      .slice(0, 60),
+    ariaLabel: el.getAttribute("aria-label") || "",
+    value: "value" in el ? String(el.value).slice(0, 80) : "",
+    href: el.getAttribute("href") || "",
+  };
+})()`;
+
+async function focusInfo(sessionId) {
+  return evaluate(sessionId, FOCUS_INFO_JS);
+}
+
+async function tabUntil(sessionId, testExpr, maxTabs) {
+  const limit = maxTabs || 220;
+  for (let tabs = 0; tabs <= limit; tabs++) {
+    const hit = await evaluate(sessionId,
+      "(() => { const el = document.activeElement;" +
+      " return !!el && el !== document.body && (" +
+      testExpr + "); })()");
+    if (hit) {
+      return { found: true, tabs, focus: await focusInfo(sessionId) };
+    }
+    await pressKey(sessionId, "Tab", "Tab", 9);
+  }
+  return { found: false, tabs: limit,
+           focus: await focusInfo(sessionId) };
+}
+
+async function typeText(sessionId, text) {
+  for (const ch of text) {
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown", key: ch, text: ch,
+    }, sessionId);
+    await send("Input.dispatchKeyEvent", {
+      type: "keyUp", key: ch,
+    }, sessionId);
+  }
+  await sleep(30);
+}
+
+async function waitFor(sessionId, expr, timeoutMs) {
+  const deadline = Date.now() + (timeoutMs || 10000);
+  let value = null;
+  while (Date.now() < deadline) {
+    try {
+      value = await evaluate(sessionId, expr);
+    } catch (err) {
+      // Mid-navigation documents can lack a body; keep waiting.
+      value = null;
+    }
+    if (value) return value;
+    await sleep(100);
+  }
+  return value;
+}
+
+async function waitPath(sessionId, pattern, timeoutMs) {
+  const deadline = Date.now() + (timeoutMs || 10000);
+  let path = "";
+  while (Date.now() < deadline) {
+    path = await evaluate(sessionId, "location.pathname");
+    if (new RegExp(pattern).test(path)) return path;
+    await sleep(100);
+  }
+  return path;
+}
+
+async function keyboardTask(sessionId) {
+  const steps = [];
+  const step = async (name, ok, detail) => {
+    steps.push({ name, ok: !!ok, detail: detail || "",
+                 focus: await focusInfo(sessionId) });
+    if (!ok) throw new Error(name + ": " + detail);
+  };
+  try {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 900, deviceScaleFactor: 1,
+      mobile: false,
+    }, sessionId);
+    // Sign out of the audit account by keyboard first.
+    await navigate(sessionId, config.base + "/");
+    let hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === "Log out"');
+    await step("find-log-out", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    const loggedOut = await waitFor(sessionId,
+      "!document.querySelector('form[action$=logout]')");
+    await step("log-out", loggedOut, "logout form gone");
+
+    // Sign in as the task account, keyboard only.
+    await navigate(sessionId, config.base + "/login");
+    hit = await tabUntil(sessionId, 'el.id === "username"');
+    await step("focus-username", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await typeText(sessionId, config.taskUsername);
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    let focus = await focusInfo(sessionId);
+    await step("tab-to-password", focus.id === "password",
+      "focus on " + (focus.id || focus.tag));
+    await typeText(sessionId, config.password);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await step("focus-log-in", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    let path = await waitPath(sessionId, "^/$");
+    const dash = await waitFor(sessionId,
+      "document.body && document.body.innerText" +
+      ".includes('New dataset')");
+    await step("sign-in", path === "/" && dash,
+      "landed on " + path);
+
+    // Create a dataset from a vendor template.
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.getAttribute("href") === "/datasets/new"');
+    await step("focus-new-dataset", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/new$");
+    await step("open-builder", path === "/datasets/new",
+      "landed on " + path);
+    hit = await tabUntil(sessionId, 'el.id === "template_pick"');
+    await step("focus-template", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    const arrows = await evaluate(sessionId, `(() => {
+      const sel = document.getElementById("template_pick");
+      const target = [...sel.options].findIndex(
+        (o) => o.value === "quickbooks-customers");
+      return target - sel.selectedIndex;
+    })()`);
+    for (let i = 0; i < Math.abs(arrows); i++) {
+      await pressKey(sessionId,
+        arrows > 0 ? "ArrowDown" : "ArrowUp",
+        arrows > 0 ? "ArrowDown" : "ArrowUp", arrows > 0 ? 40 : 38);
+    }
+    focus = await focusInfo(sessionId);
+    await step("pick-template",
+      focus.value === "quickbooks-customers",
+      "select value " + focus.value);
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    focus = await focusInfo(sessionId);
+    await step("tab-to-variant",
+      focus.id === "template_variant_pick",
+      "focus on " + (focus.id || focus.tag));
+    await pressKey(sessionId, "ArrowDown", "ArrowDown", 40);
+    focus = await focusInfo(sessionId);
+    await step("pick-required-only", focus.value === "required",
+      "variant " + focus.value);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Use this template"');
+    await step("focus-use-template", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.innerText.includes('draft to review')");
+    const draft = await evaluate(sessionId, `(() => ({
+      rows: document.querySelectorAll("#columns .col-row").length,
+      heading: document.body.innerText
+        .includes("draft to review"),
+    }))()`);
+    await step("template-draft",
+      draft.rows === 1 && draft.heading,
+      draft.rows + " column rows, draft heading " + draft.heading);
+
+    // Name it, add a column with the add-row button, save.
+    hit = await tabUntil(sessionId, 'el.id === "dataset_name"');
+    await step("focus-dataset-name", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await typeText(sessionId, "Keyboard proof dataset");
+    hit = await tabUntil(sessionId, 'el.id === "add-col"');
+    await step("focus-add-column", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, " ", "Space", 32);
+    await sleep(150);
+    const added = await evaluate(sessionId, `(() => {
+      const rows = document.querySelectorAll("#columns .col-row");
+      const live = document.getElementById("builder-live");
+      return {
+        rows: rows.length,
+        focusInNewRow: rows.length > 1 &&
+          rows[rows.length - 1].contains(document.activeElement),
+        focusName: document.activeElement
+          ? document.activeElement.getAttribute("name") : null,
+        announced: live ? live.textContent.trim() : "",
+        polite: live ? live.getAttribute("aria-live") : null,
+      };
+    })()`);
+    await step("add-column",
+      added.rows === 2 && added.focusInNewRow &&
+        added.focusName === "col_name" && !!added.announced &&
+        added.polite === "polite",
+      added.rows + " rows, focus " + added.focusName +
+        " in new row " + added.focusInNewRow +
+        ", announced " + JSON.stringify(added.announced));
+    await typeText(sessionId, "proof_note");
+    focus = await focusInfo(sessionId);
+    await step("name-new-column", focus.value === "proof_note",
+      "column name value " + focus.value);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.name === "action" && ' +
+      'el.value === "save"');
+    await step("focus-save", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/\\d+$");
+    const saved = await waitFor(sessionId,
+      "document.body && document.body.innerText" +
+      ".includes('Keyboard proof dataset')");
+    await step("save-dataset",
+      /^\/datasets\/\d+$/.test(path) && saved,
+      "landed on " + path);
+
+    // Upload a file through the keyboard-opened file picker.
+    hit = await tabUntil(sessionId, 'el.id === "csv_file"');
+    await step("focus-file-input", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await send("Page.setInterceptFileChooserDialog",
+      { enabled: true }, sessionId);
+    const chooser = waitEvent("Page.fileChooserOpened", 10000);
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    const opened = await chooser;
+    // Page.handleFileChooser is absent in this headless shell;
+    // setting the files on the chooser's input node is the
+    // supported equivalent of picking in the dialog.
+    await send("DOM.setFileInputFiles", {
+      files: [config.taskCsv],
+      backendNodeId: opened.backendNodeId,
+    }, sessionId);
+    await send("Page.setInterceptFileChooserDialog",
+      { enabled: false }, sessionId);
+    await sleep(150);
+    const picked = await evaluate(sessionId, `(() => {
+      const input = document.getElementById("csv_file");
+      return input && input.files.length === 1
+        ? input.files[0].name : "";
+    })()`);
+    await step("pick-file", picked.endsWith(".csv"),
+      "picked " + (picked || "nothing"));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Run check"');
+    await step("focus-run-check", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/runs/\\d+$");
+    const result = await evaluate(sessionId, `(() => {
+      const banner = document.querySelector(".score-banner");
+      return banner ? banner.textContent.trim()
+        .replace(/\\s+/g, " ") : "";
+    })()`);
+    await step("read-run-result",
+      /^\/runs\/\d+$/.test(path) &&
+        /\d+\.\d+\/100/.test(result) && result.includes("Pass"),
+      "landed on " + path + ", banner " +
+        JSON.stringify(result.slice(0, 60)));
+
+    // Create a share link, then revoke it.
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Create share link"');
+    await step("focus-create-share", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.getElementById('new-share-url')");
+    const shareUrl = await evaluate(sessionId, `(() => {
+      const input = document.getElementById("new-share-url");
+      return input ? input.value : "";
+    })()`);
+    focus = await focusInfo(sessionId);
+    await step("create-share-link",
+      shareUrl.includes("/share/") &&
+        focus.id === "new-share-url",
+      "share URL shown once, focus on " +
+        (focus.id || focus.tag));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim().startsWith("Revoke")');
+    await step("focus-revoke", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.innerText.includes('Revoked')");
+    const revoked = await evaluate(sessionId, `(() => ({
+      status: document.body.innerText.includes("Revoked"),
+      revokeButtons: [...document.querySelectorAll("button")]
+        .filter((b) => b.textContent.trim()
+          .startsWith("Revoke")).length,
+    }))()`);
+    focus = await focusInfo(sessionId);
+    await step("revoke-share-link",
+      revoked.status && revoked.revokeButtons === 0 &&
+        focus.id === "share-heading",
+      "status Revoked " + revoked.status +
+        ", revoke buttons left " + revoked.revokeButtons +
+        ", focus on " + (focus.id || focus.tag));
+  } catch (err) {
+    steps.push({ name: "task-aborted", ok: false,
+                 detail: err.message, focus: null });
+  }
+  return { steps };
+}
+
 async function auditPage(sessionId, page, viewport) {
   const width = viewport.width;
   const mobile = !!viewport.mobile;
@@ -452,6 +818,11 @@ async function auditPage(sessionId, page, viewport) {
     return opened;
   })()`);
   const audit = await evaluate(sessionId, AUDIT_JS);
+  // Accessibility tree (track AW): primary-control roles and
+  // names on the core pages, desktop width.
+  const ax = (config.axPages || []).includes(page.name) &&
+      viewport.label === "desktop"
+    ? await axTree(sessionId) : null;
   const tabs = await tabTraversal(sessionId,
     viewport.fullTabs ? 400 : 25);
   // Arrow-key proof for radio groups on full-Tab viewports.
@@ -645,7 +1016,7 @@ async function auditPage(sessionId, page, viewport) {
 
   return { page: page.name, width, viewport: viewport.label,
            fullTabs: !!viewport.fullTabs, detailsOpened,
-           audit, tabs, radio, skip, forced,
+           audit, ax, tabs, radio, skip, forced,
            forcedTabs, motion, print, qrDecode, screenshot, pdf };
 }
 
@@ -657,6 +1028,11 @@ async function main() {
   });
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data);
+    if (msg.method && eventWaiters.has(msg.method)) {
+      const waiters = eventWaiters.get(msg.method);
+      eventWaiters.delete(msg.method);
+      for (const waiter of waiters) waiter(msg.params || {});
+    }
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject, method } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -728,9 +1104,19 @@ async function main() {
   }, sessionId);
 
   const viewportsFor = (page) => config.viewports.filter(
-    (v) => !page.viewports || page.viewports.includes(v.label));
+    (v) => (!page.viewports || page.viewports.includes(v.label)) &&
+      (!axOnly || v.label === "desktop"));
+  const wanted = (page) => !axOnly ||
+    (config.axPages || []).includes(page.name);
   const results = [];
-  for (const page of config.pages.filter((p) => !p.auth && !p.auth2)) {
+  // Local iteration aid: DATAWATCH_RENDERED_TASK_ONLY=1 skips
+  // the page audits and runs only the keyboard task. CI never
+  // sets it; the full gate always audits first.
+  const taskOnly = !!config.taskOnly;
+  const axOnly = !!config.axOnly;
+  for (const page of taskOnly ? []
+      : config.pages.filter(
+          (p) => !p.auth && !p.auth2 && wanted(p))) {
     for (const viewport of viewportsFor(page)) {
       console.error("audit " + page.name + " @" + viewport.label);
       results.push(await auditPage(sessionId, page, viewport));
@@ -759,7 +1145,8 @@ async function main() {
     throw new Error("login failed, still on " + afterLogin);
   }
 
-  for (const page of config.pages.filter((p) => p.auth)) {
+  for (const page of taskOnly ? []
+      : config.pages.filter((p) => p.auth && wanted(p))) {
     for (const viewport of viewportsFor(page)) {
       console.error("audit " + page.name + " @" + viewport.label);
       results.push(await auditPage(sessionId, page, viewport));
@@ -767,7 +1154,7 @@ async function main() {
   }
 
   // Second account with no datasets: empty-state pages.
-  if (config.pages.some((p) => p.auth2)) {
+  if (!taskOnly && config.pages.some((p) => p.auth2)) {
     await navigate(sessionId, config.base + "/");
     await evaluate(sessionId, `(() => {
       const form = document.querySelector(
@@ -800,15 +1187,21 @@ async function main() {
     if (after2.startsWith("/login")) {
       throw new Error("second login failed, still on " + after2);
     }
-    for (const page of config.pages.filter((p) => p.auth2)) {
+    for (const page of config.pages.filter(
+        (p) => p.auth2 && wanted(p))) {
       for (const viewport of viewportsFor(page)) {
         console.error("audit " + page.name + " @" + viewport.label);
         results.push(await auditPage(sessionId, page, viewport));
       }
     }
   }
+  // Keyboard-only task completion (track AW), after the audits
+  // so its dataset cannot pollute the audited pages.
+  console.error("keyboard task");
+  const task = axOnly ? null : await keyboardTask(sessionId);
   const version = await send("Browser.getVersion", {});
-  console.log(JSON.stringify({ browser: version.product, results }));
+  console.log(JSON.stringify(
+    { browser: version.product, results, task }));
   ws.close();
 }
 

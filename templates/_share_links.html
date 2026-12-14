@@ -1,6 +1,6 @@
 {% set sv = share_view(run.id) %}
 <section class="share-panel" aria-labelledby="share-heading">
-  <h2 id="share-heading">Share this report</h2>
+  <h2 id="share-heading" tabindex="-1">Share this report</h2>
   <p class="muted">
     Anyone with the link can see violation values and download clean and problem rows
     while the source file is available. Share the link only with intended recipients.
@@ -9,7 +9,7 @@
   <div class="new-secret" role="status">
     <p><strong>Copy this link now.</strong> It is shown only once and cannot be recovered.</p>
     <label for="new-share-url" class="sr-only">New share link</label>
-    <input type="text" id="new-share-url" value="{{ new_share_url }}" readonly>
+    <input type="text" id="new-share-url" value="{{ new_share_url }}" readonly autofocus>
   </div>
   {% endif %}
   {% if sv.error %}
@@ -60,7 +60,7 @@
           {% if link.status == "Active" %}
           <form method="post" action="/runs/{{ run.id }}/share/{{ link.id }}/revoke">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-small">Revoke</button>
+            <button type="submit" class="btn btn-small" aria-label="Revoke share link created {{ link.created_at[:16]|replace('T', ' ') }}">Revoke</button>
           </form>
           {% endif %}
         </td>

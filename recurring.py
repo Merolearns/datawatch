@@ -859,7 +859,10 @@ def create_share(run_id):
 def revoke_share(run_id, link_id):
     if not store.revoke_share_link(_db(), link_id, run_id, session["user_id"]):
         abort(404)
-    return redirect(url_for("run_detail", run_id=run_id))
+    # Land keyboard users back on the share section, not at
+    # the top of the page, after the Revoke button disappears.
+    return redirect(url_for("run_detail", run_id=run_id)
+                    + "#share-heading")
 
 
 def _public(resp, status=200):

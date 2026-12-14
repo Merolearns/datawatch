@@ -260,14 +260,15 @@
   <h2>{% if draft or template_draft or example_draft %}Review columns{% else %}Columns{% endif %}</h2>
   <div id="columns">
     {% for col in prefill %}
+    {% set col_index = loop.index %}
     <div class="col-row">
       <div class="field">
         <label>Name</label>
-        <input type="text" name="col_name" aria-label="Column name" value="{{ col.name or '' }}">
+        <input type="text" name="col_name" aria-label="Column {{ col_index }} name" value="{{ col.name or '' }}">
       </div>
       <div class="field">
         <label>Type</label>
-        <select name="col_type" aria-label="Column type">
+        <select name="col_type" aria-label="Column {{ col_index }} type">
           <option value="string" {% if col.type == 'string' %}selected{% endif %}>string</option>
           <option value="integer" {% if col.type == 'integer' %}selected{% endif %}>integer</option>
           <option value="number" {% if col.type == 'number' %}selected{% endif %}>number</option>
@@ -278,41 +279,41 @@
       </div>
       <div class="field">
         <label>Required</label>
-        <select name="col_required" aria-label="Required">
+        <select name="col_required" aria-label="Column {{ col_index }} required">
           <option value="yes" {% if col.required %}selected{% endif %}>yes</option>
           <option value="no" {% if not col.required %}selected{% endif %}>no</option>
         </select>
       </div>
       <div class="field">
         <label>Unique</label>
-        <select name="col_unique" aria-label="Unique">
+        <select name="col_unique" aria-label="Column {{ col_index }} unique">
           <option value="yes" {% if col.unique %}selected{% endif %}>yes</option>
           <option value="no" {% if not col.unique %}selected{% endif %}>no</option>
         </select>
       </div>
       <div class="field">
         <label>Min</label>
-        <input type="text" name="col_min" aria-label="Minimum" value="{{ col.min if col.min is not none else '' }}">
+        <input type="text" name="col_min" aria-label="Column {{ col_index }} minimum" value="{{ col.min if col.min is not none else '' }}">
       </div>
       <div class="field">
         <label>Max</label>
-        <input type="text" name="col_max" aria-label="Maximum" value="{{ col.max if col.max is not none else '' }}">
+        <input type="text" name="col_max" aria-label="Column {{ col_index }} maximum" value="{{ col.max if col.max is not none else '' }}">
       </div>
       <div class="field">
         <label>Pattern</label>
-        <input type="text" name="col_pattern" aria-label="Pattern" placeholder="regex, optional" value="{{ col.pattern or '' }}">
+        <input type="text" name="col_pattern" aria-label="Column {{ col_index }} pattern" placeholder="regex, optional" value="{{ col.pattern or '' }}">
       </div>
       <div class="field">
         <label>Allowed values</label>
-        <input type="text" name="col_allowed" aria-label="Allowed values" placeholder="comma-separated, optional" value="{{ col.allowed | join(', ') if col.allowed else '' }}">
+        <input type="text" name="col_allowed" aria-label="Column {{ col_index }} allowed values" placeholder="comma-separated, optional" value="{{ col.allowed | join(', ') if col.allowed else '' }}">
       </div>
       <div class="field">
         <label>Header aliases</label>
-        <input type="text" name="col_aliases" aria-label="Header aliases" placeholder="comma-separated, optional" value="{{ col.aliases | join(', ') if col.aliases else '' }}">
+        <input type="text" name="col_aliases" aria-label="Column {{ col_index }} header aliases" placeholder="comma-separated, optional" value="{{ col.aliases | join(', ') if col.aliases else '' }}">
       </div>
       <div class="field">
         <label>Severity</label>
-        <select name="col_severity" aria-label="Severity">
+        <select name="col_severity" aria-label="Column {{ col_index }} severity">
           <option value="error" {% if col.severity != 'warning' %}selected{% endif %}>error (fails the delivery)</option>
           <option value="warning" {% if col.severity == 'warning' %}selected{% endif %}>warning (reported, never fails)</option>
         </select>
@@ -322,7 +323,7 @@
         <p class="muted small">Blank follows the column severity above. Set one rule to error or warning without changing the rest of the column, for example allowed values as warning while a missing column still fails.</p>
         {% for kind, label in [('required', 'Required'), ('type', 'Type'), ('range', 'Range'), ('pattern', 'Pattern'), ('allowed', 'Allowed values'), ('unique', 'Unique'), ('missing', 'Column present')] %}
         <label>{{ label }}
-          <select name="col_severity_{{ kind }}" aria-label="{{ label }} severity">
+          <select name="col_severity_{{ kind }}" aria-label="Column {{ col_index }} {{ label.lower() }} severity">
             <option value="" {% if not col.severity_rules or not col.severity_rules.get(kind) %}selected{% endif %}>column severity</option>
             <option value="error" {% if col.severity_rules and col.severity_rules.get(kind) == 'error' %}selected{% endif %}>error</option>
             <option value="warning" {% if col.severity_rules and col.severity_rules.get(kind) == 'warning' %}selected{% endif %}>warning</option>
@@ -332,7 +333,7 @@
       </details>
       <div class="field">
         <label>Date format</label>
-        <select name="col_date_format" aria-label="Date format">
+        <select name="col_date_format" aria-label="Column {{ col_index }} date format">
           <option value="" {% if not col.date_format %}selected{% endif %}>auto (unambiguous only)</option>
           <option value="iso" {% if col.date_format == 'iso' %}selected{% endif %}>YYYY-MM-DD</option>
           <option value="mdy" {% if col.date_format == 'mdy' %}selected{% endif %}>MM/DD/YYYY</option>
@@ -397,23 +398,24 @@
   </p>
   <div id="expected-lists">
     {% for lst in (prefill_lists or []) + [{}] %}
+    {% set list_index = loop.index %}
     <div class="col-row list-row">
       <div class="field">
         <label>List name</label>
-        <input type="text" name="list_name" aria-label="Expected list name" placeholder="Locations" value="{{ lst.name or '' }}">
+        <input type="text" name="list_name" aria-label="Expected list {{ list_index }} name" placeholder="Locations" value="{{ lst.name or '' }}">
       </div>
       <div class="field">
         <label>Groups (one per line){% if lst.name %} <span class="muted small">used by {{ (prefill_rules or [])|selectattr('expected_list', 'equalto', lst.name)|list|length }} rule(s); editing it changes all of them</span>{% endif %}</label>
-        <textarea name="list_values" aria-label="Expected list groups" rows="2" placeholder="North&#10;South">{{ lst.groups or '' }}</textarea>
+        <textarea name="list_values" aria-label="Expected list {{ list_index }} groups" rows="2" placeholder="North&#10;South">{{ lst.groups or '' }}</textarea>
         {% if edit_dataset and last_delivery_groups %}
         <label>Fill from last delivery group column
-          <select class="list-fill-column" aria-label="Fill list from group column">
+          <select class="list-fill-column" aria-label="Fill expected list {{ list_index }} from group column">
             {% for group_by in last_delivery_groups.keys() %}
             <option value="{{ group_by }}">{{ group_by }}</option>
             {% endfor %}
           </select>
         </label>
-        <button type="button" class="btn fill-list-groups">Fill list from last delivery</button>
+        <button type="button" class="btn fill-list-groups" aria-label="Fill expected list {{ list_index }} from last delivery">Fill list from last delivery</button>
         <span class="muted small populate-note" aria-live="polite"></span>
         {% endif %}
       </div>
@@ -424,10 +426,11 @@
 
   <div id="cross-rules">
     {% for rule in (prefill_rules or []) + [{}] %}
+    {% set rule_index = loop.index %}
     <div class="col-row rule-row">
       <div class="field">
         <label>Rule</label>
-        <select name="rule_kind" aria-label="Cross-field rule kind">
+        <select name="rule_kind" aria-label="Rule {{ rule_index }} kind">
           <option value="" {% if not rule.kind %}selected{% endif %}>none</option>
           <option value="date_order" {% if rule.kind == 'date_order' %}selected{% endif %}>date on or before</option>
           <option value="compare" {% if rule.kind == 'compare' %}selected{% endif %}>number compare</option>
@@ -446,7 +449,7 @@
       </div>
       <div class="field">
         <label>First column</label>
-        <select name="rule_left" aria-label="First column" class="rule-column">
+        <select name="rule_left" aria-label="Rule {{ rule_index }} first column" class="rule-column">
           {% for name in prefill|map(attribute='name')|select|unique %}
           <option value="{{ name }}" {% if rule.left == name %}selected{% endif %}>{{ name }}</option>
           {% endfor %}
@@ -454,7 +457,7 @@
       </div>
       <div class="field">
         <label>Compare</label>
-        <select name="rule_op" aria-label="Compare operator">
+        <select name="rule_op" aria-label="Rule {{ rule_index }} compare operator">
           <option value="lte" {% if rule.op == 'lte' %}selected{% endif %}>at most</option>
           <option value="gte" {% if rule.op == 'gte' %}selected{% endif %}>at least</option>
           <option value="eq" {% if rule.op == 'eq' %}selected{% endif %}>equal to</option>
@@ -462,7 +465,7 @@
       </div>
       <div class="field">
         <label>Second column</label>
-        <select name="rule_right" aria-label="Second column" class="rule-column">
+        <select name="rule_right" aria-label="Rule {{ rule_index }} second column" class="rule-column">
           {% for name in prefill|map(attribute='name')|select|unique %}
           <option value="{{ name }}" {% if rule.right == name %}selected{% endif %}>{{ name }}</option>
           {% endfor %}
@@ -470,7 +473,7 @@
       </div>
       <div class="field">
         <label>Equals / subtotal column</label>
-        <select name="rule_result" aria-label="Equals column" class="rule-column">
+        <select name="rule_result" aria-label="Rule {{ rule_index }} equals column" class="rule-column">
           {% for name in prefill|map(attribute='name')|select|unique %}
           <option value="{{ name }}" {% if rule.result == name %}selected{% endif %}>{{ name }}</option>
           {% endfor %}
@@ -478,23 +481,23 @@
       </div>
       <div class="field">
         <label>Tolerance</label>
-        <input type="text" name="rule_tolerance" aria-label="Tolerance" placeholder="0.01, optional" value="{{ rule.tolerance if rule.tolerance is defined and rule.tolerance != '' else '' }}">
+        <input type="text" name="rule_tolerance" aria-label="Rule {{ rule_index }} tolerance" placeholder="0.01, optional" value="{{ rule.tolerance if rule.tolerance is defined and rule.tolerance != '' else '' }}">
       </div>
       <div class="field">
         <label>Relative tolerance</label>
-        <input type="text" name="rule_relative_tolerance" aria-label="Relative tolerance" placeholder="0.001, product only" value="{{ rule.relative_tolerance if rule.relative_tolerance is defined and rule.relative_tolerance != '' else '' }}">
+        <input type="text" name="rule_relative_tolerance" aria-label="Rule {{ rule_index }} relative tolerance" placeholder="0.001, product only" value="{{ rule.relative_tolerance if rule.relative_tolerance is defined and rule.relative_tolerance != '' else '' }}">
       </div>
       <div class="field">
         <label>When first column is</label>
-        <input type="text" name="rule_when_value" aria-label="Trigger value" placeholder="paid, required-when only" value="{{ rule.when_value or '' }}">
+        <input type="text" name="rule_when_value" aria-label="Rule {{ rule_index }} trigger value" placeholder="paid, required-when only" value="{{ rule.when_value or '' }}">
       </div>
       <div class="field">
         <label>Expected total</label>
-        <input type="text" name="rule_expected" aria-label="Expected total" placeholder="1000, sum-to-total only" value="{{ rule.expected if rule.expected is defined and rule.expected != '' else '' }}">
+        <input type="text" name="rule_expected" aria-label="Rule {{ rule_index }} expected total" placeholder="1000, sum-to-total only" value="{{ rule.expected if rule.expected is defined and rule.expected != '' else '' }}">
       </div>
       <div class="field">
         <label>Filter column</label>
-        <select name="rule_filter_column" aria-label="Filter column" class="rule-column-filter">
+        <select name="rule_filter_column" aria-label="Rule {{ rule_index }} filter column" class="rule-column-filter">
           <option value="" {% if not rule.filter_column %}selected{% endif %}>no filter</option>
           {% for name in prefill|map(attribute='name')|select|unique %}
           <option value="{{ name }}" {% if rule.filter_column == name %}selected{% endif %}>{{ name }}</option>
@@ -503,21 +506,21 @@
       </div>
       <div class="field">
         <label>Count rows where filter is (one per line)</label>
-        <textarea name="rule_filter_values" aria-label="Filter values" rows="2" placeholder="paid&#10;settled">{{ rule.filter_values or '' }}</textarea>
+        <textarea name="rule_filter_values" aria-label="Rule {{ rule_index }} filter values" rows="2" placeholder="paid&#10;settled">{{ rule.filter_values or '' }}</textarea>
       </div>
       <div class="field">
         <label>Expected groups (one per line, grouped rules)</label>
-        <textarea name="rule_expected_groups" aria-label="Expected groups" rows="2" placeholder="North&#10;South">{{ rule.expected_groups or '' }}</textarea>
-        <button type="button" class="btn promote-groups">Promote to named list</button>
+        <textarea name="rule_expected_groups" aria-label="Rule {{ rule_index }} expected groups" rows="2" placeholder="North&#10;South">{{ rule.expected_groups or '' }}</textarea>
+        <button type="button" class="btn promote-groups" aria-label="Promote rule {{ rule_index }} groups to named list">Promote to named list</button>
         <span class="muted small promote-note" aria-live="polite"></span>
         {% if edit_dataset and last_delivery_groups %}
-        <button type="button" class="btn populate-groups">Fill from last delivery</button>
+        <button type="button" class="btn populate-groups" aria-label="Fill rule {{ rule_index }} groups from last delivery">Fill from last delivery</button>
         <span class="muted small populate-note" aria-live="polite"></span>
         {% endif %}
       </div>
       <div class="field">
         <label>Or expected list (grouped rules)</label>
-        <select name="rule_expected_list" aria-label="Expected list" class="rule-expected-list">
+        <select name="rule_expected_list" aria-label="Rule {{ rule_index }} expected list" class="rule-expected-list">
           <option value="" {% if not rule.expected_list %}selected{% endif %}>typed groups above</option>
           {% for lst in prefill_lists or [] %}
           <option value="{{ lst.name }}" {% if rule.expected_list == lst.name %}selected{% endif %}>{{ lst.name }}</option>
@@ -529,20 +532,20 @@
       </div>
       <div class="field">
         <label>Unlisted groups</label>
-        <select name="rule_strict_groups" aria-label="Strict groups">
+        <select name="rule_strict_groups" aria-label="Rule {{ rule_index }} strict groups">
           <option value="" {% if rule.strict_groups != 'yes' %}selected{% endif %}>judge normally</option>
           <option value="yes" {% if rule.strict_groups == 'yes' %}selected{% endif %}>flag as unexpected (strict)</option>
         </select>
       </div>
       <div class="field">
         <label>Minimum</label>
-        <input type="text" name="rule_min" aria-label="Band minimum" placeholder="band rules, optional" value="{{ rule.min if rule.min is defined and rule.min != '' else '' }}">
+        <input type="text" name="rule_min" aria-label="Rule {{ rule_index }} band minimum" placeholder="band rules, optional" value="{{ rule.min if rule.min is defined and rule.min != '' else '' }}">
       </div>
       <div class="field">
         <label>Maximum</label>
-        <input type="text" name="rule_max" aria-label="Band maximum" placeholder="band rules, optional" value="{{ rule.max if rule.max is defined and rule.max != '' else '' }}">
+        <input type="text" name="rule_max" aria-label="Rule {{ rule_index }} band maximum" placeholder="band rules, optional" value="{{ rule.max if rule.max is defined and rule.max != '' else '' }}">
         <label>Severity</label>
-        <select name="rule_severity" aria-label="Cross-field rule severity">
+        <select name="rule_severity" aria-label="Rule {{ rule_index }} severity">
           <option value="error" {% if rule.severity != 'warning' %}selected{% endif %}>error (fails the delivery)</option>
           <option value="warning" {% if rule.severity == 'warning' %}selected{% endif %}>warning (reported, never fails)</option>
         </select>
@@ -559,6 +562,7 @@
     <input type="text" id="change_summary" name="change_summary" maxlength="200" placeholder="What changed and why">
   </div>
   {% endif %}
+  <p class="sr-only" id="builder-live" aria-live="polite"></p>
   <button type="button" id="add-col" class="btn">Add column</button>
   {% if edit_dataset %}
   <button type="submit" name="action" value="dry_run" class="btn">Dry run against last delivery</button>
@@ -569,8 +573,21 @@
 <p class="muted">Each column is checked on every row: required values, types, ranges, patterns, allowed values, and uniqueness. Cross-field rules then check columns against each other on the same row. Header aliases are alternate names the file may use for a column (for example, the email column may arrive as Email Address); matching is exact, including capitalization, and sending both names in one file is an error. Severity warning means checks on that column are reported and counted as warnings instead of errors, unless a per-rule severity override says otherwise for one rule kind: warnings never fail the delivery, never put a row in the bad-rows file, and weigh a quarter of an error in the score. Cross-field rules have their own severity.</p>
 
 <script nonce="{{ csp_nonce() }}">
+function renumberRow(row, kind, index) {
+  row.querySelectorAll('[aria-label]').forEach(function (el) {
+    el.setAttribute('aria-label', el.getAttribute('aria-label')
+      .replace(new RegExp('^' + kind + ' \\d+'), kind + ' ' + index));
+  });
+}
+function announceBuilder(message) {
+  var live = document.getElementById('builder-live');
+  if (live) live.textContent = message;
+}
 document.getElementById('add-col').addEventListener('click', function () {
-  var rows = document.querySelectorAll('.col-row');
+  // Scope to the columns container: list and rule rows share the
+  // col-row class, and cloning one of those would add the wrong
+  // kind of row in the wrong place.
+  var rows = document.querySelectorAll('#columns .col-row');
   var last = rows[rows.length - 1];
   var clone = last.cloneNode(true);
   clone.querySelectorAll('input').forEach(function (i) { i.value = ''; });
@@ -579,7 +596,13 @@ document.getElementById('add-col').addEventListener('click', function () {
   clone.querySelectorAll('select').forEach(function (s) {
     s.selectedIndex = (s.name === 'col_required' || s.name === 'col_unique') ? 1 : 0;
   });
+  renumberRow(clone, 'Column', rows.length + 1);
   last.after(clone);
+  // Keyboard and screen-reader users land in the new row, not
+  // back on the button wondering whether anything happened.
+  clone.querySelector('input[name="col_name"]').focus();
+  announceBuilder('Column ' + (rows.length + 1) + ' added; ' +
+    (rows.length + 1) + ' columns total. Name the new column.');
 });
 
 // Keep rule column pickers in step with the column names above, so a
@@ -708,7 +731,16 @@ document.getElementById('add-list').addEventListener('click', function () {
   var clone = last.cloneNode(true);
   clone.querySelectorAll('input, textarea').forEach(function (i) { i.value = ''; });
   clone.querySelectorAll('.populate-note').forEach(function (n) { n.textContent = ''; });
+  renumberRow(clone, 'Expected list', rows.length + 1);
+  clone.querySelectorAll('[aria-label]').forEach(function (el) {
+    el.setAttribute('aria-label', el.getAttribute('aria-label')
+      .replace(/^Fill expected list \d+/,
+        'Fill expected list ' + (rows.length + 1)));
+  });
   last.after(clone);
+  clone.querySelector('input[name="list_name"]').focus();
+  announceBuilder('Expected list ' + (rows.length + 1) +
+    ' added. Name the new list.');
 });
 // Promote a rule's typed expected groups to a shared named list:
 // the values move into the list editor, this rule points at the
@@ -845,9 +877,18 @@ document.getElementById('add-rule').addEventListener('click', function () {
   clone.querySelector('select[name="rule_strict_groups"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_filter_column"]').selectedIndex = 0;
   clone.querySelector('select[name="rule_expected_list"]').selectedIndex = 0;
+  renumberRow(clone, 'Rule', rows.length + 1);
+  clone.querySelectorAll('[aria-label]').forEach(function (el) {
+    el.setAttribute('aria-label', el.getAttribute('aria-label')
+      .replace(/^(Promote|Fill) rule \d+/,
+        '$1 rule ' + (rows.length + 1)));
+  });
   last.after(clone);
   refreshRuleColumns();
   refreshRulePreviews();
+  clone.querySelector('select[name="rule_kind"]').focus();
+  announceBuilder('Rule ' + (rows.length + 1) +
+    ' added. Pick the rule kind.');
 });
 </script>
 <script src="{{ static_url('builder-draft.js') }}" defer></script>
