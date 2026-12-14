@@ -330,9 +330,26 @@ def register_routes(
         )
 
     def _secret_ring_kwargs():
+        # Live cutoff (track BP): past fourteen days the
+        # previous secret stops verifying in this running
+        # process too, not only at the next restart.
         return {
-            "previous_secret": current_app.config.get(
-                "SECRET_KEY_PREVIOUS", ""),
+            "previous_secret":
+                store.previous_secret_for_verification(
+                    current_app.config["DB_PATH"],
+                    current_app.config.get(
+                        "SECRET_KEY_PREVIOUS", ""),
+                    current_app.config.get(
+                        "SECRET_KEY_PREVIOUS_SINCE", ""),
+                    override=current_app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE",
+                        False),
+                    override_until=current_app.config.get(
+                        "SECRET_KEY_PREVIOUS_OVERRIDE_"
+                        "UNTIL", ""),
+                    previous_key_id=current_app.config.get(
+                        "SECRET_KEY_PREVIOUS_ID",
+                        store.DEFAULT_PREVIOUS_KEY_ID)),
             "key_id": current_app.config.get(
                 "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
             "previous_key_id": current_app.config.get(

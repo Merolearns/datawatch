@@ -894,8 +894,189 @@ def previous_secret_age_days(since_text, now=None):
     return (now.date() - since.date()).days
 
 
+# Track BP: when no rotation date is recorded, the first
+# sighting of the previous secret is stored and gives the
+# operator this many days to record the date before the
+# ops page treats the previous secret as overdue. The
+# fourteen-day live cutoff below also runs from that first
+# sighting, so omitting the date cannot keep an old secret
+# verifying forever.
+PREVIOUS_SECRET_SIGHTING_GRACE_DAYS = 7
+
+
+def previous_override_effective(override, override_until="",
+                                now=None):
+    """True when the retirement override currently applies.
+    An override may carry an expiry date (track BP): past
+    that date the refusal and the live cutoff return, so a
+    forgotten override cannot hold the window open forever.
+    An unparseable expiry date is not effective; startup
+    refuses on it in previous_secret_guard."""
+    if not override:
+        return False
+    text = (override_until or "").strip()
+    if not text:
+        return True
+    until = parse_previous_since(text)
+    if until is None:
+        return False
+    moment = now or datetime.now(timezone.utc)
+    return moment.date() <= until.date()
+
+
+def previous_secret_verification_allowed(
+        previous_secret, since_text="", override=False,
+        override_until="", first_seen_text="", now=None):
+    """True when the previous secret may still verify tokens
+    and fingerprints right now (track BP live check). The
+    startup guard only runs at boot, so a long-running
+    process would otherwise keep an old secret verifying
+    past the fourteen-day limit until the next restart.
+    Age runs from the recorded rotation date, or from the
+    stored first sighting when no date was recorded. With
+    no basis date at all the secret still verifies; the
+    sighting is recorded on first use and starts the clock.
+    The current secret is never affected."""
+    if not previous_secret:
+        return False
+    ages = [
+        age for age in (
+            previous_secret_age_days(since_text, now=now),
+            previous_secret_age_days(
+                first_seen_text, now=now))
+        if age is not None]
+    if not ages:
+        return True
+    # Earliest credible date wins: recording a rotation
+    # date after the first sighting cannot extend the
+    # window past fourteen days from that sighting.
+    age = max(ages)
+    if age <= PREVIOUS_SECRET_REFUSE_DAYS:
+        return True
+    return previous_override_effective(
+        override, override_until, now=now)
+
+
+def _previous_secret_hash(previous_secret):
+    return hashlib.sha256(
+        str(previous_secret).encode(
+            "utf-8", "surrogatepass")).hexdigest()
+
+
+def record_previous_secret_sighting(
+        db_path, previous_secret, previous_key_id=None,
+        now=None):
+    """First-seen date (YYYY-MM-DD) for this previous
+    secret, recording today on first sighting. Only a hash
+    of the secret is stored, keyed with its label, so a
+    different previous secret in a later rotation starts a
+    fresh clock. Returns "" when no previous secret."""
+    if not previous_secret:
+        return ""
+    moment = now or datetime.now(timezone.utc)
+    today = moment.date().isoformat()
+    digest = _previous_secret_hash(previous_secret)
+    with _connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS "
+            "previous_secret_sightings ("
+            "secret_hash TEXT PRIMARY KEY, "
+            "key_id TEXT, first_seen TEXT NOT NULL)")
+        conn.execute(
+            "INSERT OR IGNORE INTO "
+            "previous_secret_sightings "
+            "(secret_hash, key_id, first_seen) "
+            "VALUES (?, ?, ?)",
+            (digest, previous_key_id or "", today))
+        row = conn.execute(
+            "SELECT first_seen FROM "
+            "previous_secret_sightings "
+            "WHERE secret_hash = ?", (digest,)).fetchone()
+    return row[0] if row else today
+
+
+def previous_secret_first_seen(db_path, previous_secret):
+    """Stored first-seen date for this previous secret, or
+    "" when never sighted. Read-only; recording happens in
+    record_previous_secret_sighting."""
+    if not previous_secret:
+        return ""
+    try:
+        with _connect(db_path) as conn:
+            row = conn.execute(
+                "SELECT first_seen FROM "
+                "previous_secret_sightings "
+                "WHERE secret_hash = ?",
+                (_previous_secret_hash(previous_secret),)
+            ).fetchone()
+    except Exception:
+        return ""
+    return row[0] if row else ""
+
+
+# One plain log line per day when the live cutoff stops the
+# previous secret verifying, keyed by database and secret
+# hash so repeated form posts do not flood the log.
+_previous_cutoff_logged = {}
+
+
+def previous_secret_for_verification(
+        db_path, previous_secret, since_text="",
+        override=False, override_until="",
+        previous_key_id=None, now=None):
+    """The previous secret when it may still verify right
+    now, else "" (track BP). Records the first sighting
+    when no rotation date is configured, so the grace and
+    cutoff clocks start even when the date was omitted.
+    Callers pass the result as previous_secret, so past
+    fourteen days old-key tokens and fingerprints stop
+    verifying in a running process, override permitting,
+    while current-key verification is untouched."""
+    if not previous_secret:
+        return ""
+    first_seen = ""
+    try:
+        # Always consult the sighting, even with a recorded
+        # date, so a late-recorded date cannot extend the
+        # window past fourteen days from first sighting.
+        first_seen = record_previous_secret_sighting(
+            db_path, previous_secret, previous_key_id,
+            now=now)
+    except Exception:
+        if parse_previous_since(since_text) is None:
+            # No date and no sighting record: fail closed
+            # for the previous secret only, so a database
+            # fault cannot keep it verifying forever. The
+            # current secret is unaffected.
+            log.warning(
+                "previous secret sighting could not be "
+                "recorded and no rotation date is set; "
+                "previous secret does not verify")
+            return ""
+        first_seen = ""
+    if previous_secret_verification_allowed(
+            previous_secret, since_text, override,
+            override_until, first_seen, now=now):
+        return previous_secret
+    moment = now or datetime.now(timezone.utc)
+    key = (str(db_path),
+           _previous_secret_hash(previous_secret))
+    if _previous_cutoff_logged.get(key) != \
+            moment.date().isoformat():
+        _previous_cutoff_logged[key] = \
+            moment.date().isoformat()
+        log.warning(
+            "previous secret past the %s-day limit no "
+            "longer verifies form tokens or fingerprints; "
+            "remove DATAWATCH_SECRET_PREVIOUS, its key "
+            "id, its date, and any override, then restart",
+            PREVIOUS_SECRET_REFUSE_DAYS)
+    return ""
+
+
 def previous_secret_guard(previous_secret, since_text="",
-                          override=False, now=None):
+                          override=False, now=None,
+                          override_until=""):
     """(error, warning) for the previous-secret retirement
     guard (track BO). The rotation window is seven days,
     the longest token or claim life; a previous secret left
@@ -906,9 +1087,23 @@ def previous_secret_guard(previous_secret, since_text="",
     future date refuses: the guard cannot judge age from
     it, and silently ignoring it would defeat the guard.
     Without a recorded date the age is unknown, so startup
-    warns and asks for the date to be recorded."""
+    warns and asks for the date to be recorded. The
+    override may carry an expiry date (track BP): an
+    unparseable expiry refuses, and past the expiry the
+    override no longer holds the window open."""
     if not previous_secret:
         return "", ""
+    until_text = (override_until or "").strip()
+    if until_text and parse_previous_since(until_text) \
+            is None:
+        return (
+            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL is "
+            "not a YYYY-MM-DD date, so the override expiry "
+            "cannot be judged. Set it to the last day the "
+            "override may hold the rotation window open, "
+            "or remove it and the override together."), ""
+    override_on = previous_override_effective(
+        override, until_text, now=now)
     text = (since_text or "").strip()
     if not text:
         return "", (
@@ -938,11 +1133,17 @@ def previous_secret_guard(previous_secret, since_text="",
             "DATAWATCH_SECRET_PREVIOUS_KEY_ID, and "
             "DATAWATCH_SECRET_PREVIOUS_SINCE to end the "
             "rotation window."), ""
-    if age > PREVIOUS_SECRET_REFUSE_DAYS and not override:
+    if age > PREVIOUS_SECRET_REFUSE_DAYS \
+            and not override_on:
+        expired = (
+            " The override expired on "
+            f"{until_text}, so it no longer applies."
+            if override and until_text else "")
         return (
             "DATAWATCH_SECRET_PREVIOUS has been configured "
             f"for {age} days, past the "
-            f"{PREVIOUS_SECRET_REFUSE_DAYS}-day limit. "
+            f"{PREVIOUS_SECRET_REFUSE_DAYS}-day limit."
+            + expired + " "
             "Tokens and claims live at most seven days, "
             "so remove DATAWATCH_SECRET_PREVIOUS, "
             "DATAWATCH_SECRET_PREVIOUS_KEY_ID, and "
