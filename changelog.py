@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: failed admin password "
+            "checks on the ops page are now counted in "
+            "the database, so restarting the app cannot "
+            "reset the limit, a failed check hands the "
+            "form back with its entries kept, and an "
+            "override expiring during an alert snooze "
+            "lets the daily alert resume.",
             "Operator safety: startup now judges a "
             "recorded rotation-date correction instead "
             "of refusing on the old environment date, "
