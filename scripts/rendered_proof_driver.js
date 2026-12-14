@@ -1558,6 +1558,41 @@ async function keyboardRecovery(sessionId) {
         " notice " + state.body.includes(
           "nothing you typed was lost"));
 
+    // Stale paste (track BW): paste the reply box text
+    // into the preserve field, then clear the box. The
+    // unchanged paste must clear itself with a status
+    // line, so it is not parked again as a stale version.
+    hit = await tabUntil(sessionId,
+      'el.tagName === "SUMMARY" && ' +
+      'el.textContent.includes("Before restoring")');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "TEXTAREA" && ' +
+      'el.getAttribute("data-current-body") === "reply"');
+    await typeText(sessionId, "Older parked reply version.");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "TEXTAREA" && el.name === "body" && ' +
+      'el.closest("form").action.includes("/reply")');
+    await pressCtrlA(sessionId);
+    await pressKey(sessionId, "Backspace", "Backspace", 8);
+    await sleep(100);
+    state = await evaluate(sessionId, `(() => {
+      const carry = document.querySelector(
+        '[data-current-body="reply"]');
+      const status = document.querySelector(
+        "[data-carry-status]");
+      return {
+        carry: carry ? carry.value : "missing",
+        status: status ? status.textContent : "",
+      };
+    })()`);
+    await step("admin-stale-paste-cleared",
+      state.carry === "" &&
+        state.status.includes(
+          "Paste cleared because the reply box was cleared"),
+      "carry " + JSON.stringify(state.carry) +
+        " status " + JSON.stringify(state.status));
+
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so
     // the seeded admin page stays within its bound.

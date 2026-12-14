@@ -122,6 +122,22 @@
         // Only overwrite when the box has text, so a
         // manually pasted carry field survives.
         if (box && box.value.trim()) carry.value = box.value;
+        // Cross-form sync (track BW): text pasted into
+        // another form's preserve field in this section
+        // still counts when a different form is submitted,
+        // so the paste is not stranded in the wrong form.
+        if (!carry.value.trim() && section) {
+          var others = section.querySelectorAll(
+            '[data-current-body="' + kind + '"], ' +
+            '[data-other-body="' + kind + '"]');
+          for (var i = 0; i < others.length; i++) {
+            if (others[i] !== carry &&
+                others[i].value.trim()) {
+              carry.value = others[i].value;
+              break;
+            }
+          }
+        }
       });
       // Logging out clears builder drafts so the next person on
       // this browser cannot restore them.

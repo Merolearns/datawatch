@@ -80,8 +80,16 @@ to see the latest order from the first page.</p>
     <p class="muted" data-carry-status role="status"></p>
   </details>
 {% endmacro %}
-{% for d in discarded_drafts %}
+{% for g in discarded_groups %}
 <section class="panel"{% if loop.first %} id="discarded-drafts"{% endif %}>
+  {# One undo form per conversation and kind (track BW):
+     a single preserve-text disclosure serves every
+     discarded version in the group. #}
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_undiscard', message_id=g.message_id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ g.kind }}">
+    {{ carry_field(g.kind) }}
+  {% for d in g.drafts %}
   <p class="note">Discarded unsent
   {% if d.kind == "reply" %}reply version (would be sent to
   the user){% else %}internal note version (never shown to
@@ -94,12 +102,8 @@ to see the latest order from the first page.</p>
   open a while). After that the version
   is deleted for good: {{ d.preview }}</p>
   {{ draft_expand(d) }}
-  <form method="post" action="{{ url_for('pilot.admin_support_draft_undiscard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="kind" value="{{ d.kind }}">
-    <input type="hidden" name="draft_id" value="{{ d.id }}">
-    {{ carry_field(d.kind) }}
-    <p><button type="submit" class="btn">Undo discard</button></p>
+    <p><button type="submit" class="btn" name="draft_id" value="{{ d.id }}" aria-label="Undo discard of {{ d.kind }} version #{{ d.id }} from {{ d.created_at[:16].replace('T', ' ') }} UTC">Undo discard</button></p>
+  {% endfor %}
   </form>
 </section>
 {% endfor %}
