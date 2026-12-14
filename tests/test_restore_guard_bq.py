@@ -127,8 +127,9 @@ def test_undo_deadline_shows_remaining_minutes(app_client):
         data={"kind": "reply", "draft_id": str(draft_id)},
         follow_redirects=True).get_data(as_text=True)
     assert re.search(
-        r"discard until \d{2}:\d{2} UTC \(about \d+ minutes"
-        r"\s+left at page load\)", page)
+        r"Undo by\s+\d{2}:\d{2} UTC</strong>: that clock"
+        r"\s+time is the\s+deadline \(about \d+ minutes"
+        r"\s+left when this page\s+loaded", page)
 
 
 def test_purge_expired_drafts_counts_and_keeps_live(app_client):

@@ -51,6 +51,25 @@ to see the latest order from the first page.</p>
     <summary>Show full text ({{ d.body|length }} characters)</summary>
     <p>{{ d.body }}</p>
   </details>{% endif %}{% endmacro %}
+{% macro carry_field(kind) %}
+  <details>
+    <summary>Before restoring: preserve text currently in
+    the {{ kind }} box</summary>
+    <p class="muted">Restoring replaces what the {{ kind }}
+    box shows and sends nothing. With JavaScript on, the
+    box text is saved for you automatically. If you are
+    unsure, do this first: 1. Copy the current text from
+    the {% if kind == "reply" %}customer reply{% else %}internal note{% endif %}
+    box. 2. Paste it here. 3. Click restore. The pasted
+    text is saved as another {{ kind }} draft version,
+    not sent{% if kind == "note" %} and never shown to
+    the user{% endif %}.</p>
+    <p><label>Current text from the
+    {% if kind == "reply" %}customer reply{% else %}internal note{% endif %} box
+    <textarea name="current_body" rows="3" maxlength="4000"
+      data-current-body="{{ kind }}"></textarea></label></p>
+  </details>
+{% endmacro %}
 {% for d in discarded_drafts %}
 <section class="panel"{% if loop.first %} id="discarded-drafts"{% endif %}>
   <p class="note">Discarded unsent
@@ -58,16 +77,18 @@ to see the latest order from the first page.</p>
   the user){% else %}internal note version (never shown to
   the user){% endif %} from
   {{ d.created_at[:16].replace("T", " ") }} UTC
-  ({{ d.body|length }} characters). You can undo this
-  discard until {{ d.undo_until }} ({{ d.undo_remaining }}
-  left at page load); after that the version
+  ({{ d.body|length }} characters). <strong>Undo by
+  {{ d.undo_until }}</strong>: that clock time is the
+  deadline ({{ d.undo_remaining }} left when this page
+  loaded, so trust the clock time if the page has been
+  open a while). After that the version
   is deleted for good: {{ d.preview }}</p>
   {{ draft_expand(d) }}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_undiscard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
     <input type="hidden" name="draft_id" value="{{ d.id }}">
-    <input type="hidden" name="current_body" value="" data-current-body="{{ d.kind }}">
+    {{ carry_field(d.kind) }}
     <p><button type="submit" class="btn">Undo discard</button></p>
   </form>
 </section>
@@ -98,7 +119,7 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
     <input type="hidden" name="draft_id" value="{{ old.id }}">
-    <input type="hidden" name="current_body" value="" data-current-body="{{ d.kind }}">
+    {{ carry_field(d.kind) }}
     <button type="submit" class="btn">Restore this version</button>
   </form>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
@@ -213,7 +234,7 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ kind }}">
     <input type="hidden" name="draft_id" value="{{ old.id }}">
-    <input type="hidden" name="current_body" value="" data-current-body="{{ kind }}">
+    {{ carry_field(kind) }}
     <button type="submit" class="btn">Restore this version instead</button>
   </form>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">
