@@ -93,9 +93,11 @@ def test_restore_parks_other_kind_only(app_client):
     rows = draft_rows(db)
     assert ("note", "typed note text") in [
         (r[1], r[2]) for r in rows if r[3] is None]
-    # Notice names the note box, not both.
+    # Notice names the note box, not both; reply text
+    # matched a stored version, so it reads already kept.
     assert "typed in the note box" in page
     assert "reply box and the note box" not in page
+    assert "reply box was already kept" in page
 
 
 def test_undiscard_parks_other_kind(app_client):
@@ -129,7 +131,7 @@ def test_one_disclosure_per_kind_list(app_client):
     assert page.count("Restore this version instead") == 2
     assert page.count("Before restoring: preserve text") == 1
     assert page.count('name="other_body"') == 1
-    assert "clear the matching field below too" in page
+    assert "update or clear the matching field below" in page
 
 
 def test_js_stale_paste_guard_pinned():

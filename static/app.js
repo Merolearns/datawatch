@@ -87,13 +87,25 @@
     var box = draftBox(section, kind);
     if (!box) return;
     var pastedWhileBoxHadText = false;
+    var pastedValue = "";
     carry.addEventListener("input", function () {
       pastedWhileBoxHadText = !!box.value.trim();
+      pastedValue = carry.value;
     });
     box.addEventListener("input", function () {
-      if (!box.value.trim() && pastedWhileBoxHadText) {
+      // Only clear an unchanged paste: text the operator
+      // edited after pasting is theirs to keep.
+      if (!box.value.trim() && pastedWhileBoxHadText &&
+          carry.value === pastedValue && carry.value) {
         carry.value = "";
         pastedWhileBoxHadText = false;
+        var form = carry.closest("form");
+        var status = form
+          ? form.querySelector("[data-carry-status]") : null;
+        if (status) {
+          status.textContent = "Paste cleared because " +
+            "the " + kind + " box was cleared.";
+        }
       }
     });
   });
