@@ -1801,7 +1801,8 @@ def create_app(db_path=None):
                 f"/datasets/{dataset_id}), or submit the "
                 "import again to create a separate dataset; "
                 "the first dataset stays as it is either way."
-                + ("" if pasted.strip() else
+                + (" Your pasted contract is kept in the "
+                   "form below." if pasted.strip() else
                    " Choose the contract file again first: "
                    "uploads are not kept on this page."),
                 409,

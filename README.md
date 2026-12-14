@@ -486,8 +486,9 @@ issued tokens under (that is `current` if you never set
 `DATAWATCH_SECRET_KEY_ID`; the `previous` default only matches tokens
 issued under that label), set
 `DATAWATCH_SECRET` to the new value with a fresh
-`DATAWATCH_SECRET_KEY_ID`, then restart. Everyone signs in again (session
-cookies were signed with the old secret). For seven days, one-time form
+`DATAWATCH_SECRET_KEY_ID`, then restart. Warn users first and pick a
+quiet time: everyone signs in again (session cookies were signed with
+the old secret). For seven days, one-time form
 tokens issued before rotation still verify and an identical retry of a
 dataset create, contract import, or clone still lands on the dataset the
 first submit created instead of conflicting. After seven days, remove the
@@ -501,7 +502,11 @@ and run the same current/previous pair on every instance during the
 window. That overlap is for routine rotation only: if the old secret may
 be compromised, skip the previous pair entirely and accept that
 outstanding form tokens stop verifying, because anyone holding the old
-secret can still sign tokens under its key id while it is configured. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
+secret can still sign tokens under its key id while it is configured.
+Even then, a retry of a form that already created a dataset still lands
+on that dataset or conflicts with a link to it, because claimed tokens
+are recognized by their stored hash; only unclaimed forms lose their
+duplicate protection. Set `DATAWATCH_DEBUG=1` to enable Flask debug mode (off by default).
 Uploads are limited to 5 MB.
 
 Edge behavior lives in the app (`edge.py`), not the shared Caddyfile:
