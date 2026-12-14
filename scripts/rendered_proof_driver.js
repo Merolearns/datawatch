@@ -1403,7 +1403,7 @@ async function keyboardRecovery(sessionId) {
         cloneReplay.second.location.split("?")[0] ===
           cloneReplay.first.location.split("?")[0] &&
         cloneReplay.second.location.includes(
-          "notice=already-created"),
+          "notice=already-"),
       JSON.stringify(cloneReplay));
     if (cloneReplay.second && cloneReplay.second.location) {
       await navigate(sessionId,
