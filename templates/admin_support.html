@@ -5,7 +5,7 @@
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
 {% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
 may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded. You can <a href="#discarded-drafts">undo this below</a> for {{ draft_undo_minutes }} minutes; after that it is deleted for good.</p>{% elif done == "draft_undiscarded" %}<p class="note">Discard undone. That version is back in the form below and is kept for another 7 days unless you post or discard it.</p>{% elif done == "draft_undo_expired" %}<p class="note">The {{ draft_undo_minutes }}-minute undo period ended, so that discarded draft was permanently deleted.</p>{% elif done == "draft_undo_gone" %}<p class="note">That draft version is no longer there to restore; it may already have been restored or posted.</p>{% elif done == "draft_parked" %}<p class="note">Unsent text parked as a private draft for you, restored in the matching form below.</p>{% elif done == "draft_restored" %}<p class="note">Older draft version restored into the form. The version it replaced is kept below as an older version.</p>{% endif %}
-{% if draft_displaced %}<p class="note">The text you had typed in the {{ draft_displaced }} box was saved as another version below, so nothing you typed was lost. The form now shows the version you picked.</p>{% endif %}
+{% if draft_displaced == "both" %}<p class="note">The text you had typed in the reply box and the note box was saved as other versions below, so nothing you typed was lost. The form now shows the version you picked.</p>{% elif draft_displaced %}<p class="note">The text you had typed in the {{ draft_displaced }} box was saved as another version below, so nothing you typed was lost. The form now shows the version you picked.</p>{% endif %}
 {% if draft_evicted %}<p class="note">Keeping only the
 newest {{ draft_version_cap }} parked versions of that text
 moved the oldest version to the
@@ -52,22 +52,30 @@ to see the latest order from the first page.</p>
     <p>{{ d.body }}</p>
   </details>{% endif %}{% endmacro %}
 {% macro carry_field(kind) %}
+  {% set other = "note" if kind == "reply" else "reply" %}
   <details>
     <summary>Before restoring: preserve text currently in
-    the {{ kind }} box</summary>
+    the reply and note boxes</summary>
     <p class="muted">Restoring replaces what the {{ kind }}
-    box shows and sends nothing. With JavaScript on, the
-    box text is saved for you automatically. If you are
-    unsure, do this first: 1. Copy the current text from
-    the {% if kind == "reply" %}customer reply{% else %}internal note{% endif %}
-    box. 2. Paste it here. 3. Click restore. The pasted
-    text is saved as another {{ kind }} draft version,
-    not sent{% if kind == "note" %} and never shown to
-    the user{% endif %}.</p>
+    box shows and reloads the page, which would also lose
+    unsaved text in the {{ other }} box. It sends nothing.
+    With JavaScript on, both boxes are saved for you
+    automatically. If you are unsure, do this first:
+    1. Copy the current text from each box that has unsaved
+    text. 2. Paste each one into its field below. 3. Click
+    restore. Pasted text is saved as another draft version
+    of its kind, not sent; note text is never shown to the
+    user. If you clear a box after pasting its text here,
+    clear the matching field below too, or the cleared
+    text will be saved again as a version.</p>
     <p><label>Current text from the
     {% if kind == "reply" %}customer reply{% else %}internal note{% endif %} box
     <textarea name="current_body" rows="3" maxlength="4000" autocomplete="off"
       data-current-body="{{ kind }}"></textarea></label></p>
+    <p><label>Current text from the
+    {% if other == "reply" %}customer reply{% else %}internal note{% endif %} box
+    <textarea name="other_body" rows="3" maxlength="4000" autocomplete="off"
+      data-other-body="{{ other }}"></textarea></label></p>
   </details>
 {% endmacro %}
 {% for d in discarded_drafts %}
@@ -106,6 +114,11 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="draft_id" value="{{ d.id }}">
     <p><button type="submit" class="btn">Discard this draft</button></p>
   </form>
+  {% if d.older %}
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=d.message_id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ d.kind }}">
+    {{ carry_field(d.kind) }}
   {% for old in d.older %}
   <p class="muted">Other parked unsent
   {% if d.kind == "reply" %}reply version (would be sent to
@@ -115,13 +128,10 @@ to see the latest order from the first page.</p>
   ({{ old.body|length }} characters, expires
   {{ old.expires }}): {{ old.preview }}</p>
   {{ draft_expand(old) }}
-  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=d.message_id, cursor=cursor, snap=snap) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="kind" value="{{ d.kind }}">
-    <input type="hidden" name="draft_id" value="{{ old.id }}">
-    {{ carry_field(d.kind) }}
-    <button type="submit" class="btn">Restore this version</button>
+    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}">Restore this version</button>
+  {% endfor %}
   </form>
+  {% for old in d.older %}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
@@ -129,6 +139,7 @@ to see the latest order from the first page.</p>
     <button type="submit" class="btn">Discard this version</button>
   </form>
   {% endfor %}
+  {% endif %}
 </section>
 {% endfor %}
 {% for m in messages %}
@@ -219,6 +230,15 @@ to see the latest order from the first page.</p>
   <p class="muted">Keeping the newest {{ draft_version_cap }}
   versions; parking another version drops the oldest.</p>
   {% endif %}
+  {% if m.draft_older.get(kind, []) %}
+  {# One restore form per kind list (track BU): a single
+     preserve-text disclosure serves every version button,
+     so each older version no longer adds a summary tab
+     stop of its own. #}
+  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=m.id, cursor=cursor, snap=snap) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    {{ carry_field(kind) }}
   {% for old in m.draft_older.get(kind, []) %}
   <p class="muted">Other parked unsent
   {% if kind == "reply" %}reply version (would be sent to
@@ -230,13 +250,10 @@ to see the latest order from the first page.</p>
   version in the form. It will not be sent unless you
   restore it: {{ old.preview }}</p>
   {{ draft_expand(old) }}
-  <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=m.id, cursor=cursor, snap=snap) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="kind" value="{{ kind }}">
-    <input type="hidden" name="draft_id" value="{{ old.id }}">
-    {{ carry_field(kind) }}
-    <button type="submit" class="btn">Restore this version instead</button>
+    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}">Restore this version instead</button>
+  {% endfor %}
   </form>
+  {% for old in m.draft_older.get(kind, []) %}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ kind }}">
@@ -244,6 +261,7 @@ to see the latest order from the first page.</p>
     <button type="submit" class="btn">Discard this version</button>
   </form>
   {% endfor %}
+  {% endif %}
   {% endfor %}
   {% if m.closed_at %}
   <p class="muted">This conversation is closed. The user can

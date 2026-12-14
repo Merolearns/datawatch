@@ -54,36 +54,63 @@
   // Busy feedback: the clicked submit button dims and shows a
   // progress cursor until the next page loads. Runs after
   // native validation, so invalid forms stay usable.
+  // Draft restore/undo displacement guard (tracks BQ/BU):
+  // send the text currently in the reply and note boxes so
+  // the server can park both before the page reloads.
+  function draftBox(section, kind) {
+    if (!section) return null;
+    var boxes = section.querySelectorAll("textarea");
+    for (var i = 0; i < boxes.length; i++) {
+      // Carry fields are textareas in this section too;
+      // never treat one as the reply/note box.
+      if (boxes[i].name === "current_body" ||
+          boxes[i].name === "other_body") continue;
+      var owner = boxes[i].closest("form");
+      var action = owner
+        ? (owner.getAttribute("action") || "") : "";
+      var isNote = action.indexOf("/note") !== -1;
+      if ((kind === "note") === isNote) return boxes[i];
+    }
+    return null;
+  }
+  // Stale paste guard (track BU): if the operator pastes
+  // box text into a carry field and then clears the box,
+  // the paste is stale and must not be parked again. A
+  // paste made while the box was already empty is left
+  // alone: it may be text from somewhere else.
+  document.querySelectorAll(
+    "[data-current-body], [data-other-body]"
+  ).forEach(function (carry) {
+    var kind = carry.getAttribute("data-current-body") ||
+      carry.getAttribute("data-other-body");
+    var section = carry.closest("section");
+    var box = draftBox(section, kind);
+    if (!box) return;
+    var pastedWhileBoxHadText = false;
+    carry.addEventListener("input", function () {
+      pastedWhileBoxHadText = !!box.value.trim();
+    });
+    box.addEventListener("input", function () {
+      if (!box.value.trim() && pastedWhileBoxHadText) {
+        carry.value = "";
+        pastedWhileBoxHadText = false;
+      }
+    });
+  });
   document.querySelectorAll("form").forEach(function (form) {
     form.addEventListener("submit", function () {
-      // Draft restore/undo displacement guard (track BQ):
-      // send the text currently in the matching reply or
-      // note box so the server can park it before the
-      // restored version replaces it.
-      var carry = form.querySelector("[data-current-body]");
-      if (carry) {
-        var kind = carry.getAttribute("data-current-body");
-        var section = form.closest("section");
-        if (section) {
-          var boxes = section.querySelectorAll("textarea");
-          for (var i = 0; i < boxes.length; i++) {
-            // The carry field itself is a textarea in this
-            // section; never treat it as the reply/note box.
-            if (boxes[i] === carry ||
-                boxes[i].name === "current_body") continue;
-            var owner = boxes[i].closest("form");
-            var action = owner
-              ? (owner.getAttribute("action") || "") : "";
-            var isNote = action.indexOf("/note") !== -1;
-            if ((kind === "note") === isNote) {
-              // Only overwrite when the box has text, so a
-              // manually pasted carry field survives.
-              if (boxes[i].value.trim()) carry.value = boxes[i].value;
-              break;
-            }
-          }
-        }
-      }
+      var section = form.closest("section");
+      ["current", "other"].forEach(function (which) {
+        var carry = form.querySelector(
+          "[data-" + which + "-body]");
+        if (!carry) return;
+        var kind = carry.getAttribute(
+          "data-" + which + "-body");
+        var box = draftBox(section, kind);
+        // Only overwrite when the box has text, so a
+        // manually pasted carry field survives.
+        if (box && box.value.trim()) carry.value = box.value;
+      });
       // Logging out clears builder drafts so the next person on
       // this browser cannot restore them.
       if ((form.getAttribute("action") || "").indexOf("logout") !== -1 &&
