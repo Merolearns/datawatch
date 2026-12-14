@@ -468,6 +468,7 @@ Environment variables:
 | `DATAWATCH_SECRET_PREVIOUS_SINCE` | Rotation date (`YYYY-MM-DD`) for `DATAWATCH_SECRET_PREVIOUS`. Startup warns when the previous secret is over seven days old and refuses after fourteen days unless the override below is set. An invalid or future date refuses startup. |
 | `DATAWATCH_SECRET_PREVIOUS_OVERRIDE` | Set to `1` only to keep a previous secret past fourteen days. Startup still warns. Remove it with the previous pair. |
 | `DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL` | Last day (`YYYY-MM-DD`) the override may hold the rotation window open. Past it, startup refusal and the live verification cutoff return. An invalid date refuses startup. Remove it with the override. |
+| `DATAWATCH_OPS_WEBHOOK_URL` | Optional HTTPS webhook for operator alerts. When the previous secret passes the seven-day rotation window, one plain alert a day goes here with its key id and age, never secret values. Slack incoming webhooks work. |
 | `DATAWATCH_DB` | SQLite database path. Defaults to `data/datawatch.db`; the container sets it to `/data/datawatch.db` (the persistent volume). |
 | `DATAWATCH_PUBLIC_ORIGIN` | Public HTTPS origin, with no path, query, fragment, or trailing slash. Used for share and report links. |
 | `DATAWATCH_NO_SCHEDULER` | Set to `1` to skip the monitoring scheduler thread (tests set this). |
@@ -517,7 +518,14 @@ and the live cutoff return, so a forgotten override cannot hold
 the window open forever. The admin ops page at `/admin/ops`
 shows the key ids in use, the previous secret age, the
 remove-by date, and whether it still verifies, never secret
-values. Cleanup removes
+values. If `DATAWATCH_OPS_WEBHOOK_URL` is set, one plain alert a
+day goes there once the previous secret passes seven days, including
+after the cutoff stops it verifying, with the key id and age only.
+First-sighting records are purged ninety days after a secret was
+last configured, so restoring an old secret cannot reset its age
+clock; never resurrect an old secret as the previous pair. An override with no expiry escalates on the ops
+page after thirty days, since nothing else ends that exception.
+Cleanup removes
 `DATAWATCH_SECRET_PREVIOUS`, `DATAWATCH_SECRET_PREVIOUS_KEY_ID`,
 `DATAWATCH_SECRET_PREVIOUS_SINCE`, and any override together, then
 restart and confirm `/admin/ops` shows no previous secret, so the
@@ -817,7 +825,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1602 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1608 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

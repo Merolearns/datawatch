@@ -867,6 +867,14 @@ def valid_key_id_format(key_id):
 PREVIOUS_SECRET_WARN_DAYS = 7
 PREVIOUS_SECRET_REFUSE_DAYS = 14
 
+# Track BR: first-sighting rows for secrets no longer
+# configured are purged after this many days, so the table
+# does not keep a hash of every secret ever rotated. An
+# override with no expiry escalates on the ops page once
+# the previous secret has been around this long.
+PREVIOUS_SECRET_SIGHTING_RETENTION_DAYS = 90
+PREVIOUS_OVERRIDE_ESCALATION_DAYS = 30
+
 
 def parse_previous_since(text):
     """Date the previous secret was configured, as an aware
@@ -963,6 +971,39 @@ def _previous_secret_hash(previous_secret):
             "utf-8", "surrogatepass")).hexdigest()
 
 
+def _ensure_sighting_tables(conn):
+    """Sighting and alert-claim tables, with columns added
+    by later tracks migrated in place."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "previous_secret_sightings ("
+        "secret_hash TEXT PRIMARY KEY, "
+        "key_id TEXT, first_seen TEXT NOT NULL, "
+        "last_seen TEXT NOT NULL DEFAULT '')")
+    columns = [row[1] for row in conn.execute(
+        "PRAGMA table_info(previous_secret_sightings)")]
+    if "last_seen" not in columns:
+        conn.execute(
+            "ALTER TABLE previous_secret_sightings "
+            "ADD COLUMN last_seen TEXT NOT NULL "
+            "DEFAULT ''")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "previous_secret_alerts ("
+        "secret_hash TEXT NOT NULL, "
+        "alert_date TEXT NOT NULL, "
+        "sent INTEGER NOT NULL DEFAULT 0, "
+        "PRIMARY KEY (secret_hash, alert_date))")
+    columns = [row[1] for row in conn.execute(
+        "PRAGMA table_info(previous_secret_alerts)")]
+    if "sent" not in columns:
+        # Claims from before the pending/sent split were
+        # burned at claim time, so they count as sent.
+        conn.execute(
+            "ALTER TABLE previous_secret_alerts "
+            "ADD COLUMN sent INTEGER NOT NULL DEFAULT 1")
+
+
 def record_previous_secret_sighting(
         db_path, previous_secret, previous_key_id=None,
         now=None):
@@ -977,17 +1018,20 @@ def record_previous_secret_sighting(
     today = moment.date().isoformat()
     digest = _previous_secret_hash(previous_secret)
     with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        # First sighting never moves; last_seen tracks the
+        # latest day this secret was configured, so the
+        # retention purge runs from last configuration,
+        # not first sighting (track BR review: purging on
+        # first-sighting age would reset the clock of a
+        # secret restored after a rollback).
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS "
-            "previous_secret_sightings ("
-            "secret_hash TEXT PRIMARY KEY, "
-            "key_id TEXT, first_seen TEXT NOT NULL)")
-        conn.execute(
-            "INSERT OR IGNORE INTO "
-            "previous_secret_sightings "
-            "(secret_hash, key_id, first_seen) "
-            "VALUES (?, ?, ?)",
-            (digest, previous_key_id or "", today))
+            "INSERT INTO previous_secret_sightings "
+            "(secret_hash, key_id, first_seen, last_seen) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(secret_hash) DO UPDATE SET "
+            "last_seen = excluded.last_seen",
+            (digest, previous_key_id or "", today, today))
         row = conn.execute(
             "SELECT first_seen FROM "
             "previous_secret_sightings "
@@ -1012,6 +1056,87 @@ def previous_secret_first_seen(db_path, previous_secret):
     except Exception:
         return ""
     return row[0] if row else ""
+
+
+def purge_stale_previous_secret_sightings(
+        db_path, configured_secrets=(), now=None):
+    """Delete first-sighting rows older than the retention
+    window whose secret is no longer configured (track
+    BR). Configured secrets keep their row however old, so
+    the missing-date clock never resets under a live
+    previous secret. Old overdue-alert claims go too.
+    Returns the number of rows deleted."""
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment.date() - timedelta(
+        days=PREVIOUS_SECRET_SIGHTING_RETENTION_DAYS)
+    ).isoformat()
+    keep = [_previous_secret_hash(secret)
+            for secret in configured_secrets if secret]
+    deleted = 0
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        # Retention runs from last_seen, the latest day
+        # the secret was configured, falling back to
+        # first_seen for rows from before last_seen
+        # existed. A secret configured yesterday keeps
+        # its clock however old the first sighting is.
+        seen = ("COALESCE(NULLIF(last_seen, ''), "
+                "first_seen)")
+        if keep:
+            marks = ", ".join("?" for _ in keep)
+            cursor = conn.execute(
+                "DELETE FROM previous_secret_sightings "
+                f"WHERE {seen} < ? AND secret_hash "
+                f"NOT IN ({marks})", [cutoff] + keep)
+        else:
+            cursor = conn.execute(
+                "DELETE FROM previous_secret_sightings "
+                f"WHERE {seen} < ?", (cutoff,))
+        deleted += cursor.rowcount
+        cursor = conn.execute(
+            "DELETE FROM previous_secret_alerts "
+            "WHERE alert_date < ?", (cutoff,))
+        deleted += cursor.rowcount
+    return deleted
+
+
+def claim_previous_secret_alert(
+        db_path, previous_secret, alert_date):
+    """True when today's overdue alert still needs sending
+    for this previous secret (track BR). The claim row is
+    pending until mark_previous_secret_alert_sent, so a
+    failed delivery or a crash after claiming retries on
+    a later tick instead of silencing the day. Only a
+    hash is stored."""
+    if not previous_secret:
+        return False
+    digest = _previous_secret_hash(previous_secret)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "INSERT OR IGNORE INTO previous_secret_alerts "
+            "(secret_hash, alert_date, sent) "
+            "VALUES (?, ?, 0)", (digest, alert_date))
+        row = conn.execute(
+            "SELECT sent FROM previous_secret_alerts "
+            "WHERE secret_hash = ? AND alert_date = ?",
+            (digest, alert_date)).fetchone()
+    return bool(row) and not row[0]
+
+
+def mark_previous_secret_alert_sent(
+        db_path, previous_secret, alert_date):
+    """Mark today's overdue alert delivered, so later
+    ticks the same day stay quiet."""
+    if not previous_secret:
+        return
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "UPDATE previous_secret_alerts SET sent = 1 "
+            "WHERE secret_hash = ? AND alert_date = ?",
+            (_previous_secret_hash(previous_secret),
+             alert_date))
 
 
 # One plain log line per day when the live cutoff stops the

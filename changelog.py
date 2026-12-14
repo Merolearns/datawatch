@@ -12,6 +12,13 @@ ENTRIES = [
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
             "Operator safety: a previous secret left "
+            "configured past its rotation window can now "
+            "send one plain alert a day to an operator "
+            "webhook, old first-sighting records are "
+            "purged after ninety days, and an override "
+            "with no expiry escalates on the admin ops "
+            "page after thirty days.",
+            "Operator safety: a previous secret left "
             "configured past fourteen days now stops "
             "verifying form tokens in the running app, "
             "not only at restart. If the rotation date "

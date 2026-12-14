@@ -1522,6 +1522,51 @@ def _measurement_hooks(app):
                        "SECRET_KEY_PREVIOUS_OVERRIDE")
                    and override_until
                    else "off"))
+            expiry_date = store.parse_previous_since(
+                override_until)
+            far_expiry = expiry_date is not None and (
+                expiry_date.date()
+                - datetime.datetime.now(
+                    datetime.timezone.utc).date()).days \
+                > store.PREVIOUS_OVERRIDE_ESCALATION_DAYS
+            if override_on and (not override_until
+                                or far_expiry):
+                # Override with no expiry, or one so far
+                # out it may as well be none (track BR):
+                # past thirty days from the earliest basis
+                # date the wording escalates, since nothing
+                # else will end this exception soon.
+                first_seen = \
+                    store.record_previous_secret_sighting(
+                        app.config["DB_PATH"],
+                        app.config["SECRET_KEY_PREVIOUS"],
+                        app.config.get(
+                            "SECRET_KEY_PREVIOUS_ID",
+                            store.DEFAULT_PREVIOUS_KEY_ID))
+                basis_ages = [
+                    basis for basis in (
+                        age,
+                        store.previous_secret_age_days(
+                            first_seen))
+                    if basis is not None]
+                if basis_ages and max(basis_ages) > \
+                        store.PREVIOUS_OVERRIDE_ESCALATION_DAYS:
+                    lines.append(
+                        "Status: OVERRIDE LONG-RUNNING, "
+                        "the previous secret has been "
+                        f"configured {max(basis_ages)} days "
+                        "with an override that has "
+                        + ("no expiry"
+                           if not override_until else
+                           f"an expiry far out "
+                           f"({override_until})")
+                        + ", so nothing will end this "
+                        "exception soon on its own. Remove "
+                        "the "
+                        "previous secret and the override, "
+                        "or set "
+                        "DATAWATCH_SECRET_PREVIOUS_"
+                        "OVERRIDE_UNTIL to a near date.")
             lines.append(
                 "Previous secret verifying now: "
                 + ("yes" if store
@@ -1538,6 +1583,16 @@ def _measurement_hooks(app):
                            store.DEFAULT_PREVIOUS_KEY_ID))
                    else "no, past the fourteen-day "
                    "limit in this running process"))
+            lines.append(
+                "Overdue alerts: "
+                + ("configured, one a day to "
+                   "DATAWATCH_OPS_WEBHOOK_URL once the "
+                   "previous secret passes seven days"
+                   if app.config.get("OPS_WEBHOOK_URL")
+                   else "not configured; set "
+                   "DATAWATCH_OPS_WEBHOOK_URL to get one "
+                   "plain alert a day once the previous "
+                   "secret passes seven days"))
             lines.append(
                 "Cleanup removes DATAWATCH_SECRET_"
                 "PREVIOUS, DATAWATCH_SECRET_PREVIOUS_"
@@ -1602,6 +1657,12 @@ def create_app(db_path=None):
     # pair after seven days, the longest token/claim life.
     app.config["SECRET_KEY_PREVIOUS"] = os.environ.get(
         "DATAWATCH_SECRET_PREVIOUS", "")
+    # Ops webhook for previous-secret overdue alerts
+    # (track BR); monitor reads the env var directly, this
+    # copy only lets the ops page say whether alerts are
+    # configured. The URL itself is never rendered.
+    app.config["OPS_WEBHOOK_URL"] = os.environ.get(
+        "DATAWATCH_OPS_WEBHOOK_URL", "")
     # Blank means unset: deploy templates often define
     # variables empty, and the defaults are the documented
     # fresh-install labels. Surrounding whitespace (a stray

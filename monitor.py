@@ -1540,9 +1540,153 @@ def purge_support_drafts(db_path):
     return count
 
 
+def purge_previous_secret_sightings(
+        db_path, now=None, environ=None):
+    """Daily sighting retention (track BR): rows for
+    secrets no longer configured are purged after ninety
+    days, logging the count only. Configured current and
+    previous secrets keep their rows."""
+    env = os.environ if environ is None else environ
+    configured = [
+        env.get("DATAWATCH_SECRET", ""),
+        env.get("DATAWATCH_SECRET_PREVIOUS", "")]
+    if configured[1]:
+        # Stamp last_seen while configured, so retention
+        # runs from the last configured day even if no
+        # form token was verified that day.
+        store.record_previous_secret_sighting(
+            db_path, configured[1],
+            env.get("DATAWATCH_SECRET_PREVIOUS_KEY_ID", "")
+            or store.DEFAULT_PREVIOUS_KEY_ID, now=now)
+    count = store.purge_stale_previous_secret_sightings(
+        db_path, configured, now=now)
+    if count:
+        logger.info(
+            "event=previous_secret_sighting_purge "
+            "count=%s", count)
+    return count
+
+
+def evaluate_previous_secret_alert(
+        db_path, now=None, environ=None):
+    """One overdue alert per day to the ops webhook (track
+    BR). Fires when the previous secret passes the
+    seven-day rotation window, including when the
+    fourteen-day cutoff has stopped it verifying. Plain
+    wording, key id and age only, never secret values.
+    No DATAWATCH_OPS_WEBHOOK_URL means no alert and no
+    claim, so configuring one later still alerts that
+    day. Returns the delivery result or None."""
+    env = os.environ if environ is None else environ
+    previous = env.get("DATAWATCH_SECRET_PREVIOUS", "")
+    url = env.get("DATAWATCH_OPS_WEBHOOK_URL", "")
+    if not previous or not url:
+        return None
+    moment = now or datetime.datetime.now(
+        datetime.timezone.utc)
+    since = env.get("DATAWATCH_SECRET_PREVIOUS_SINCE", "")
+    override = env.get(
+        "DATAWATCH_SECRET_PREVIOUS_OVERRIDE", "") == "1"
+    override_until = env.get(
+        "DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL", "")
+    key_id = env.get(
+        "DATAWATCH_SECRET_PREVIOUS_KEY_ID", "") or \
+        store.DEFAULT_PREVIOUS_KEY_ID
+    first_seen = store.record_previous_secret_sighting(
+        db_path, previous, key_id, now=moment)
+    ages = [
+        age for age in (
+            store.previous_secret_age_days(
+                since, now=moment),
+            store.previous_secret_age_days(
+                first_seen, now=moment))
+        if age is not None]
+    if not ages:
+        return None
+    age = max(ages)
+    if age <= store.PREVIOUS_SECRET_WARN_DAYS:
+        return None
+    if not store.claim_previous_secret_alert(
+            db_path, previous,
+            moment.date().isoformat()):
+        return None
+    verifying = store.previous_secret_verification_allowed(
+        previous, since, override, override_until,
+        first_seen, now=moment)
+    # Consequence and deadline in the alert itself
+    # (track BR review): the operator should not need
+    # the ops page to know whether removal is safe.
+    basis = moment.date() - datetime.timedelta(days=age)
+    refuse_after = basis + datetime.timedelta(
+        days=store.PREVIOUS_SECRET_REFUSE_DAYS)
+    if verifying and override:
+        state = (
+            "It still verifies form tokens only because "
+            "the override holds the window open"
+            + (f" until {override_until}."
+               if override_until else
+               " with no expiry recorded."))
+        if not override_until and age > \
+                store.PREVIOUS_OVERRIDE_ESCALATION_DAYS:
+            state += (
+                " The override is long-running: set "
+                "DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL "
+                "to a near date or remove it.")
+    elif verifying:
+        state = (
+            "It still verifies form tokens. Startup "
+            f"refuses and verification stops after "
+            f"{refuse_after.isoformat()} UTC unless the "
+            "override is set, so removal before then is "
+            "the clean finish.")
+    else:
+        state = (
+            "It has stopped verifying form tokens past "
+            "the fourteen-day limit, so removing it now "
+            "breaks nothing that still works.")
+    message = (
+        f"DataWatch operator alert: the previous secret "
+        f"(key id {_slack_text(key_id)}) has been "
+        f"configured for "
+        f"{age} days, past the seven-day rotation "
+        f"window. {state} Remove "
+        "DATAWATCH_SECRET_PREVIOUS, "
+        "DATAWATCH_SECRET_PREVIOUS_KEY_ID, "
+        "DATAWATCH_SECRET_PREVIOUS_SINCE, and any "
+        "override together, then restart. Details on "
+        "the admin ops page at /admin/ops.")
+    payload = {
+        "text": message,
+        "mrkdwn": False,
+        "parse": "none",
+        "link_names": 0,
+        "unfurl_links": False,
+        "unfurl_media": False,
+        "event": "previous_secret.overdue",
+        # Deterministic id so a retry after a lost
+        # response can be deduplicated by the receiver.
+        "event_id": (
+            "previous-secret-overdue-"
+            + moment.date().isoformat() + "-" + key_id),
+        "key_id": key_id,
+        "age_days": age,
+        "verifying": verifying,
+        "created_at": store._utc_now(),
+    }
+    result = _deliver_webhook(url, payload)
+    if result["ok"]:
+        store.mark_previous_secret_alert_sent(
+            db_path, previous, moment.date().isoformat())
+    logger.warning(
+        "event=previous_secret_overdue_alert age_days=%s "
+        "verifying=%s ok=%s", age, verifying, result["ok"])
+    return result
+
+
 def start_scheduler(db_path, interval_seconds=60):
     """Start a daemon thread that runs due checks forever. Never raises."""
     last_purge_day = [None]
+    last_alert_hour = [None]
 
     def _loop():
         while True:
@@ -1555,6 +1699,27 @@ def start_scheduler(db_path, interval_seconds=60):
                 except Exception as exc:
                     logger.warning(
                         "event=support_draft_purge_error"
+                        " error_type=%s", type(exc).__name__)
+                try:
+                    purge_previous_secret_sightings(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=previous_secret_sighting_"
+                        "purge_error error_type=%s",
+                        type(exc).__name__)
+            # Hourly, not daily: a failed delivery retries
+            # and a webhook configured mid-day alerts the
+            # same day. The claim row keeps it once a day.
+            hour = (today.isoformat(),
+                    datetime.datetime.now(
+                        datetime.timezone.utc).hour)
+            if last_alert_hour[0] != hour:
+                last_alert_hour[0] = hour
+                try:
+                    evaluate_previous_secret_alert(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=previous_secret_alert_error"
                         " error_type=%s", type(exc).__name__)
             try:
                 evaluate_freshness(db_path)
