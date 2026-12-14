@@ -67,6 +67,10 @@
         if (section) {
           var boxes = section.querySelectorAll("textarea");
           for (var i = 0; i < boxes.length; i++) {
+            // The carry field itself is a textarea in this
+            // section; never treat it as the reply/note box.
+            if (boxes[i] === carry ||
+                boxes[i].name === "current_body") continue;
             var owner = boxes[i].closest("form");
             var action = owner
               ? (owner.getAttribute("action") || "") : "";
