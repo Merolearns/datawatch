@@ -195,7 +195,8 @@ def init_db(db_path) -> None:
                 author TEXT NOT NULL,
                 body TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                final INTEGER NOT NULL DEFAULT 0
+                final INTEGER NOT NULL DEFAULT 0,
+                was_final INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS support_notes (
@@ -234,6 +235,9 @@ def init_db(db_path) -> None:
         # Track BH: correction-note links.
         _add_column_if_missing(
             conn, "support_notes", "corrects_note_id", "INTEGER")
+        _add_column_if_missing(
+            conn, "support_replies", "was_final",
+            "INTEGER NOT NULL DEFAULT 0")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS"
             " idx_support_one_final_reply"
@@ -7962,7 +7966,8 @@ def export_account(db_path, user_id, since=None, until=None,
                 dict(row)
                 for row in conn.execute(
                     "SELECT m.subject AS message_subject, r.author,"
-                    " r.body, r.created_at, r.final FROM support_replies r"
+                    " r.body, r.created_at, r.final, r.was_final"
+                    " FROM support_replies r"
                     " JOIN support_messages m ON m.id = r.message_id"
                     " WHERE m.user_id = ?"
                     + sup_clause.replace("created_at", "r.created_at")

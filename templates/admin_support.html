@@ -36,7 +36,7 @@ to see the latest order from the first page.</p>
   <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}{% if m.closed_at %} - closed {{ m.closed_at[:10] }}{% endif %}</p>
   <p>{{ m.body }}</p>
   {% for r in m.replies %}
-  <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %}{% if r.final %} final reply{% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
+  <p class="muted">{% if r.author == "operator" %}Operator{% else %}User{% endif %}{% if r.final %} final reply{% elif r.was_final %} final reply (later reopened){% endif %} ({{ r.created_at[:10] }}): {{ r.body }}</p>
   {% endfor %}
   {% for n in m.notes %}
   <p class="muted"{% if n.corrects_note_id %} style="margin-left:2em"{% endif %}>Internal note by {{ n.author or "an operator (before authorship was recorded)" }}

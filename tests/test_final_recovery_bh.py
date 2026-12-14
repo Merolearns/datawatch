@@ -92,6 +92,9 @@ def test_reopen_cycle_and_second_final(app_client):
         assert conn.execute(
             "SELECT COUNT(*) FROM support_replies WHERE final=1"
         ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM support_replies WHERE was_final=1"
+        ).fetchone()[0] == 1
         audit = conn.execute(
             "SELECT actor_user_id FROM audit_log"
             " WHERE event_type='support_thread_reopened'"
@@ -106,6 +109,7 @@ def test_reopen_cycle_and_second_final(app_client):
     assert "still broken" in page
     assert "was reopened by the beta operator" in page
     assert "closed in error" in page
+    assert "final reply (later reopened)" in page
     # A second final close works after the reopen.
     page = client.post(
         f"/admin/support/{mid}/reply",

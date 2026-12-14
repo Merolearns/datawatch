@@ -73,7 +73,8 @@ def _connect(db_path):
             author TEXT NOT NULL,
             body TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            final INTEGER NOT NULL DEFAULT 0
+            final INTEGER NOT NULL DEFAULT 0,
+            was_final INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -113,6 +114,8 @@ def _connect(db_path):
         ("support_notes", "author", "TEXT"),
         ("support_notes", "corrects_note_id", "INTEGER"),
         ("support_events", "detail", "TEXT"),
+        ("support_replies", "was_final",
+         "INTEGER NOT NULL DEFAULT 0"),
     ):
         cols = [r[1] for r in conn.execute(
             "PRAGMA table_info(%s)" % table)]
@@ -172,7 +175,8 @@ def _threads(conn, message_ids):
         return grouped
     marks = ",".join("?" for _ in message_ids)
     for row in conn.execute(
-        "SELECT id, message_id, author, body, created_at, final"
+        "SELECT id, message_id, author, body, created_at, final,"
+        " was_final"
         " FROM support_replies WHERE message_id IN (%s)"
         " ORDER BY id" % marks,
         tuple(message_ids),
@@ -248,22 +252,39 @@ def _notes(conn, message_ids):
     return grouped
 
 
+def _cursor_sig(handled, activity, mid):
+    return hmac.new(
+        current_app.config["SECRET_KEY"].encode(),
+        ("support-cursor:%d.%d.%d" % (handled, activity, mid)
+         ).encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def _cursor_arg(cursor):
+    return "%d.%d.%d.%s" % (*cursor, _cursor_sig(*cursor))
+
+
 def _parse_cursor(raw):
     """Admin list cursor: handled flag, last activity, id.
 
-    Returns None for a missing or malformed cursor, which the
-    list treats as the first page instead of erroring.
+    HMAC-signed like the snapshot (track BH): a tampered or
+    unsigned cursor returns None, which the list treats as
+    the first page instead of erroring or skipping threads.
     """
     if not raw:
         return None
     parts = raw.split(".")
-    if len(parts) != 3:
+    if len(parts) != 4:
         return None
     try:
-        handled, activity, mid = (int(p) for p in parts)
+        handled, activity, mid = (int(p) for p in parts[:3])
     except ValueError:
         return None
     if handled not in (0, 1) or activity < 0 or mid < 1:
+        return None
+    if not hmac.compare_digest(
+            parts[3], _cursor_sig(handled, activity, mid)):
         return None
     return handled, activity, mid
 
@@ -407,10 +428,15 @@ def _thread_version(conn, message_id):
         "SELECT COALESCE(MAX(id), 0) FROM support_notes"
         " WHERE message_id=?", (message_id,),
     ).fetchone()[0]
-    return "%d.%d.%d.%d" % (
+    last_event = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM support_events"
+        " WHERE message_id=?", (message_id,),
+    ).fetchone()[0]
+    return "%d.%d.%d.%d.%d" % (
         last_reply, last_note,
         1 if row["handled_at"] else 0,
-        1 if row["closed_at"] else 0)
+        1 if row["closed_at"] else 0,
+        last_event)
 
 
 def _stale_warning(conn, message_id, form):
@@ -420,14 +446,19 @@ def _stale_warning(conn, message_id, form):
     or the version still matches, or the operator confirmed.
     """
     seen = form.get("thread_version", "")
-    if not seen or form.get("confirm_stale") == "1":
+    if not seen:
         return None
     current = _thread_version(conn, message_id)
     if current is None or current == seen:
         return None
+    # A confirmed post rechecks too: if the thread changed
+    # again after the warning page loaded, warn again with
+    # only the newest activity.
     try:
-        seen_reply, seen_note = (int(p) for p in seen.split(".")[:2])
-    except ValueError:
+        parts = [int(p) for p in seen.split(".")]
+        seen_reply, seen_note = parts[0], parts[1]
+        seen_event = parts[4] if len(parts) > 4 else 0
+    except (ValueError, IndexError):
         return None
     new_replies = [dict(r) for r in conn.execute(
         "SELECT author, body, created_at, final"
@@ -438,6 +469,11 @@ def _stale_warning(conn, message_id, form):
         "SELECT author, body, created_at FROM support_notes"
         " WHERE message_id=? AND id>? ORDER BY id",
         (message_id, seen_note))]
+    new_events = [dict(r) for r in conn.execute(
+        "SELECT event, actor, detail, created_at"
+        " FROM support_events"
+        " WHERE message_id=? AND id>? ORDER BY id",
+        (message_id, seen_event))]
     row = conn.execute(
         "SELECT subject, handled_at, closed_at"
         " FROM support_messages WHERE id=?", (message_id,),
@@ -448,6 +484,7 @@ def _stale_warning(conn, message_id, form):
         "closed_at": row["closed_at"],
         "new_replies": new_replies,
         "new_notes": new_notes,
+        "new_events": new_events,
         "current_version": current,
     }
 
@@ -636,8 +673,8 @@ def admin_support():
     next_cursor = None
     if has_next and rows:
         last = rows[-1]
-        next_cursor = "%d.%d.%d" % (
-            last["handled_flag"], last["activity"], last["id"])
+        next_cursor = _cursor_arg((
+            last["handled_flag"], last["activity"], last["id"]))
     return render_template(
         "admin_support.html", messages=rows,
         total=total, unhandled=unhandled, newer=newer,
@@ -669,7 +706,7 @@ def _admin_back(done=None, **extra):
     if snap is not None:
         args["snap"] = _snapshot_arg(snap)
     if cursor is not None:
-        args["cursor"] = "%d.%d.%d" % cursor
+        args["cursor"] = _cursor_arg(cursor)
     if done:
         args["done"] = done
     args.update(extra)
@@ -819,7 +856,7 @@ def admin_support_reopen(message_id):
         if cur.rowcount != 1:
             return _admin_back(not_closed=1)
         conn.execute(
-            "UPDATE support_replies SET final=0"
+            "UPDATE support_replies SET final=0, was_final=1"
             " WHERE message_id=? AND final=1",
             (message_id,),
         )
