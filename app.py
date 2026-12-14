@@ -1419,11 +1419,25 @@ def create_app(db_path=None):
     # pair after seven days, the longest token/claim life.
     app.config["SECRET_KEY_PREVIOUS"] = os.environ.get(
         "DATAWATCH_SECRET_PREVIOUS", "")
+    # Blank means unset: deploy templates often define
+    # variables empty, and the defaults are the documented
+    # fresh-install labels. Surrounding whitespace (a stray
+    # carriage return from an env file) is trimmed; inner
+    # whitespace still refuses below.
     app.config["SECRET_KEY_ID"] = os.environ.get(
-        "DATAWATCH_SECRET_KEY_ID", store.DEFAULT_KEY_ID)
+        "DATAWATCH_SECRET_KEY_ID", "").strip() \
+        or store.DEFAULT_KEY_ID
     app.config["SECRET_KEY_PREVIOUS_ID"] = os.environ.get(
-        "DATAWATCH_SECRET_PREVIOUS_KEY_ID",
-        store.DEFAULT_PREVIOUS_KEY_ID)
+        "DATAWATCH_SECRET_PREVIOUS_KEY_ID", "").strip() \
+        or store.DEFAULT_PREVIOUS_KEY_ID
+    if not app.config["SECRET_KEY_PREVIOUS"] and \
+            not store.valid_key_id_format(
+                app.config["SECRET_KEY_PREVIOUS_ID"]):
+        app.logger.warning(
+            "DATAWATCH_SECRET_PREVIOUS_KEY_ID is not a "
+            "valid key id; it labels nothing until a "
+            "previous secret is configured, and startup "
+            "will refuse then. Fix the label now.")
     # Fail closed on unusable key ids (track BN): an
     # invalid or duplicate label would silently break
     # token verification or rotation, so refuse to start
@@ -1752,7 +1766,17 @@ def create_app(db_path=None):
         import_filename = ""
         if upload is not None and upload.filename:
             import_filename = upload.filename.replace(
-                "\\", "/").rsplit("/", 1)[-1][:120]
+                "\\", "/").rsplit("/", 1)[-1]
+            import_filename = "".join(
+                c for c in import_filename
+                if c.isprintable() and c not in
+                "\u200b\u200c\u200d\u200e\u200f"
+                "\u202a\u202b\u202c\u202d\u202e"
+                "\u2066\u2067\u2068\u2069\ufeff").strip()
+            if len(import_filename) > 120:
+                import_filename = (
+                    import_filename[:60] + "..."
+                    + import_filename[-57:])
         if upload is not None and upload.filename:
             raw = upload.read(CONTRACT_IMPORT_MAX_BYTES + 1)
             if len(raw) > CONTRACT_IMPORT_MAX_BYTES:

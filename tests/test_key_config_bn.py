@@ -63,7 +63,7 @@ def _start(tmp_path, monkeypatch, **config):
 
 def test_startup_refuses_invalid_current_key_id(
         tmp_path, monkeypatch):
-    for bad in ("has space", "has.dot", "", "x" * 33,
+    for bad in ("has space", "has.dot", "x" * 33,
                 "slash/id"):
         with pytest.raises(RuntimeError) as caught:
             _start(tmp_path, monkeypatch,
@@ -101,8 +101,13 @@ def test_startup_accepts_valid_and_unset_previous(
     app = _start(tmp_path, monkeypatch,
                  DATAWATCH_SECRET_PREVIOUS_KEY_ID="bad id!")
     assert app is not None
-    # Defaults start clean.
+    # Defaults start clean, and blank labels mean unset
+    # (deploy templates often define variables empty).
     assert _start(tmp_path, monkeypatch) is not None
+    app = _start(tmp_path, monkeypatch,
+                 DATAWATCH_SECRET_KEY_ID="",
+                 DATAWATCH_SECRET_PREVIOUS_KEY_ID="  ")
+    assert app.config["SECRET_KEY_ID"] == "current"
 
 
 def test_three_part_token_sunset_both_sides():
@@ -124,12 +129,23 @@ def test_three_part_token_sunset_both_sides():
     assert store.valid_create_token(
         "secret", 7, token, epoch="e:1",
         now=sunset + timedelta(days=30)) == ""
+    # Rewrapping cannot dodge the sunset: the key-id
+    # signature domain differs, so a three-part token with
+    # an id appended never verifies, and stripping the id
+    # off a key-id token fails after the sunset too.
+    assert store.valid_create_token(
+        "secret", 7, token + ".current", epoch="e:1",
+        now=sunset - timedelta(seconds=1)) == ""
     # Key-id tokens are unaffected by the sunset.
     fresh = store.issue_create_token(
         "secret", 7, epoch="e:1", key_id="k2027")
     assert store.valid_create_token(
         "secret", 7, fresh, epoch="e:1", key_id="k2027",
         now=sunset + timedelta(days=30)) == fresh
+    stripped = fresh.rsplit(".", 1)[0]
+    assert store.valid_create_token(
+        "secret", 7, stripped, epoch="e:1",
+        now=sunset + timedelta(days=30)) == ""
 
 
 def _token(page):
@@ -168,7 +184,7 @@ def test_import_conflict_names_uploaded_file_escaped(env):
     body = retry.get_data(as_text=True)
     assert "weekly &lt;script&gt;alert(1) orders.json" in body
     assert "<script>alert(1) orders" not in body
-    assert "choose that file again" in body
+    assert "choose a file again" in body
 
 
 def test_import_parse_error_names_uploaded_file(env):
@@ -187,7 +203,7 @@ def test_import_parse_error_names_uploaded_file(env):
     assert resp.status_code == 400
     body = resp.get_data(as_text=True)
     assert "broken-contract.json" in body
-    assert "choose that file again" in body
+    assert "choose a file again" in body
     # A pasted import shows no filename line.
     resp = client.post(
         "/datasets/import-contract",
