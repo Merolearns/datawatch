@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: startup now judges a "
+            "recorded rotation-date correction instead "
+            "of refusing on the old environment date, "
+            "snoozing or correcting from the admin ops "
+            "page asks for the admin password again, "
+            "and a snooze cannot cover the final two "
+            "days before the fourteen-day cutoff.",
             "Operator safety: the daily previous-secret "
             "overdue alert can be snoozed from the admin "
             "ops page, an erroneously old rotation date "

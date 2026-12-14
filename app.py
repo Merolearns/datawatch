@@ -1652,7 +1652,18 @@ def _measurement_hooks(app):
                 '<label><input type="radio" name="days" '
                 'value="3"> 3 days</label> '
                 '<label><input type="radio" name="days" '
-                'value="7"> 7 days</label> '
+                'value="7"> 7 days</label></p>'
+                "<p>Snoozing cannot cover the final two "
+                "days before the fourteen-day cutoff "
+                "unless the override is on. With the "
+                "override on, the previous secret also "
+                "keeps verifying past fourteen days, so "
+                "snoozing then silences the last "
+                "escalation.</p>"
+                '<p><label>Confirm your password '
+                '<input type="password" name="password" '
+                'autocomplete="current-password" '
+                "required></label> "
                 '<button type="submit">Snooze alert'
                 "</button></p></form>"
                 '<form method="post" '
@@ -1676,7 +1687,11 @@ def _measurement_hooks(app):
                 "required></label> "
                 "<label>Reason "
                 '<input type="text" name="reason" '
-                'maxlength="200" required></label> '
+                'maxlength="200" required></label></p>'
+                '<p><label>Confirm your password '
+                '<input type="password" name="password" '
+                'autocomplete="current-password" '
+                "required></label> "
                 '<button type="submit">Save correction'
                 "</button></p></form>")
         response = Response(
@@ -1695,11 +1710,58 @@ def _measurement_hooks(app):
             abort(404)
         return user
 
+    # Step-up re-auth (track BV): snoozing the overdue
+    # alert and correcting the rotation date change how
+    # long a retired secret stays trusted, so both ask
+    # for the admin password again. Failures are rate
+    # limited per admin and audited.
+    ops_reauth_limiter = LoginRateLimiter()
+
+    def _ops_reauth(user, action):
+        key = hashlib.sha256(
+            ("ops-reauth:" + str(user["id"])).encode(
+                "utf-8")).digest()
+        if ops_reauth_limiter.is_locked(key):
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                "Too many failed password checks. Try "
+                "again in 15 minutes. Signing in is not "
+                "affected. If the rotation date itself "
+                "is wrong, fixing "
+                "DATAWATCH_SECRET_PREVIOUS_SINCE in the "
+                "environment and restarting works "
+                "without this page.</pre>"
+                '<p><a href="/admin/ops">Back to the '
+                "ops page</a></p>",
+                mimetype="text/html", status=429)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        if not auth.verify_password(
+                request.form.get("password", ""),
+                user["password_hash"]):
+            ops_reauth_limiter.record_failure(key)
+            store.audit_ops_reauth_failure(
+                app.config["DB_PATH"], user["id"], action)
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                "That password did not match, so nothing "
+                "was saved.</pre>"
+                '<p><a href="/admin/ops">Back to the '
+                "ops page</a></p>",
+                mimetype="text/html", status=403)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        ops_reauth_limiter.reset(key)
+        return None
+
     @app.route("/admin/ops/snooze", methods=["POST"])
     def ops_snooze():
         user = _ops_admin()
         if not app.config.get("SECRET_KEY_PREVIOUS"):
             abort(404)
+        refused = _ops_reauth(user, "snooze")
+        if refused is not None:
+            return refused
         try:
             days = int(request.form.get("days", ""))
         except ValueError:
@@ -1710,9 +1772,30 @@ def _measurement_hooks(app):
             app.config.get(
                 "SECRET_KEY_PREVIOUS_ID",
                 store.DEFAULT_PREVIOUS_KEY_ID),
-            days=days, actor_user_id=user["id"])
+            days=days, actor_user_id=user["id"],
+            since_text=app.config.get(
+                "SECRET_KEY_PREVIOUS_SINCE", ""),
+            override=app.config.get(
+                "SECRET_KEY_PREVIOUS_OVERRIDE", False),
+            override_until=app.config.get(
+                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL",
+                ""))
         if not until:
-            abort(400)
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                "That snooze was not saved. Either the "
+                "seven-day total snooze limit for this "
+                "secret is used up, or the snooze would "
+                "cover the final two days before the "
+                "fourteen-day cutoff, which needs the "
+                "override. Try a shorter snooze, or "
+                "remove the previous secret instead."
+                "</pre>"
+                '<p><a href="/admin/ops">Back to the '
+                "ops page</a></p>",
+                mimetype="text/html", status=400)
+            response.headers["Cache-Control"] = "no-store"
+            return response
         return redirect("/admin/ops")
 
     @app.route("/admin/ops/correct-since",
@@ -1721,6 +1804,9 @@ def _measurement_hooks(app):
         user = _ops_admin()
         if not app.config.get("SECRET_KEY_PREVIOUS"):
             abort(404)
+        refused = _ops_reauth(user, "correct_since")
+        if refused is not None:
+            return refused
         ok, error = store.correct_previous_secret_since(
             app.config["DB_PATH"],
             app.config["SECRET_KEY_PREVIOUS"],
@@ -1828,6 +1914,17 @@ def create_app(db_path=None):
     # Previous-secret retirement guard (track BO): warn
     # past the seven-day window, refuse past fourteen
     # without the explicit override.
+    corrected_since = ""
+    if app.config["SECRET_KEY_PREVIOUS"]:
+        # A recorded correction newer than the env date
+        # is what startup judges (track BV), so fixing
+        # the date on the ops page is enough to restart;
+        # the mismatch warning stays until the env
+        # variable matches.
+        corrected_since = \
+            store.corrected_previous_secret_since(
+                db_path,
+                app.config["SECRET_KEY_PREVIOUS"])
     guard_error, guard_warning = \
         store.previous_secret_guard(
             app.config["SECRET_KEY_PREVIOUS"],
@@ -1835,7 +1932,8 @@ def create_app(db_path=None):
             override=app.config[
                 "SECRET_KEY_PREVIOUS_OVERRIDE"],
             override_until=app.config[
-                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"])
+                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"],
+            corrected_since=corrected_since)
     if guard_error:
         raise RuntimeError(
             "Refusing to start: " + guard_error)
