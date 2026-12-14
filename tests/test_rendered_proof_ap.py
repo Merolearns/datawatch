@@ -115,13 +115,14 @@ def test_classify_flags_print_and_motion_gaps():
 def test_page_inventory_covers_public_and_auth_pages():
     pages = _harness().page_inventory(3, 9, "tok", "expired")
     names = [p["name"] for p in pages]
-    assert names == ["landing", "checker", "share", "dashboard",
+    assert names == ["landing", "login", "checker", "share",
+                     "dashboard",
                      "builder", "dataset", "run", "digest",
                      "not-found", "expired-share",
                      "empty-dashboard"]
     public = [p["name"] for p in pages
               if not p.get("auth") and not p.get("auth2")]
-    assert public == ["landing", "checker", "share",
+    assert public == ["landing", "login", "checker", "share",
                       "not-found", "expired-share"]
     assert [p["name"] for p in pages if p.get("pdf")] == ["share", "run"]
 

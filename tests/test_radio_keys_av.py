@@ -86,6 +86,7 @@ def _result(**overrides):
                  "focusChecked": True},
             ],
         }]},
+        "reverse": {"forward": [0, 1], "backward": [0]},
         "skip": {"href": "#main", "activeId": "main",
                  "hash": "#main"},
         "forced": {
