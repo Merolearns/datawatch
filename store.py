@@ -6563,6 +6563,38 @@ def latest_warning_groups(db_path, dataset_id, limit=50):
         group["acknowledged"] = bool(group["acknowledged"])
         group["run_id"] = latest["id"]
         groups.append(group)
+    # The violation flag is a run-time snapshot: a warning
+    # acknowledged after that run still offered an Acknowledge
+    # button, and resubmitting only earned an overlap error.
+    # Mark groups an active acknowledgement already covers.
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        dataset = conn.execute(
+            "SELECT current_contract_version_id FROM datasets"
+            " WHERE id = ?", (dataset_id,)).fetchone()
+        acks = conn.execute(
+            "SELECT * FROM warning_acknowledgements"
+            " WHERE dataset_id = ?", (dataset_id,)).fetchall()
+    version = (dataset["current_contract_version_id"]
+               if dataset else None)
+    active = [ack for ack in acks
+              if _ack_status(ack, version, now_iso) == "active"]
+    for group in groups:
+        if group["acknowledged"]:
+            continue
+        for ack in active:
+            if (ack["column_name"] or "") != (group["column"] or ""):
+                continue
+            if ack["rule"] != group["rule"]:
+                continue
+            if ack["value"] is not None and \
+                    ack["value"] != group["value"]:
+                continue
+            if ack["group_value"] is not None and \
+                    ack["group_value"] != group["group_value"]:
+                continue
+            group["acknowledged"] = True
+            break
     return latest["id"], groups, truncated
 
 

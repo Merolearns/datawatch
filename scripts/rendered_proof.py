@@ -1,4 +1,4 @@
-"""Rendered accessibility proof for DataWatch (AP-AW).
+"""Rendered accessibility proof for DataWatch (AP-AZ).
 
 Boots a scratch instance on loopback with a seeded database, drives
 a headless Chromium shell over the DevTools protocol (Node driver in
@@ -18,7 +18,12 @@ box in both engines. Track AW completes the core loop
 keyboard-only (sign in, template dataset, add-row column, save,
 file-picker upload, run result, share create and revoke, focus
 asserted after every step) and asserts accessibility-tree roles
-and names for primary controls on the core pages. A second
+and names for primary controls on the core pages. Track AZ
+walks the failure paths keyboard-only (wrong password,
+builder validation error with summary link to the field,
+failed check acknowledged, session expiry with draft
+restore), asserts Shift+Tab reverse traversal on builder
+and run, and bounds tab-stop counts per page. A second
 step renders the run and share pages through WeasyPrint (when its
 venv is present) and asserts the print identity block, margin-box
 furniture, and share expiry survive into extracted PDF text.
@@ -72,6 +77,7 @@ VIEWPORTS = [
 ]
 STATE_VIEWPORTS = ["desktop", "small"]
 CONTROL_MIN = 44.0
+RECOVERY = []  # [dataset_id, run_id], filled by main()
 INLINE_LINK_MIN = 24.0
 
 # Blind-spot allowlist (track AV): content the inventory and Tab
@@ -97,6 +103,18 @@ AX_DUPLICATE_ALLOWLIST = [
     #  "count": 3,
     #  "reason": "one per row; row context is the heading"},
 ]
+
+# Tab-stop bounds (track AZ): recorded full-Tab counts plus
+# headroom. A page that grows past its bound fails until a
+# person decides the extra stops are worth it and raises it.
+TAB_STOP_BOUNDS = {
+    "landing": 44, "checker": 42, "share": 8,
+    "dashboard": 32, "builder": 160, "dataset": 58,
+    "run": 22, "digest": 18, "not-found": 16,
+    "expired-share": 4, "empty-dashboard": 27,
+}
+# Pages where Shift+Tab reverse traversal is asserted.
+REVERSE_PAGES = ["builder", "run"]
 
 CONTRACT = {
     "name": "weekly-orders",
@@ -173,9 +191,38 @@ def seed(db_path, password):
     store.create_share_link(db_path, run_id, expired_token, past)
     store.create_user(db_path, "proof-empty",
                       auth.hash_password(password))
-    store.create_user(db_path, "proof-task",
-                      auth.hash_password(password))
-    return dataset_id, run_id, token, expired_token
+    task_user = store.create_user(db_path, "proof-task",
+                                  auth.hash_password(password))
+    # Recovery fixture (track AZ): a failed run with a
+    # warning-severity violation the keyboard script
+    # acknowledges from the dataset page.
+    recovery_id = store.create_dataset(
+        db_path, task_user, "Recovery orders", {
+            "name": "recovery-orders",
+            "columns": [
+                {"name": "order_id", "type": "integer",
+                 "required": True, "unique": True},
+                {"name": "status", "type": "string",
+                 "required": True, "severity": "warning",
+                 "allowed": ["pending", "paid"]},
+                {"name": "amount", "type": "number",
+                 "required": True, "min": 0},
+                # Negative control: a second warning group that
+                # must still offer Acknowledge after the first
+                # is acknowledged.
+                {"name": "region", "type": "string",
+                 "required": True, "severity": "warning",
+                 "allowed": ["north", "south"]},
+            ]})
+    recovery_dataset = store.get_dataset(db_path, recovery_id)
+    recovery_run, _ = monitor.execute_run(
+        db_path, recovery_dataset,
+        "order_id,status,amount,region\n"
+        "1,shipped,10,east\n"
+        "2,paid,-5,north\n",
+        "recovery-orders.csv")
+    return (dataset_id, run_id, token, expired_token,
+            recovery_id, recovery_run)
 
 
 def page_inventory(dataset_id, run_id, token, expired_token="x"):
@@ -450,6 +497,36 @@ def classify(result):
             defects.append(
                 f"{where}: and {len(unreached) - 10} more "
                 "tabbable elements Tab never reaches")
+    # Tab-stop bound (track AZ): full-Tab pages must stay
+    # within their recorded bound.
+    if result.get("fullTabs"):
+        bound = TAB_STOP_BOUNDS.get(result["page"])
+        if bound is None:
+            defects.append(
+                f"{where}: no tab-stop bound recorded for "
+                "this page; add one to TAB_STOP_BOUNDS")
+        elif len(tabs) > bound:
+            defects.append(
+                f"{where}: {len(tabs)} tab stops exceeds the "
+                f"recorded bound of {bound}; the page grew "
+                "harder to cross by keyboard")
+    # Shift+Tab reverse traversal (track AZ): builder and run
+    # must walk backwards through the same stops in reverse.
+    if result["page"] in REVERSE_PAGES and \
+            result.get("fullTabs"):
+        reverse = result.get("reverse")
+        if not reverse:
+            defects.append(
+                f"{where}: Shift+Tab reverse traversal did "
+                "not run")
+        else:
+            forward = reverse["forward"]
+            backward = reverse["backward"]
+            if backward != forward[-2::-1]:
+                defects.append(
+                    f"{where}: Shift+Tab sequence {backward} "
+                    f"does not reverse the forward stops "
+                    f"{forward}")
     # Blind spots (track AV): anything the inventory cannot see
     # must be allowlisted with a reason, never silently missed.
     for item in audit.get("blindSpots", []):
@@ -583,6 +660,35 @@ def task_defects(task):
         if name not in done:
             defects.append(
                 f"keyboard task: step {name} never ran")
+    return defects
+
+
+RECOVERY_STEPS = [
+    "wrong-password", "error-summary-link", "fix-password",
+    "open-failed-run", "focus-manage-acknowledgements",
+    "acknowledge-warning", "builder-duplicate-column",
+    "error-link-to-field", "fix-duplicate-column",
+    "draft-before-expiry", "session-expired", "relogin",
+    "restore-draft",
+]
+
+
+def recovery_defects(recovery):
+    """Judge the keyboard failure-recovery run (track AZ)."""
+    if not recovery or not recovery.get("steps"):
+        return ["keyboard recovery: did not run"]
+    defects = []
+    done = {}
+    for entry in recovery["steps"]:
+        done[entry["name"]] = entry
+        if not entry["ok"]:
+            defects.append(
+                f"keyboard recovery: step {entry['name']} "
+                f"failed: {entry.get('detail', '')}")
+    for name in RECOVERY_STEPS:
+        if name not in done:
+            defects.append(
+                f"keyboard recovery: step {name} never ran")
     return defects
 
 
@@ -751,6 +857,8 @@ def run_browser(browser, base, pages, out_dir, password):
             "username2": "proof-empty",
             "taskUsername": "proof-task",
             "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
+            "recoveryDatasetId": RECOVERY[0],
+            "recoveryRunId": RECOVERY[1],
             "axPages": AX_PAGES,
             "taskOnly": os.environ.get(
                 "DATAWATCH_RENDERED_TASK_ONLY") == "1",
@@ -849,7 +957,8 @@ def run_weasy(app, dataset_id, run_id, token, out_dir, password):
 
 
 def write_report(path, browser_name, results, defects, weasy,
-                 weasy_note, chromium_pdf=None, task=None):
+                 weasy_note, chromium_pdf=None, task=None,
+                 recovery=None):
     today = datetime.date.today().isoformat()
     lines = [
         "# Rendered accessibility checks (sampled)",
@@ -911,6 +1020,13 @@ def write_report(path, browser_name, results, defects, weasy,
         "- Accessibility tree: primary controls on landing,",
         "  builder, dataset, run, and share announce a role and",
         "  a page-unique name in Chromium's tree.",
+        "- Shift+Tab reverse traversal on builder and run must",
+        "  walk the forward stops in exact reverse, and every",
+        "  page stays within its recorded tab-stop bound.",
+        "- Keyboard failure recovery: wrong password, builder",
+        "  validation error (summary focused, link jumps to",
+        "  the field), failed check acknowledged, and session",
+        "  expiry with builder draft restore after re-login.",
         "- Keyboard-only task: sign in, create a dataset from a",
         "  vendor template, add a contract column with the",
         "  add-row button, save, upload through the file picker,",
@@ -972,11 +1088,23 @@ def write_report(path, browser_name, results, defects, weasy,
     lines += ["", "## Keyboard-only task completion", ""]
     if task and task.get("steps"):
         for entry in task["steps"]:
+            detail = (entry.get("detail") or "").replace(
+                " \u2014 ", ": ")
             lines.append(
                 f"- {entry['name']}: "
                 f"{'ok' if entry['ok'] else 'FAILED'}"
-                + (f" ({entry['detail']})"
-                   if entry.get("detail") else ""))
+                + (f" ({detail})" if detail else ""))
+    else:
+        lines.append("- not run")
+    lines += ["", "## Keyboard failure recovery", ""]
+    if recovery and recovery.get("steps"):
+        for entry in recovery["steps"]:
+            detail = (entry.get("detail") or "").replace(
+                " \u2014 ", ": ")
+            lines.append(
+                f"- {entry['name']}: "
+                f"{'ok' if entry['ok'] else 'FAILED'}"
+                + (f" ({detail})" if detail else ""))
     else:
         lines.append("- not run")
     lines += ["", "## Defects", ""]
@@ -1080,8 +1208,14 @@ def write_report(path, browser_name, results, defects, weasy,
         "  real reader (VoiceOver, NVDA, JAWS) are unproven.",
         "- Radio exercise focuses the group programmatically;",
         "  that Tab reaches the group's stop is proven by the",
-        "  traversal completeness check, and Shift+Tab exit and",
-        "  re-entry are not exercised.",
+        "  traversal completeness check. Shift+Tab reverse",
+        "  traversal is asserted on builder and run from a",
+        "  programmatically focused stop; exit past the first",
+        "  stop into browser chrome is not exercised.",
+        "- Session expiry is simulated by clearing cookies,",
+        "  not by waiting out a real session lifetime, and",
+        "  the recovery scripts are still an emulated browser,",
+        "  not a screen-reader session.",
         "",
     ]
     with open(path, "w") as handle:
@@ -1123,7 +1257,9 @@ def main():
         os.remove(db_path)
     app = create_app(db_path=db_path)
     password = secrets.token_urlsafe(24)
-    dataset_id, run_id, token, expired = seed(db_path, password)
+    (dataset_id, run_id, token, expired,
+     recovery_id, recovery_run) = seed(db_path, password)
+    RECOVERY.extend([recovery_id, recovery_run])
     server = make_server("127.0.0.1", 0, app, threaded=True)
     base = f"http://127.0.0.1:{server.server_port}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1139,6 +1275,7 @@ def main():
     for result in results:
         defects.extend(classify(result))
     defects.extend(task_defects(payload.get("task")))
+    defects.extend(recovery_defects(payload.get("recovery")))
     chromium_pdf, pdf_defects = check_chromium_pdfs(out_dir, token)
     defects.extend(pdf_defects)
 
@@ -1174,13 +1311,15 @@ def main():
     os.makedirs(os.path.dirname(args.report), exist_ok=True)
     write_report(args.report, payload["browser"], results, defects,
                  weasy, weasy_note, chromium_pdf,
-                 task=payload.get("task"))
+                 task=payload.get("task"),
+                 recovery=payload.get("recovery"))
     summary = {
         "browser": payload["browser"],
         "pages": len(results),
         "defects": defects,
         "chromium_pdf": chromium_pdf,
         "task": payload.get("task"),
+        "recovery": payload.get("recovery"),
         "weasy": weasy,
         "out_dir": out_dir,
         "report": args.report,

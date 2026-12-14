@@ -1876,6 +1876,7 @@ def create_app(db_path=None):
                 return render_template(
                     "auth.html",
                     mode="login",
+                    username=username,
                     error="Too many failed login attempts. Try again later.",
                 ), 429
             user = store.get_user(db_path, username)
@@ -1909,7 +1910,11 @@ def create_app(db_path=None):
                 return redirect(
                     pending or _safe_next(request.args.get("next"))
                     or url_for("dashboard"))
-        return render_template("auth.html", mode="login", error=error)
+        return render_template(
+            "auth.html", mode="login", error=error,
+            username=(store.normalize_identity(
+                request.form.get("username", ""))
+                if request.method == "POST" else ""))
 
     @app.post("/logout")
     def logout():
@@ -1947,6 +1952,43 @@ def create_app(db_path=None):
             "columns": len(ex["columns"]),
         }
 
+    def _builder_error_target(error, prefill):
+        """Field id an error-summary link should jump to.
+
+        Keyboard users land on the summary after a failed save;
+        the link must take them to the field that needs fixing,
+        not leave them tabbing through the whole builder.
+        """
+        if not error:
+            return None
+        names = [str(col.get("name") or "")
+                 for col in (prefill or [])]
+        match = re.search(r"Column '([^']+)' is listed twice",
+                          error)
+        if match:
+            hits = [i for i, name in enumerate(names)
+                    if name == match.group(1)]
+            if len(hits) > 1:
+                return f"col-name-{hits[1] + 1}"
+            if hits:
+                return f"col-name-{hits[0] + 1}"
+        match = re.match(r"([^:]{1,80}): ", error)
+        if match and match.group(1) in names:
+            return f"col-name-{names.index(match.group(1)) + 1}"
+        if "at least one column" in error:
+            return "add-col"
+        if "template" in error.lower():
+            return "template_pick"
+        if "example" in error.lower():
+            return "example_pick"
+        if "Upload one" in error or "inferred a lot" in error:
+            return "inference_file"
+        if "name" in error.lower():
+            return "dataset_name"
+        # Unmapped errors get no field link: a confident link
+        # to the wrong field is worse than none.
+        return None
+
     def _render_dataset_new(
         error=None,
         prefill=None,
@@ -1964,10 +2006,12 @@ def create_app(db_path=None):
     ):
         if template_variant not in checker.TEMPLATE_VARIANTS:
             template_variant = "full"
+        columns = prefill or ORDERS_CONTRACT["columns"]
         return render_template(
             "dataset_new.html",
             error=error,
-            prefill=prefill or ORDERS_CONTRACT["columns"],
+            error_target=_builder_error_target(error, columns),
+            prefill=columns,
             prefill_rules=_rule_rows(prefill_rules),
             prefill_lists=_list_rows(prefill_lists),
             dataset_name=dataset_name,

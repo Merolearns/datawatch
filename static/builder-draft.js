@@ -148,7 +148,8 @@
   text.textContent = "An unsaved builder draft" +
     (name ? " for \"" + name + "\"" : "") + " was saved on this " +
     "computer" + when + ", when you left or your session " +
-    "expired. Restoring replaces what the form shows now. On a " +
+    "expired. Restoring replaces what the form shows now with " +
+    "your typed entries; an uploaded file is not restored. On a " +
     "shared computer, discard it instead: anyone using this " +
     "browser could restore it. Drafts delete themselves after " +
     "48 hours.";
@@ -160,16 +161,27 @@
   discardBtn.type = "button";
   discardBtn.className = "btn";
   discardBtn.textContent = "Discard draft";
+  function focusFormStart() {
+    // Removing the banner would drop keyboard focus to the top
+    // of the page; land in the form instead.
+    var target = document.getElementById("dataset_name") ||
+      form.querySelector("input[name], select[name], textarea[name]");
+    if (target) {
+      target.focus();
+    }
+  }
   restoreBtn.addEventListener("click", function () {
     restore(draft.fields);
     banner.remove();
     queueSave();
+    focusFormStart();
   });
   discardBtn.addEventListener("click", function () {
     try {
       window.localStorage.removeItem(KEY);
     } catch (err) { /* ignore */ }
     banner.remove();
+    focusFormStart();
   });
   banner.appendChild(text);
   banner.appendChild(restoreBtn);

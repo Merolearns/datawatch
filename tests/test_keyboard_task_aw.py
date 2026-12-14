@@ -115,6 +115,7 @@ def _result(module, **overrides):
         "print": {"navDisplay": "none",
                   "identityDisplay": "block", "qrWidth": None},
         "radio": None,
+        "reverse": {"forward": [0], "backward": []},
         "qrDecode": None,
     }
     result.update(overrides)

@@ -57,6 +57,13 @@ plus WeasyPrint for print-to-PDF text proof.
 - Accessibility tree: primary controls on landing,
   builder, dataset, run, and share announce a role and
   a page-unique name in Chromium's tree.
+- Shift+Tab reverse traversal on builder and run must
+  walk the forward stops in exact reverse, and every
+  page stays within its recorded tab-stop bound.
+- Keyboard failure recovery: wrong password, builder
+  validation error (summary focused, link jumps to
+  the field), failed check acknowledged, and session
+  expiry with builder draft restore after re-login.
 - Keyboard-only task: sign in, create a dataset from a
   vendor template, add a contract column with the
   add-row button, save, upload through the file picker,
@@ -74,55 +81,55 @@ states at desktop and 320px. Zero defects below means
 zero defects found by these checks in the combinations
 run, not a claim that the pages are defect-free.
 
-- landing @desktop: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 1265/1280
-- landing @phone: PASS; 37 tab stops reaching 37/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 375/375
-- landing @small: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 320/320
-- landing @landscape: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 812/812
-- landing @zoom200: PASS; 25 tab stops reaching 25/37 tabbable elements (2 allowlisted), 37 interactive elements, scrollWidth 625/640
-- checker @desktop: PASS; 35 tab stops reaching 35/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 1265/1280
-- checker @phone: PASS; 35 tab stops reaching 35/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 375/375
-- checker @small: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 320/320
-- checker @landscape: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 812/812
-- checker @zoom200: PASS; 25 tab stops reaching 25/35 tabbable elements (2 allowlisted), 35 interactive elements, scrollWidth 625/640
+- landing @desktop: PASS; 38 tab stops reaching 38/38 tabbable elements (2 allowlisted), 38 interactive elements, scrollWidth 1265/1280
+- landing @phone: PASS; 38 tab stops reaching 38/38 tabbable elements (2 allowlisted), 38 interactive elements, scrollWidth 375/375
+- landing @small: PASS; 25 tab stops reaching 25/38 tabbable elements (2 allowlisted), 38 interactive elements, scrollWidth 320/320
+- landing @landscape: PASS; 25 tab stops reaching 25/38 tabbable elements (2 allowlisted), 38 interactive elements, scrollWidth 812/812
+- landing @zoom200: PASS; 25 tab stops reaching 25/38 tabbable elements (2 allowlisted), 38 interactive elements, scrollWidth 625/640
+- checker @desktop: PASS; 36 tab stops reaching 36/36 tabbable elements (2 allowlisted), 36 interactive elements, scrollWidth 1265/1280
+- checker @phone: PASS; 36 tab stops reaching 36/36 tabbable elements (2 allowlisted), 36 interactive elements, scrollWidth 375/375
+- checker @small: PASS; 25 tab stops reaching 25/36 tabbable elements (2 allowlisted), 36 interactive elements, scrollWidth 320/320
+- checker @landscape: PASS; 25 tab stops reaching 25/36 tabbable elements (2 allowlisted), 36 interactive elements, scrollWidth 812/812
+- checker @zoom200: PASS; 25 tab stops reaching 25/36 tabbable elements (2 allowlisted), 36 interactive elements, scrollWidth 625/640
 - share @desktop: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 1265/1280
   QR decode: payload matches printed share link (397px screenshot)
 - share @phone: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 375/375
 - share @small: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 320/320
 - share @landscape: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 812/812
 - share @zoom200: PASS; 5 tab stops reaching 5/5 tabbable elements (1 allowlisted), 5 interactive elements, scrollWidth 625/640
-- not-found @desktop: PASS; 12 tab stops reaching 12/12 tabbable elements (1 allowlisted), 12 interactive elements, scrollWidth 1280/1280
-- not-found @small: PASS; 12 tab stops reaching 12/12 tabbable elements (1 allowlisted), 12 interactive elements, scrollWidth 320/320
+- not-found @desktop: PASS; 13 tab stops reaching 13/13 tabbable elements (1 allowlisted), 13 interactive elements, scrollWidth 1280/1280
+- not-found @small: PASS; 13 tab stops reaching 13/13 tabbable elements (1 allowlisted), 13 interactive elements, scrollWidth 320/320
 - expired-share @desktop: PASS; 1 tab stops reaching 1/1 tabbable elements (1 allowlisted), 1 interactive elements, scrollWidth 1280/1280
 - expired-share @small: PASS; 1 tab stops reaching 1/1 tabbable elements (1 allowlisted), 1 interactive elements, scrollWidth 320/320
-- dashboard @desktop: PASS; 26 tab stops reaching 26/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 1265/1280
-- dashboard @phone: PASS; 26 tab stops reaching 26/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 375/375
-- dashboard @small: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 320/320
-- dashboard @landscape: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 812/812
-- dashboard @zoom200: PASS; 25 tab stops reaching 25/26 tabbable elements (3 allowlisted), 26 interactive elements, scrollWidth 625/640
-- builder @desktop: PASS; 141 tab stops reaching 141/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 1265/1280
-- builder @phone: PASS; 141 tab stops reaching 141/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 375/375
-- builder @small: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 320/320
-- builder @landscape: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 812/812
-- builder @zoom200: PASS; 25 tab stops reaching 25/141 tabbable elements (8 allowlisted), 141 interactive elements, scrollWidth 625/640
-- dataset @desktop: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 1265/1280
+- dashboard @desktop: PASS; 27 tab stops reaching 27/27 tabbable elements (3 allowlisted), 27 interactive elements, scrollWidth 1265/1280
+- dashboard @phone: PASS; 27 tab stops reaching 27/27 tabbable elements (3 allowlisted), 27 interactive elements, scrollWidth 375/375
+- dashboard @small: PASS; 25 tab stops reaching 25/27 tabbable elements (3 allowlisted), 27 interactive elements, scrollWidth 320/320
+- dashboard @landscape: PASS; 25 tab stops reaching 25/27 tabbable elements (3 allowlisted), 27 interactive elements, scrollWidth 812/812
+- dashboard @zoom200: PASS; 25 tab stops reaching 25/27 tabbable elements (3 allowlisted), 27 interactive elements, scrollWidth 625/640
+- builder @desktop: PASS; 142 tab stops reaching 142/142 tabbable elements (8 allowlisted), 142 interactive elements, scrollWidth 1265/1280
+- builder @phone: PASS; 142 tab stops reaching 142/142 tabbable elements (8 allowlisted), 142 interactive elements, scrollWidth 375/375
+- builder @small: PASS; 25 tab stops reaching 25/142 tabbable elements (8 allowlisted), 142 interactive elements, scrollWidth 320/320
+- builder @landscape: PASS; 25 tab stops reaching 25/142 tabbable elements (8 allowlisted), 142 interactive elements, scrollWidth 812/812
+- builder @zoom200: PASS; 25 tab stops reaching 25/142 tabbable elements (8 allowlisted), 142 interactive elements, scrollWidth 625/640
+- dataset @desktop: PASS; 51 tab stops reaching 51/51 tabbable elements (13 allowlisted), 53 interactive elements, scrollWidth 1265/1280
   radio retention_mode: 3 options arrow-key cycled with wrap, focus and checked together
-- dataset @phone: PASS; 50 tab stops reaching 50/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 375/375
+- dataset @phone: PASS; 51 tab stops reaching 51/51 tabbable elements (13 allowlisted), 53 interactive elements, scrollWidth 375/375
   radio retention_mode: 3 options arrow-key cycled with wrap, focus and checked together
-- dataset @small: PASS; 25 tab stops reaching 24/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 320/320
-- dataset @landscape: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 812/812
-- dataset @zoom200: PASS; 25 tab stops reaching 25/50 tabbable elements (13 allowlisted), 52 interactive elements, scrollWidth 625/640
-- run @desktop: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 1265/1280
-- run @phone: PASS; 18 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 375/375
-- run @small: PASS; 18 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 320/320
-- run @landscape: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 812/812
-- run @zoom200: PASS; 17 tab stops reaching 17/17 tabbable elements (4 allowlisted), 17 interactive elements, scrollWidth 625/640
-- digest @desktop: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 1280/1280
-- digest @phone: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 375/375
-- digest @small: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 320/320
-- digest @landscape: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 812/812
-- digest @zoom200: PASS; 14 tab stops reaching 14/14 tabbable elements (2 allowlisted), 14 interactive elements, scrollWidth 625/640
-- empty-dashboard @desktop: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 1265/1280
-- empty-dashboard @small: PASS; 22 tab stops reaching 22/22 tabbable elements (4 allowlisted), 22 interactive elements, scrollWidth 320/320
+- dataset @small: PASS; 25 tab stops reaching 24/51 tabbable elements (13 allowlisted), 53 interactive elements, scrollWidth 320/320
+- dataset @landscape: PASS; 25 tab stops reaching 25/51 tabbable elements (13 allowlisted), 53 interactive elements, scrollWidth 812/812
+- dataset @zoom200: PASS; 25 tab stops reaching 25/51 tabbable elements (13 allowlisted), 53 interactive elements, scrollWidth 625/640
+- run @desktop: PASS; 18 tab stops reaching 18/18 tabbable elements (5 allowlisted), 18 interactive elements, scrollWidth 1265/1280
+- run @phone: PASS; 19 tab stops reaching 18/18 tabbable elements (5 allowlisted), 18 interactive elements, scrollWidth 375/375
+- run @small: PASS; 19 tab stops reaching 18/18 tabbable elements (5 allowlisted), 18 interactive elements, scrollWidth 320/320
+- run @landscape: PASS; 18 tab stops reaching 18/18 tabbable elements (5 allowlisted), 18 interactive elements, scrollWidth 812/812
+- run @zoom200: PASS; 18 tab stops reaching 18/18 tabbable elements (5 allowlisted), 18 interactive elements, scrollWidth 625/640
+- digest @desktop: PASS; 15 tab stops reaching 15/15 tabbable elements (2 allowlisted), 15 interactive elements, scrollWidth 1280/1280
+- digest @phone: PASS; 15 tab stops reaching 15/15 tabbable elements (2 allowlisted), 15 interactive elements, scrollWidth 375/375
+- digest @small: PASS; 15 tab stops reaching 15/15 tabbable elements (2 allowlisted), 15 interactive elements, scrollWidth 320/320
+- digest @landscape: PASS; 15 tab stops reaching 15/15 tabbable elements (2 allowlisted), 15 interactive elements, scrollWidth 812/812
+- digest @zoom200: PASS; 15 tab stops reaching 15/15 tabbable elements (2 allowlisted), 15 interactive elements, scrollWidth 625/640
+- empty-dashboard @desktop: PASS; 23 tab stops reaching 23/23 tabbable elements (4 allowlisted), 23 interactive elements, scrollWidth 1265/1280
+- empty-dashboard @small: PASS; 23 tab stops reaching 23/23 tabbable elements (4 allowlisted), 23 interactive elements, scrollWidth 320/320
 
 ## Keyboard-only task completion
 
@@ -142,18 +149,34 @@ run, not a claim that the pages are defect-free.
 - template-draft: ok (1 column rows, draft heading true)
 - focus-dataset-name: ok (tabbed 19 stops)
 - focus-add-column: ok (tabbed 35 stops)
-- add-column: ok (2 rows, focus col_name in new row true, announced "Column 2 added. Name the new column.")
+- add-column: ok (2 rows, focus col_name in new row true, announced "Column 2 added; 2 columns total. Name the new column.")
 - name-new-column: ok (column name value proof_note)
 - focus-save: ok (tabbed 35 stops)
-- save-dataset: ok (landed on /datasets/2)
+- save-dataset: ok (landed on /datasets/3)
 - focus-file-input: ok (tabbed 18 stops)
 - pick-file: ok (picked keyboard-proof.csv)
 - focus-run-check: ok (tabbed 2 stops)
-- read-run-result: ok (landed on /runs/3, banner "100.0/100: Pass")
+- read-run-result: ok (landed on /runs/4, banner "100.0/100: Pass")
 - focus-create-share: ok (tabbed 11 stops)
-- create-share-link: ok (share URL shown once)
-- focus-revoke: ok (tabbed 13 stops)
-- revoke-share-link: ok (status Revoked true, revoke buttons left 0)
+- create-share-link: ok (share URL shown once, focus on new-share-url)
+- focus-revoke: ok (tabbed 3 stops)
+- revoke-share-link: ok (status Revoked true, revoke buttons left 0, focus on share-heading)
+
+## Keyboard failure recovery
+
+- wrong-password: ok (focus error-summary, username kept "proof-task")
+- error-summary-link: ok (tabbed 1 stops, focus on password)
+- fix-password: ok (landed on /)
+- open-failed-run: ok (banner "93.8/100: Fail")
+- focus-manage-acknowledgements: ok (tabbed 12 stops)
+- acknowledge-warning: ok (badge true, acknowledge buttons left 1, focus on warning-acknowledgements, path /datasets/2#warning-acknowledgements, error "")
+- builder-duplicate-column: ok (focus error-summary, link #col-name-6, summary "There is a problem Column 'order_id' is listed twice. Go to the field that needs")
+- error-link-to-field: ok (focus on col-name-6 value "order_id")
+- fix-duplicate-column: ok (landed on /datasets/4)
+- draft-before-expiry: ok (draft in localStorage true)
+- session-expired: ok (landed on /login?next=/datasets/new)
+- relogin: ok (landed on /datasets/new)
+- restore-draft: ok (dataset name "Recovery draft dataset", focus on dataset_name)
 
 ## Defects
 
@@ -189,8 +212,8 @@ None found by these checks in this run.
 
 ## Chromium print-to-PDF text
 
-- run: 3 page(s), 2311 extracted characters, verification code DW-FGBO-X34L, all expected strings present
-- share: 3 page(s), 1561 extracted characters, verification code DW-FGBO-X34L, all expected strings present
+- run: 3 page(s), 2311 extracted characters, verification code DW-JH7K-HBJU, all expected strings present
+- share: 3 page(s), 1561 extracted characters, verification code DW-JH7K-HBJU, all expected strings present
 
 ## Honest engine limits
 
@@ -235,5 +258,11 @@ None found by these checks in this run.
   real reader (VoiceOver, NVDA, JAWS) are unproven.
 - Radio exercise focuses the group programmatically;
   that Tab reaches the group's stop is proven by the
-  traversal completeness check, and Shift+Tab exit and
-  re-entry are not exercised.
+  traversal completeness check. Shift+Tab reverse
+  traversal is asserted on builder and run from a
+  programmatically focused stop; exit past the first
+  stop into browser chrome is not exercised.
+- Session expiry is simulated by clearing cookies,
+  not by waiting out a real session lifetime, and
+  the recovery scripts are still an emulated browser,
+  not a screen-reader session.

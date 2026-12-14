@@ -315,6 +315,16 @@ h2 {
   border-radius: 0.5rem;
 }
 
+.error-summary h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.error-summary:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .btn {
   display: inline-block;
   padding: 0.5rem 1rem;

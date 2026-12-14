@@ -2,6 +2,14 @@
 // stay byte-identical for identical requests (no per-response
 // nonce in the body).
 (function () {
+  // Error summary takes focus after a failed submit so
+  // keyboard and screen-reader users land on the problem,
+  // not the top of the page. The autofocus attribute alone
+  // does not fire on a section element.
+  var summary = document.getElementById("error-summary");
+  if (summary) {
+    summary.focus();
+  }
   // Busy feedback: the clicked submit button dims and shows a
   // progress cursor until the next page loads. Runs after
   // native validation, so invalid forms stay usable.

@@ -6,14 +6,18 @@
   <h1>{{ "Log in" if mode == "login" else "Sign up" }}</h1>
 
   {% if error %}
-    <p class="error" role="alert">{{ error }}</p>
+    <section class="error error-summary" id="error-summary" tabindex="-1" autofocus role="alert" aria-labelledby="error-summary-heading">
+      <h2 id="error-summary-heading">There is a problem</h2>
+      <p>{{ error }}</p>
+      <p><a href="#{{ 'password' if mode == 'login' else 'username' }}">Go to the field that needs fixing</a></p>
+    </section>
   {% endif %}
 
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <p>
       <label for="username">Username</label>
-      <input type="text" id="username" name="username" autocomplete="username" required>
+      <input type="text" id="username" name="username" autocomplete="username" value="{{ username or '' }}" required>
     </p>
     <p>
       <label for="password">Password</label>

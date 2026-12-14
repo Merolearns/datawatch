@@ -16,7 +16,11 @@
 {% endif %}
 
 {% if error %}
-<p class="error" role="alert">{{ error }}</p>
+<section class="error error-summary" id="error-summary" tabindex="-1" autofocus role="alert" aria-labelledby="error-summary-heading">
+  <h2 id="error-summary-heading">There is a problem</h2>
+  <p>{{ error }}</p>
+  {% if error_target %}<p><a href="#{{ error_target }}">Go to the field that needs fixing</a></p>{% endif %}
+</section>
 {% endif %}
 
 {% if dry_run %}
@@ -264,7 +268,7 @@
     <div class="col-row">
       <div class="field">
         <label>Name</label>
-        <input type="text" name="col_name" aria-label="Column {{ col_index }} name" value="{{ col.name or '' }}">
+        <input type="text" id="col-name-{{ col_index }}" name="col_name" aria-label="Column {{ col_index }} name" value="{{ col.name or '' }}">
       </div>
       <div class="field">
         <label>Type</label>
@@ -597,6 +601,10 @@ document.getElementById('add-col').addEventListener('click', function () {
     s.selectedIndex = (s.name === 'col_required' || s.name === 'col_unique') ? 1 : 0;
   });
   renumberRow(clone, 'Column', rows.length + 1);
+  // The cloned name field must not duplicate the id the error
+  // summary links to.
+  clone.querySelector('input[name="col_name"]').id =
+    'col-name-' + (rows.length + 1);
   last.after(clone);
   // Keyboard and screen-reader users land in the new row, not
   // back on the button wondering whether anything happened.

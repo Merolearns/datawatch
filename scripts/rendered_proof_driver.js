@@ -404,6 +404,45 @@ async function pressKey(sessionId, key, code, vk) {
   await sleep(15);
 }
 
+/* Shift+Tab (track AZ): real modifier key events, as a
+ * keyboard user sends them. */
+async function pressShiftTab(sessionId) {
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "Shift", code: "ShiftLeft",
+    windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16,
+    modifiers: 8,
+  }, sessionId);
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "Tab", code: "Tab",
+    windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9,
+    modifiers: 8,
+  }, sessionId);
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp", key: "Tab", code: "Tab",
+    windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9,
+    modifiers: 8,
+  }, sessionId);
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp", key: "Shift", code: "ShiftLeft",
+    windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16,
+  }, sessionId);
+  await sleep(15);
+}
+
+async function pressCtrlA(sessionId) {
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "a", code: "KeyA",
+    windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65,
+    modifiers: 2,
+  }, sessionId);
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp", key: "a", code: "KeyA",
+    windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65,
+    modifiers: 2,
+  }, sessionId);
+  await sleep(15);
+}
+
 async function radioExercise(sessionId) {
   const found = await evaluate(sessionId, RADIO_GROUPS_JS);
   const results = [];
@@ -739,6 +778,8 @@ async function keyboardTask(sessionId) {
       "tabbed " + hit.tabs + " stops");
     await pressKey(sessionId, "Enter", "Enter", 13);
     path = await waitPath(sessionId, "^/runs/\\d+$");
+    await waitFor(sessionId,
+      "!!document.querySelector('.score-banner')");
     const result = await evaluate(sessionId, `(() => {
       const banner = document.querySelector(".score-banner");
       return banner ? banner.textContent.trim()
@@ -797,6 +838,230 @@ async function keyboardTask(sessionId) {
   return { steps };
 }
 
+/* Keyboard failure recovery (track AZ). The messy paths a
+ * keyboard user actually hits: wrong password, a builder
+ * validation error, a failed check with a warning to
+ * acknowledge, and a session expiring mid-builder with the
+ * draft restored after re-login. Focus is asserted after
+ * every step, same as the happy-path task. */
+async function keyboardRecovery(sessionId) {
+  const steps = [];
+  const step = async (name, ok, detail) => {
+    steps.push({ name, ok: !!ok, detail: detail || "",
+                 focus: await focusInfo(sessionId) });
+    if (!ok) throw new Error(name + ": " + detail);
+  };
+  try {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 900, deviceScaleFactor: 1,
+      mobile: false,
+    }, sessionId);
+
+    // Wrong password: error summary takes focus, the
+    // username survives, and the summary link jumps to the
+    // password field.
+    await navigate(sessionId, config.base + "/login");
+    let hit = await tabUntil(sessionId, 'el.id === "username"');
+    await typeText(sessionId, config.taskUsername);
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    await typeText(sessionId, "wrong-password-proof");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.getElementById('error-summary')");
+    await sleep(150);
+    let state = await evaluate(sessionId, `(() => ({
+      focusId: document.activeElement
+        ? document.activeElement.id : "",
+      username: document.getElementById("username").value,
+      summary: document.getElementById("error-summary")
+        .textContent.replace(/\\s+/g, " ").trim(),
+    }))()`);
+    await step("wrong-password",
+      state.focusId === "error-summary" &&
+        state.username === config.taskUsername &&
+        state.summary.includes("Wrong username or password"),
+      "focus " + state.focusId + ", username kept " +
+        JSON.stringify(state.username));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.getAttribute("href") === "#password"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await sleep(150);
+    let focus = await focusInfo(sessionId);
+    await step("error-summary-link", hit.found &&
+      focus.id === "password",
+      "tabbed " + hit.tabs + " stops, focus on " +
+        (focus.id || focus.tag));
+    await typeText(sessionId, config.password);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    let path = await waitPath(sessionId, "^/$");
+    await step("fix-password", path === "/",
+      "landed on " + path);
+
+    // Failed check: read the failure, follow the manage
+    // link, acknowledge the warning by keyboard.
+    await navigate(sessionId,
+      config.base + "/runs/" + config.recoveryRunId);
+    const banner = await evaluate(sessionId, `(() => {
+      const el = document.querySelector(".score-banner");
+      return el ? el.textContent.trim()
+        .replace(/\\s+/g, " ") : "";
+    })()`);
+    await step("open-failed-run",
+      banner.includes("Fail") &&
+        banner.includes("/100"),
+      "banner " + JSON.stringify(banner.slice(0, 60)));
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.textContent.trim() === ' +
+      '"Manage warning acknowledgements"');
+    await step("focus-manage-acknowledgements", hit.found,
+      "tabbed " + hit.tabs + " stops");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId,
+      "^/datasets/" + config.recoveryDatasetId + "$");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Acknowledge"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "[...document.querySelectorAll('.badge')]" +
+      ".some((b) => b.textContent.trim() === 'acknowledged')");
+    await sleep(150);
+    state = await evaluate(sessionId, `(() => ({
+      focusId: document.activeElement
+        ? document.activeElement.id : "",
+      badge: [...document.querySelectorAll(".badge")]
+        .some((b) => b.textContent.trim() === "acknowledged"),
+      ackButtons: [...document.querySelectorAll("button")]
+        .filter((b) => b.textContent.trim() === "Acknowledge")
+        .length,
+      error: (document.querySelector(".error") || {})
+        .textContent || "",
+      path: location.pathname + location.hash,
+    }))()`);
+    await step("acknowledge-warning",
+      path === "/datasets/" + config.recoveryDatasetId &&
+        hit.found && state.badge && state.ackButtons === 1 &&
+        state.focusId === "warning-acknowledgements",
+      "badge " + state.badge + ", acknowledge buttons left " +
+        state.ackButtons + ", focus on " + state.focusId +
+        ", path " + state.path + ", error " +
+        JSON.stringify(state.error.trim().slice(0, 120)));
+
+    // Builder validation error: duplicate column name.
+    await navigate(sessionId, config.base + "/datasets/new");
+    hit = await tabUntil(sessionId, 'el.id === "dataset_name"');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "Recovery builder");
+    hit = await tabUntil(sessionId, 'el.id === "add-col"');
+    await pressKey(sessionId, " ", "Space", 32);
+    await sleep(150);
+    await typeText(sessionId, "order_id");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.name === "action" && ' +
+      'el.value === "save"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.getElementById('error-summary')");
+    await sleep(150);
+    state = await evaluate(sessionId, `(() => {
+      const summary = document.getElementById("error-summary");
+      const link = summary.querySelector("a");
+      return {
+        focusId: document.activeElement
+          ? document.activeElement.id : "",
+        text: summary.textContent.replace(/\\s+/g, " ").trim(),
+        href: link ? link.getAttribute("href") : "",
+      };
+    })()`);
+    await step("builder-duplicate-column",
+      state.focusId === "error-summary" &&
+        state.text.includes("listed twice") &&
+        /^#col-name-\d+$/.test(state.href),
+      "focus " + state.focusId + ", link " + state.href +
+        ", summary " + JSON.stringify(state.text.slice(0, 80)));
+    const targetId = state.href.slice(1);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "A" && el.getAttribute("href") === ' +
+      JSON.stringify(state.href));
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await sleep(150);
+    focus = await focusInfo(sessionId);
+    await step("error-link-to-field", hit.found &&
+      focus.id === targetId && focus.value === "order_id",
+      "focus on " + focus.id + " value " +
+        JSON.stringify(focus.value));
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "recovery_note");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.name === "action" && ' +
+      'el.value === "save"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/\\d+$");
+    await step("fix-duplicate-column",
+      /^\/datasets\/\d+$/.test(path),
+      "landed on " + path);
+
+    // Session expiry mid-builder: draft survives, re-login
+    // returns to the builder, Restore puts the work back.
+    await navigate(sessionId, config.base + "/datasets/new");
+    hit = await tabUntil(sessionId, 'el.id === "dataset_name"');
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, "Recovery draft dataset");
+    await sleep(800);
+    const drafted = await evaluate(sessionId, `(() => {
+      const keys = Object.keys(localStorage)
+        .filter((k) => k.startsWith("datawatch-builder-draft:"));
+      return keys.some((k) =>
+        localStorage.getItem(k)
+          .includes("Recovery draft dataset"));
+    })()`);
+    await step("draft-before-expiry", drafted,
+      "draft in localStorage " + drafted);
+    await send("Network.enable", {}, sessionId);
+    await send("Network.clearBrowserCookies", {}, sessionId);
+    await navigate(sessionId, config.base + "/datasets/new");
+    path = await evaluate(sessionId, "location.pathname");
+    const search = await evaluate(sessionId, "location.search");
+    await step("session-expired",
+      path === "/login" &&
+        decodeURIComponent(search).includes("/datasets/new"),
+      "landed on " + path + search);
+    hit = await tabUntil(sessionId, 'el.id === "username"');
+    await typeText(sessionId, config.taskUsername);
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    await typeText(sessionId, config.password);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/datasets/new$");
+    await step("relogin", path === "/datasets/new",
+      "landed on " + path);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Restore draft"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await sleep(200);
+    state = await evaluate(sessionId, `(() => ({
+      name: document.getElementById("dataset_name").value,
+      focusId: document.activeElement
+        ? document.activeElement.id : "",
+    }))()`);
+    await step("restore-draft", hit.found &&
+      state.name === "Recovery draft dataset" &&
+      state.focusId === "dataset_name",
+      "dataset name " + JSON.stringify(state.name) +
+        ", focus on " + state.focusId);
+  } catch (err) {
+    steps.push({ name: "recovery-aborted", ok: false,
+                 detail: err.message, focus: null });
+  }
+  return { steps };
+}
+
 async function auditPage(sessionId, page, viewport) {
   const width = viewport.width;
   const mobile = !!viewport.mobile;
@@ -830,6 +1095,28 @@ async function auditPage(sessionId, page, viewport) {
   // follows it, so the changed checked option is discarded.
   const radio = viewport.fullTabs
     ? await radioExercise(sessionId) : null;
+  // Shift+Tab reverse traversal (track AZ) on builder and
+  // run: focus the twelfth forward stop, then walk backwards
+  // and record the sequence for the classifier.
+  let reverse = null;
+  if (viewport.fullTabs &&
+      (page.name === "builder" || page.name === "run")) {
+    const forward = tabs.map((t) => t.proofId)
+      .filter((id) => id !== null).slice(0, 12);
+    if (forward.length >= 6) {
+      await evaluate(sessionId,
+        "document.querySelector('[data-proof-id=\"" +
+        forward[forward.length - 1] + "\"]').focus(); true");
+      const backward = [];
+      for (let i = 0; i < forward.length - 1; i++) {
+        await pressShiftTab(sessionId);
+        const state = await evaluate(sessionId,
+          FOCUS_STATE_JS);
+        backward.push(state ? state.proofId : null);
+      }
+      reverse = { forward, backward };
+    }
+  }
   // Activate the skip link for real: it must move focus to main.
   const skip = await evaluate(sessionId, `(() => {
     const link = document.querySelector(".skip-link");
@@ -1016,7 +1303,7 @@ async function auditPage(sessionId, page, viewport) {
 
   return { page: page.name, width, viewport: viewport.label,
            fullTabs: !!viewport.fullTabs, detailsOpened,
-           audit, ax, tabs, radio, skip, forced,
+           audit, ax, tabs, radio, reverse, skip, forced,
            forcedTabs, motion, print, qrDecode, screenshot, pdf };
 }
 
@@ -1028,6 +1315,14 @@ async function main() {
   });
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data);
+    // The builder warns before leaving with unsaved work
+    // (beforeunload). A keyboard user confirms leaving; the
+    // harness accepts the dialog the same way, or navigation
+    // hangs forever in headless Chromium.
+    if (msg.method === "Page.javascriptDialogOpening") {
+      send("Page.handleJavaScriptDialog", { accept: true },
+        msg.sessionId).catch(() => {});
+    }
     if (msg.method && eventWaiters.has(msg.method)) {
       const waiters = eventWaiters.get(msg.method);
       eventWaiters.delete(msg.method);
@@ -1199,9 +1494,12 @@ async function main() {
   // so its dataset cannot pollute the audited pages.
   console.error("keyboard task");
   const task = axOnly ? null : await keyboardTask(sessionId);
+  console.error("keyboard recovery");
+  const recovery = axOnly ? null
+    : await keyboardRecovery(sessionId);
   const version = await send("Browser.getVersion", {});
   console.log(JSON.stringify(
-    { browser: version.product, results, task }));
+    { browser: version.product, results, task, recovery }));
   ws.close();
 }
 

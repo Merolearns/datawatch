@@ -77,6 +77,7 @@ def _result(**overrides):
                    "maxDurationMs": 0.01},
         "print": {"navDisplay": "none", "identityDisplay": "block",
                   "qrWidth": 132},
+        "reverse": {"forward": [0, 1], "backward": [0]},
     }
     result.update(overrides)
     return result
