@@ -1035,12 +1035,14 @@ def _discarded_drafts(conn, operator_user_id):
         " WHERE discarded_at IS NOT NULL AND discarded_at < ?",
         (cutoff,))
     drafts = [dict(r) for r in conn.execute(
-        "SELECT id, message_id, kind, body, final,"
-        " corrects_note_id, created_at, discarded_at"
-        " FROM support_drafts"
-        " WHERE operator_user_id=?"
-        " AND discarded_at IS NOT NULL"
-        " ORDER BY discarded_at DESC, id DESC",
+        "SELECT d.id, d.message_id, d.kind, d.body, d.final,"
+        " d.corrects_note_id, d.created_at, d.discarded_at,"
+        " m.subject AS subject"
+        " FROM support_drafts d"
+        " JOIN support_messages m ON m.id = d.message_id"
+        " WHERE d.operator_user_id=?"
+        " AND d.discarded_at IS NOT NULL"
+        " ORDER BY d.discarded_at DESC, d.id DESC",
         (operator_user_id,))]
     for d in drafts:
         _annotate_draft(d)
@@ -1274,7 +1276,9 @@ def admin_support():
         group = groups_by_key.get(key)
         if group is None:
             group = {"message_id": d["message_id"],
-                     "kind": d["kind"], "drafts": []}
+                     "kind": d["kind"],
+                     "subject": d.get("subject") or "",
+                     "drafts": []}
             groups_by_key[key] = group
             discarded_groups.append(group)
         group["drafts"].append(d)

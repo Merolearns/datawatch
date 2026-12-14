@@ -57,9 +57,41 @@
   // Draft restore/undo displacement guard (tracks BQ/BU):
   // send the text currently in the reply and note boxes so
   // the server can park both before the page reloads.
+  // Carry sync is scoped by conversation, not DOM
+  // section (track BW review): discarded-draft panels are
+  // separate sections from the conversation they belong
+  // to, and text must never cross between conversations.
+  function conversationSections(el) {
+    var host = el && el.closest
+      ? el.closest("[data-conversation]") : null;
+    if (!host) {
+      var section = el && el.closest
+        ? el.closest("section") : null;
+      return section ? [section] : [];
+    }
+    var id = host.getAttribute("data-conversation");
+    return Array.prototype.slice.call(
+      document.querySelectorAll(
+        '[data-conversation="' + id + '"]'));
+  }
+  function conversationCarries(el, kind) {
+    var found = [];
+    conversationSections(el).forEach(function (section) {
+      section.querySelectorAll(
+        '[data-current-body="' + kind + '"], ' +
+        '[data-other-body="' + kind + '"]'
+      ).forEach(function (carry) { found.push(carry); });
+    });
+    return found;
+  }
   function draftBox(section, kind) {
     if (!section) return null;
-    var boxes = section.querySelectorAll("textarea");
+    var boxes = [];
+    conversationSections(section).forEach(
+      function (part) {
+        part.querySelectorAll("textarea").forEach(
+          function (box) { boxes.push(box); });
+      });
     for (var i = 0; i < boxes.length; i++) {
       // Carry fields are textareas in this section too;
       // never treat one as the reply/note box.
@@ -88,9 +120,21 @@
     if (!box) return;
     var pastedWhileBoxHadText = false;
     var pastedValue = "";
+    var lastCarryValue = carry.value;
     carry.addEventListener("input", function () {
       pastedWhileBoxHadText = !!box.value.trim();
       pastedValue = carry.value;
+      // An intentional clear wins (track BW review):
+      // emptying one preserve field clears the same
+      // kind's fields across the conversation, so the
+      // submit-time sync cannot resurrect stale text.
+      if (!carry.value && lastCarryValue) {
+        conversationCarries(carry, kind).forEach(
+          function (other) {
+            if (other !== carry) other.value = "";
+          });
+      }
+      lastCarryValue = carry.value;
     });
     box.addEventListener("input", function () {
       // Only clear an unchanged paste: text the operator
@@ -127,9 +171,7 @@
         // still counts when a different form is submitted,
         // so the paste is not stranded in the wrong form.
         if (!carry.value.trim() && section) {
-          var others = section.querySelectorAll(
-            '[data-current-body="' + kind + '"], ' +
-            '[data-other-body="' + kind + '"]');
+          var others = conversationCarries(carry, kind);
           for (var i = 0; i < others.length; i++) {
             if (others[i] !== carry &&
                 others[i].value.trim()) {

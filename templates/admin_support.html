@@ -81,7 +81,7 @@ to see the latest order from the first page.</p>
   </details>
 {% endmacro %}
 {% for g in discarded_groups %}
-<section class="panel"{% if loop.first %} id="discarded-drafts"{% endif %}>
+<section class="panel" data-conversation="{{ g.message_id }}"{% if loop.first %} id="discarded-drafts"{% endif %}>
   {# One undo form per conversation and kind (track BW):
      a single preserve-text disclosure serves every
      discarded version in the group. #}
@@ -89,6 +89,8 @@ to see the latest order from the first page.</p>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ g.kind }}">
     {{ carry_field(g.kind) }}
+  <p class="muted">Discarded {{ g.kind }} versions for
+  the conversation &ldquo;{{ g.subject }}&rdquo;:</p>
   {% for d in g.drafts %}
   <p class="note">Discarded unsent
   {% if d.kind == "reply" %}reply version (would be sent to
@@ -102,13 +104,13 @@ to see the latest order from the first page.</p>
   open a while). After that the version
   is deleted for good: {{ d.preview }}</p>
   {{ draft_expand(d) }}
-    <p><button type="submit" class="btn" name="draft_id" value="{{ d.id }}" aria-label="Undo discard of {{ d.kind }} version #{{ d.id }} from {{ d.created_at[:16].replace('T', ' ') }} UTC">Undo discard</button></p>
+    <p><button type="submit" class="btn" name="draft_id" value="{{ d.id }}" aria-label="Undo discard of {{ d.kind }} version #{{ d.id }} from {{ d.created_at[:16].replace('T', ' ') }} UTC for conversation {{ g.subject }}: {{ d.preview[:60] }}">Undo discard</button></p>
   {% endfor %}
   </form>
 </section>
 {% endfor %}
 {% for d in orphan_drafts %}
-<section class="panel">
+<section class="panel" data-conversation="{{ d.message_id }}">
   <p class="note">Your unsent {{ d.kind }} for a conversation
   that is not on this page was kept. It stays saved only for
   you until you post or discard it:</p>
@@ -149,7 +151,7 @@ to see the latest order from the first page.</p>
 </section>
 {% endfor %}
 {% for m in messages %}
-<section class="panel">
+<section class="panel" data-conversation="{{ m.id }}">
   <h2>{{ m.subject }}</h2>
   <p class="muted">From {{ m.username }} on {{ m.created_at[:10] }}{% if m.handled_at %} - handled {{ m.handled_at[:10] }}{% endif %}{% if m.closed_at %} - closed {{ m.closed_at[:10] }}{% endif %}</p>
   <p>{{ m.body }}</p>
