@@ -1400,6 +1400,20 @@ def _measurement_hooks(app):
             + app.config.get("SECRET_KEY_ID",
                              store.DEFAULT_KEY_ID),
         ]
+        # In-flight password checks (track CE): count
+        # and oldest age only, never whose checks they
+        # are, so a hung check is visible without
+        # naming anyone.
+        inflight, oldest_age = store.ops_reauth_inflight(
+            app.config["DB_PATH"])
+        lines.append(
+            "Password checks in flight across all "
+            "admins: " + str(inflight)
+            + (f" (oldest active check "
+               f"{oldest_age} seconds; checks that "
+               "stop responding release their slot "
+               "within 30 seconds)"
+               if inflight else ""))
         if app.config.get("SECRET_KEY_PREVIOUS"):
             env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")
@@ -1848,14 +1862,67 @@ def _measurement_hooks(app):
             response.headers["Retry-After"] = "900"
             return response
         # Reserve an attempt slot before verification
-        # (track BY review): the reservation counts
-        # toward every cap while the password check
-        # runs, so parallel guesses cannot burst past
-        # the limits before failures are recorded.
+        # (track BY review): the reservation holds an
+        # in-flight slot while the password check runs
+        # (track CE), so parallel guesses cannot burst
+        # past the in-flight caps before failures are
+        # recorded, and hung checks never become a
+        # failure lockout.
         reserved = store.record_ops_reauth_failure(
             db_path, user["id"], ip_key=ip_key,
             reserve=True)
         if reserved is None:
+            # Separate a busy refusal from a lockout
+            # (track CE): if no failure cap is hit, the
+            # in-flight slots are full of checks still
+            # running or hung, and waiting half a
+            # minute is the whole remedy.
+            spray_scope, _unlock = \
+                store.ops_reauth_spray_locked(
+                    db_path, ip_key)
+            if not spray_scope and not \
+                    store.ops_reauth_locked(
+                        db_path, user["id"]):
+                store.audit_ops_reauth_inflight_refusal(
+                    db_path, user["id"], action)
+                scope = store.ops_reauth_inflight_scope(
+                    db_path, user["id"], ip_key)
+                where = {
+                    "admin": "for your account",
+                    "ip": "from this network address",
+                    "global": "across all admin "
+                              "accounts",
+                }.get(scope, "")
+                retry_at = (
+                    datetime.datetime.now(
+                        datetime.timezone.utc)
+                    + datetime.timedelta(seconds=30)
+                ).strftime("%H:%M:%S UTC")
+                response = Response(
+                    "<!doctype html><title>Ops</title>"
+                    "<pre>Too many password checks are "
+                    "already in flight"
+                    + (f" {where}" if where else "")
+                    + ". This is not a lockout and does "
+                    "not count toward your "
+                    "password-failure limit: checks that "
+                    "stop responding release their slot "
+                    "within 30 seconds. Try again after "
+                    + retry_at
+                    + "; retrying sooner does not extend "
+                    "the wait. Your entries below are "
+                    "kept; only the password needs "
+                    "typing again. Your session and "
+                    "signing in are not affected."
+                    "</pre>"
+                    + _ops_retry_form(action)
+                    + '<p><a href="/admin/ops">Back to '
+                    "the ops page</a></p>",
+                    mimetype="text/html", status=429)
+                response.headers["Cache-Control"] = \
+                    "no-store"
+                response.headers["Retry-After"] = "30"
+                return response
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
                 "Too many failed or interrupted password "
@@ -1883,7 +1950,7 @@ def _measurement_hooks(app):
         heartbeat_stop = threading.Event()
 
         def _heartbeat():
-            while not heartbeat_stop.wait(20):
+            while not heartbeat_stop.wait(10):
                 try:
                     extended = \
                         store.heartbeat_ops_reauth_reservation(
@@ -1908,8 +1975,8 @@ def _measurement_hooks(app):
         if not password_ok:
             # The reserved slot becomes a recorded
             # failure for the full window (track CA);
-            # unconfirmed reservations expire in a
-            # minute, so a crash mid-check is cheap.
+            # unconfirmed reservations expire in half
+            # a minute, so a crash mid-check is cheap.
             store.confirm_ops_reauth_failure(
                 db_path, reserved, user_id=user["id"],
                 ip_key=ip_key)
@@ -2253,6 +2320,12 @@ def create_app(db_path=None):
             session.pop("new_share_url")
         if not app.config.get("_DB_READY"):
             store.init_db(db_path)
+            # Deploy grace (track CE): password-check
+            # reservations left by the previous process
+            # settle free once instead of consuming the
+            # interrupted-check allowance.
+            store.settle_interrupted_reservations(
+                db_path)
             app.config["_DB_READY"] = True
 
     # Drop the login if the account is gone or its password changed since

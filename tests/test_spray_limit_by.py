@@ -169,23 +169,30 @@ def test_deleted_admin_rows_purged(tmp_path):
 
 def test_reservation_counts_before_verification(tmp_path):
     db = str(tmp_path / "test.db")
-    # Reserved attempts count toward the global cap
-    # while verification would still be running, so a
-    # parallel burst cannot guess past it.
+    # Reserved attempts fill the separate in-flight cap
+    # while verification would still be running (track
+    # CE), so a parallel burst cannot guess past it,
+    # but they never count toward the failure caps.
     reserved = []
-    for index in range(store.OPS_REAUTH_GLOBAL_LIMIT):
+    for index in range(
+            store.OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT):
         row_id = store.record_ops_reauth_failure(
-            db, 200 + index % 10, now=NOW,
+            db, 200 + index // 2, now=NOW,
             ip_key=_ip_key(f"198.51.100.{index}"),
             reserve=True)
         assert row_id is not None
         reserved.append(row_id)
     assert store.record_ops_reauth_failure(
         db, 999, now=NOW,
-        ip_key=_ip_key("198.51.100.250")) is None
+        ip_key=_ip_key("198.51.100.250"),
+        reserve=True) is None
+    scope, _unlock = store.ops_reauth_spray_locked(
+        db, _ip_key("198.51.100.250"), now=NOW)
+    assert scope == ""
     # Releasing one reservation (a successful check)
-    # frees exactly one slot.
+    # frees exactly one in-flight slot.
     store.release_ops_reauth_attempt(db, reserved[0])
     assert store.record_ops_reauth_failure(
         db, 999, now=NOW,
-        ip_key=_ip_key("198.51.100.250")) is not None
+        ip_key=_ip_key("198.51.100.250"),
+        reserve=True) is not None

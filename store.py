@@ -1452,7 +1452,22 @@ OPS_REAUTH_LIMIT = 5
 OPS_REAUTH_IP_LIMIT = 15
 OPS_REAUTH_GLOBAL_LIMIT = 30
 OPS_REAUTH_WINDOW_SECONDS = 900
-OPS_REAUTH_RESERVATION_LEASE_SECONDS = 60
+# Track CE: an unheartbeated reservation (hung or
+# crashed check) frees its slot after thirty seconds;
+# a live check heartbeats well inside that, so the
+# shorter lease only bites checks nobody is running.
+OPS_REAUTH_RESERVATION_LEASE_SECONDS = 30
+# Track CE: in-flight reservations cap separately from
+# the failure caps above. Hung reservations can fill
+# the in-flight slots and make new checks wait half a
+# minute, but they never trigger a fifteen-minute
+# failure lockout for anyone: only confirmed failures
+# (and converted cycle expiries, admin scope only)
+# count toward the failure caps. The in-flight caps
+# are the parallel-guess bound while checks run.
+OPS_REAUTH_INFLIGHT_ADMIN_LIMIT = 2
+OPS_REAUTH_INFLIGHT_IP_LIMIT = 5
+OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT = 12
 # Track CC: the first few expired reservations inside
 # the window are free (a crash mid-check stays cheap);
 # each expiry past that counts as a failure toward the
@@ -1537,7 +1552,7 @@ def ops_reauth_locked(db_path, user_id, now=None):
         row = conn.execute(
             "SELECT COUNT(*) FROM ops_reauth_failures "
             "WHERE user_id = ? AND admin_cleared = 0 "
-            "AND reserved != 2",
+            "AND reserved = 0",
             (user_id,)).fetchone()
     return bool(row and row[0] >= OPS_REAUTH_LIMIT)
 
@@ -1556,7 +1571,7 @@ def ops_reauth_failures_in_window(db_path, user_id,
         rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
             "WHERE user_id = ? AND admin_cleared = 0 "
-            "AND reserved != 2 "
+            "AND reserved = 0 "
             "ORDER BY failed_at",
             (user_id,)).fetchall()
     unlock = ""
@@ -1583,11 +1598,12 @@ def ops_reauth_spray_locked(db_path, ip_key, now=None):
         ip_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
             "WHERE ip_key = ? AND admin_only = 0 "
+            "AND reserved = 0 "
             "ORDER BY failed_at",
             (ip_key or "",)).fetchall() if ip_key else []
         all_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE admin_only = 0 "
+            "WHERE admin_only = 0 AND reserved = 0 "
             "ORDER BY failed_at").fetchall()
     for scope, rows, limit in (
             ("ip", ip_rows, OPS_REAUTH_IP_LIMIT),
@@ -1606,11 +1622,14 @@ def record_ops_reauth_failure(db_path, user_id,
                               reserve=False):
     """Record one failed step-up check (track BX), or
     reserve an attempt slot before verification when
-    reserve is set (tracks BY, CA). Reserved rows count
-    toward every cap for a sixty-second lease, then
-    expire unless confirmed as a failure. Failures past
-    any limit are not recorded, so retrying while
-    locked never extends the wait."""
+    reserve is set (tracks BY, CA). Reservations count
+    toward the separate in-flight caps (track CE) for
+    a thirty-second lease, extended by heartbeat while
+    verification runs, then expire unless confirmed as
+    a failure; they never count toward the failure
+    caps, so hung checks cannot lock anyone out.
+    Failures past any failure limit are not recorded,
+    so retrying while locked never extends the wait."""
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
@@ -1622,17 +1641,36 @@ def record_ops_reauth_failure(db_path, user_id,
         counts = conn.execute(
             "SELECT "
             "SUM(user_id = ? AND admin_cleared = 0 "
-            "AND reserved != 2), "
-            "SUM(ip_key = ? AND admin_only = 0), "
-            "SUM(admin_only = 0) "
+            "AND reserved = 0), "
+            "SUM(ip_key = ? AND admin_only = 0 "
+            "AND reserved = 0), "
+            "SUM(admin_only = 0 AND reserved = 0), "
+            "SUM(user_id = ? AND reserved = 1), "
+            "SUM(ip_key = ? AND reserved = 1), "
+            "SUM(reserved = 1) "
             "FROM ops_reauth_failures",
-            (user_id, ip_key or "")).fetchone()
-        user_count, ip_count, total = (
-            counts[0] or 0, counts[1] or 0, counts[2] or 0)
-        if (user_count < OPS_REAUTH_LIMIT
-                and (not ip_key
-                     or ip_count < OPS_REAUTH_IP_LIMIT)
-                and total < OPS_REAUTH_GLOBAL_LIMIT):
+            (user_id, ip_key or "",
+             user_id, ip_key or "")).fetchone()
+        (user_count, ip_count, total, user_inflight,
+         ip_inflight, total_inflight) = (
+            counts[0] or 0, counts[1] or 0,
+            counts[2] or 0, counts[3] or 0,
+            counts[4] or 0, counts[5] or 0)
+        failures_ok = (
+            user_count < OPS_REAUTH_LIMIT
+            and (not ip_key
+                 or ip_count < OPS_REAUTH_IP_LIMIT)
+            and total < OPS_REAUTH_GLOBAL_LIMIT)
+        inflight_ok = (
+            user_inflight
+            < OPS_REAUTH_INFLIGHT_ADMIN_LIMIT
+            and (not ip_key
+                 or ip_inflight
+                 < OPS_REAUTH_INFLIGHT_IP_LIMIT)
+            and total_inflight
+            < OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT)
+        if failures_ok and (inflight_ok
+                            or not reserve):
             cursor = conn.execute(
                 "INSERT INTO ops_reauth_failures "
                 "(user_id, failed_at, ip_key, reserved, "
@@ -1677,9 +1715,10 @@ def heartbeat_ops_reauth_reservation(db_path, row_id,
 
 def release_ops_reauth_attempt(db_path, row_id):
     """Drop a reserved attempt row after a successful
-    check (track BY review): the reservation counts
-    toward every cap while verification runs, so a
-    parallel burst cannot guess past the caps."""
+    check (track BY review): the reservation holds an
+    in-flight slot while verification runs (track CE),
+    so a parallel burst cannot guess past the
+    in-flight caps."""
     if not row_id:
         return
     with _connect(db_path) as conn:
@@ -1733,6 +1772,84 @@ def purge_ops_reauth_failures(db_path, now=None):
         _ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
         return _purge_ops_reauth_rows(conn, stamp)
+
+
+def settle_interrupted_reservations(db_path, now=None):
+    """Settle reservations left by a previous process
+    (track CE): a deploy or restart mid-check is not
+    the admin cycling slots, so reservations that
+    predate this process settle free once, consuming
+    none of the cycle allowance and converting to no
+    failure. The app runs this on its first request;
+    settled rows are marked so a later restart does
+    not settle them again. A check that somehow still
+    confirms afterwards records its failure as usual.
+    Returns how many settled."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(
+            "UPDATE ops_reauth_failures "
+            "SET reserved = 2, cycle = 0, "
+            "admin_only = 1, "
+            "failed_at = CASE WHEN reserved_since > 0 "
+            "THEN reserved_since + ? ELSE ? END "
+            "WHERE reserved = 1",
+            (OPS_REAUTH_RESERVATION_LEASE_SECONDS, stamp))
+        return cursor.rowcount
+
+
+def ops_reauth_inflight(db_path, now=None):
+    """Live in-flight password checks and the oldest
+    one's age in seconds (track CE), for the ops
+    page. Count and age only, never whose checks they
+    are. Expired reservations settle first, so a hung
+    check stops showing once its lease runs out."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        _purge_ops_reauth_rows(conn, stamp)
+        row = conn.execute(
+            "SELECT COUNT(*), "
+            "MIN(CASE WHEN reserved_since > 0 "
+            "THEN reserved_since ELSE failed_at END) "
+            "FROM ops_reauth_failures "
+            "WHERE reserved = 1").fetchone()
+    count = row[0] or 0
+    if not count or row[1] is None:
+        return 0, None
+    return count, max(0, int(stamp - row[1]))
+
+
+def ops_reauth_inflight_scope(db_path, user_id,
+                              ip_key="", now=None):
+    """Which in-flight cap is full (track CE review):
+    "admin", "ip", "global", or "" when none is, so
+    the busy refusal can name the scope instead of
+    leaving the operator to guess."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        _purge_ops_reauth_rows(conn, stamp)
+        counts = conn.execute(
+            "SELECT "
+            "SUM(user_id = ? AND reserved = 1), "
+            "SUM(ip_key = ? AND reserved = 1), "
+            "SUM(reserved = 1) "
+            "FROM ops_reauth_failures",
+            (user_id, ip_key or "")).fetchone()
+    if (counts[0] or 0) >= OPS_REAUTH_INFLIGHT_ADMIN_LIMIT:
+        return "admin"
+    if ip_key and (counts[1] or 0) >= \
+            OPS_REAUTH_INFLIGHT_IP_LIMIT:
+        return "ip"
+    if (counts[2] or 0) >= \
+            OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT:
+        return "global"
+    return ""
 
 
 def reset_ops_reauth_failures(db_path, user_id,
@@ -1807,6 +1924,29 @@ def audit_ops_reauth_spray_lock(db_path, actor_user_id,
             "Admin ops step-up locked by spray limit",
             actor_user_id=actor_user_id, action=action,
             scope=scope)
+
+
+def audit_ops_reauth_inflight_refusal(db_path,
+                                      actor_user_id,
+                                      action):
+    """Audit an in-flight saturation refusal (track
+    CE). Action name only, never the address or
+    password; one audit per window so cheap refusals
+    cannot flood the log."""
+    with _connect(db_path) as conn:
+        _ensure_audit_table(conn)
+        recent = conn.execute(
+            "SELECT 1 FROM audit_log WHERE event_type = "
+            "'previous_secret_ops_reauth_inflight_refused' "
+            "AND created_at >= datetime('now', "
+            "'-15 minutes') LIMIT 1").fetchone()
+        if recent:
+            return
+        _audit(
+            conn,
+            "previous_secret_ops_reauth_inflight_refused",
+            "Admin ops step-up refused, checks in flight",
+            actor_user_id=actor_user_id, action=action)
 
 
 def recent_overdue_previous_secrets(db_path, now=None,

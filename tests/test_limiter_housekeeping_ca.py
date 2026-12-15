@@ -1,7 +1,7 @@
 """Track CA: limiter housekeeping.
 
 Expired re-auth failure rows are purged on schedule,
-reserved attempt slots expire after a sixty-second
+reserved attempt slots expire after a short
 lease unless confirmed as failures, and a successful
 check clears only the admin scope while address and
 global spray history stays counted.
@@ -61,28 +61,40 @@ def test_scheduler_purge_deletes_expired_rows(tmp_path):
 def test_reservation_lease_boundary(tmp_path):
     db = str(tmp_path / "test.db")
     key = _ip_key("203.0.113.9")
-    # Fill the address cap with reservations: they count
-    # while the lease runs, so a parallel burst cannot
-    # guess past the cap.
-    for user_id in range(20, 20 + store.OPS_REAUTH_IP_LIMIT):
+    # Fill the address in-flight cap with reservations
+    # (track CE): they hold slots while the lease
+    # runs, so a parallel burst cannot guess past the
+    # in-flight cap, but they never spray-lock the
+    # address the way confirmed failures do.
+    for user_id in range(
+            20, 20 + store.OPS_REAUTH_INFLIGHT_IP_LIMIT):
         assert store.record_ops_reauth_failure(
             db, user_id, now=NOW, ip_key=key,
             reserve=True) is not None
+    assert store.record_ops_reauth_failure(
+        db, 99, now=NOW, ip_key=key,
+        reserve=True) is None
     scope, _unlock = store.ops_reauth_spray_locked(
-        db, key, now=NOW + timedelta(seconds=59))
-    assert scope == "ip"
+        db, key, now=NOW + timedelta(seconds=29))
+    assert scope == ""
+    count, _age = store.ops_reauth_inflight(
+        db, now=NOW + timedelta(seconds=29))
+    assert count == store.OPS_REAUTH_INFLIGHT_IP_LIMIT
     # At the lease boundary the unconfirmed reservations
-    # expire: a crash mid-check does not lock the
+    # expire: a crash mid-check does not hold the
     # address for the full fifteen minutes.
     scope, _unlock = store.ops_reauth_spray_locked(
-        db, key, now=NOW + timedelta(seconds=60))
+        db, key, now=NOW + timedelta(seconds=30))
     assert scope == ""
+    count, _age = store.ops_reauth_inflight(
+        db, now=NOW + timedelta(seconds=30))
+    assert count == 0
     # Expired reservations stay as cycle history
     # (track CC) but count toward no cap: each admin
     # used one free expiry and is not locked.
-    assert _count(db) == store.OPS_REAUTH_IP_LIMIT
+    assert _count(db) == store.OPS_REAUTH_INFLIGHT_IP_LIMIT
     assert not store.ops_reauth_locked(
-        db, 20, now=NOW + timedelta(seconds=60))
+        db, 20, now=NOW + timedelta(seconds=30))
 
 
 def test_confirmed_reservation_counts_full_window(tmp_path):

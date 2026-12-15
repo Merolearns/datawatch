@@ -80,7 +80,9 @@ def test_converted_cycle_stamped_at_expiry(tmp_path):
     count, unlock = store.ops_reauth_failures_in_window(
         db, 11, now=at + timedelta(minutes=10))
     assert count == 1
-    expected = (at + timedelta(seconds=60 + 900)).strftime(
+    expected = (at + timedelta(
+        seconds=store.OPS_REAUTH_RESERVATION_LEASE_SECONDS
+        + 900)).strftime(
         "%H:%M UTC")
     assert unlock == expected
 
@@ -109,16 +111,22 @@ def test_heartbeat_extends_lease_within_bound(tmp_path):
     row_id = store.record_ops_reauth_failure(
         db, 11, now=NOW, ip_key=key, reserve=True)
     # Heartbeats keep the slot alive past the original
-    # sixty-second lease while verification runs, but
+    # thirty-second lease while verification runs, but
     # expiry is capped at the maximum total from the
     # original reservation, however late a stamp lands.
-    for offset in (50, 100, 140):
+    for offset in (20, 45, 70, 95, 120):
         assert store.heartbeat_ops_reauth_reservation(
             db, row_id,
             now=NOW + timedelta(seconds=offset))
-    count, _unlock = store.ops_reauth_failures_in_window(
-        db, 11, now=NOW + timedelta(seconds=149))
+    # Still in flight, and in-flight checks are not
+    # failures (track CE).
+    count, _age = store.ops_reauth_inflight(
+        db, now=NOW + timedelta(seconds=149))
     assert count == 1
+    failures, _unlock = \
+        store.ops_reauth_failures_in_window(
+            db, 11, now=NOW + timedelta(seconds=149))
+    assert failures == 0
     assert not store.heartbeat_ops_reauth_reservation(
         db, row_id,
         now=NOW + timedelta(
@@ -145,10 +153,10 @@ def test_max_lease_cycling_still_locks(tmp_path):
             break
         # Hold the slot to the heartbeat bound, then let
         # it expire unconfirmed.
-        assert store.heartbeat_ops_reauth_reservation(
-            db, row_id, now=at + timedelta(seconds=50))
-        assert store.heartbeat_ops_reauth_reservation(
-            db, row_id, now=at + timedelta(seconds=100))
+        for offset in (20, 45, 70, 95, 120):
+            assert store.heartbeat_ops_reauth_reservation(
+                db, row_id,
+                now=at + timedelta(seconds=offset))
         at = at + timedelta(
             seconds=store.OPS_REAUTH_RESERVATION_MAX_SECONDS
             + 1)
@@ -212,9 +220,9 @@ def test_heartbeat_never_resurrects_expired(tmp_path):
     # At and past the lease boundary the reservation is
     # expired; a late heartbeat cannot revive it.
     assert not store.heartbeat_ops_reauth_reservation(
-        db, row_id, now=NOW + timedelta(seconds=60))
+        db, row_id, now=NOW + timedelta(seconds=30))
     assert not store.heartbeat_ops_reauth_reservation(
-        db, row_id, now=NOW + timedelta(seconds=61))
+        db, row_id, now=NOW + timedelta(seconds=31))
     count, _unlock = store.ops_reauth_failures_in_window(
         db, 11, now=NOW + timedelta(seconds=61))
     assert count == 0

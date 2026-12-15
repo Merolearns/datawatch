@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: password checks still "
+            "running or hung now cap separately from "
+            "failed checks, so a hung check makes the "
+            "next one wait half a minute instead of "
+            "locking anyone out, checks interrupted by "
+            "a restart settle free, and the ops page "
+            "shows how many checks are in flight.",
             "Operator safety: repeatedly reserving an "
             "admin password check and letting it expire "
             "now counts toward the lockout after a few "
