@@ -1414,6 +1414,20 @@ def _measurement_hooks(app):
                "stop responding release their slot "
                "within 30 seconds)"
                if inflight else ""))
+        # Hidden-cost guards (track CF): blocked outbound
+        # work must be visible, not silent. Counts only,
+        # never recipients, URLs, or secret values.
+        mail_counts = mailer.counters()
+        lines.append(
+            "Mail this process: sent "
+            + str(mail_counts["sent"])
+            + ", failed " + str(mail_counts["failed"])
+            + ", stopped by daily cap "
+            + str(mail_counts["capped"])
+            + ", stopped by circuit breaker "
+            + str(mail_counts["circuit_open"])
+            + " (daily cap "
+            + str(mailer.daily_cap()) + ")")
         if app.config.get("SECRET_KEY_PREVIOUS"):
             env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")

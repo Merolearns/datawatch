@@ -750,6 +750,12 @@ def recurring_settings(dataset_id):
     return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
 
+# Manual fetches are owner-triggered outbound calls plus a full
+# validation. Concurrency was already capped; this hourly cap stops
+# a stuck client or script from hammering a source (track CF).
+fetch_now_limiter = KeyRateLimiter(limit=30, window=3600)
+
+
 @bp.route("/datasets/<int:dataset_id>/fetch-now", methods=["POST"])
 @_login_required
 def fetch_now(dataset_id):
@@ -758,6 +764,13 @@ def fetch_now(dataset_id):
     source_url = settings["source_url"]
     if not source_url:
         return _dataset_page_with_error(dataset_id, "Set a source URL first.")
+    if fetch_now_limiter.hit(f"{_db()}:{dataset['user_id']}"):
+        return _dataset_page_with_error(
+            dataset_id,
+            "Too many manual fetches this hour. "
+            "Scheduled checks still run.",
+            429,
+        )
     with monitor.fetch_slot(dataset["user_id"]) as admitted:
         if not admitted:
             return _dataset_page_with_error(
