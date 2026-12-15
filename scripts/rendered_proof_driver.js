@@ -1591,15 +1591,27 @@ async function keyboardRecovery(sessionId) {
     // into the preserve field, then clear the box. The
     // unchanged paste must clear itself with a status
     // line, so it is not parked again as a stale version.
+    // Track CX: the note draft block renders before the
+    // reply block (drafts order by kind), so the first
+    // preserve summary in the main section belongs to
+    // the note restore form. Opening that one leaves
+    // the reply carry inside a closed disclosure, never
+    // tabbable, and the paste below lands nowhere.
+    // Pick the summary whose own form holds the reply
+    // carry field.
     hit = await tabUntil(sessionId,
       'el.tagName === "SUMMARY" && ' +
       'el.textContent.includes("preserve text") && ' +
+      '!!el.closest("form") && !!el.closest("form")' +
+      '.querySelector("[data-current-body=\\"reply\\"]") && ' +
       inMainSection);
+    const summaryHit = hit.found;
     await pressKey(sessionId, "Enter", "Enter", 13);
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && ' +
       'el.getAttribute("data-current-body") === "reply" && ' +
       inMainSection);
+    const carryHit = hit.found;
     await typeText(sessionId, "Older parked reply version.");
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
@@ -1628,10 +1640,12 @@ async function keyboardRecovery(sessionId) {
       };
     })()`);
     await step("admin-stale-paste-cleared",
-      state.carry === "" &&
+      summaryHit && carryHit && state.carry === "" &&
         state.status.includes(
           "Paste cleared because the reply box was cleared"),
-      "carry " + JSON.stringify(state.carry) +
+      "summary-hit " + summaryHit +
+        " carry-hit " + carryHit +
+        " carry " + JSON.stringify(state.carry) +
         " status " + JSON.stringify(state.status));
 
     // Clear propagation and cross-form sync (track BZ):
