@@ -36,6 +36,22 @@
       <input type="email" id="email" name="email" autocomplete="email" value="{{ request.form.get('email', '') }}">
       <span class="muted">Used only for password reset and alerts after you verify it. You can add or change it later on the account page.</span>
     </p>
+    <p>
+      <label>
+        <input type="checkbox" name="accept_beta" value="1">
+        I accept the <a href="/beta-terms">beta terms</a> and
+        <a href="/pilot-data-terms">pilot data terms</a>, and I
+        will start with synthetic or anonymized files. You can
+        also accept later, before your first dataset.
+      </label>
+    </p>
+    <p>
+      <label>
+        <input type="checkbox" name="accept_limits" value="1">
+        I understand alerts are in-app and webhook only; email
+        alerts are not enabled yet.
+      </label>
+    </p>
     <p class="muted">By creating an account you agree to the <a href="/terms">Terms</a> and acknowledge the <a href="/privacy">Privacy notice</a>.</p>
     {% endif %}
     <p>

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Pilot data terms (draft){% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
+{% block content %}
+<h1>Pilot data terms</h1>
+<p class="note"><strong>Draft, December 15, 2026.</strong>
+These pilot data terms are a draft pending owner and attorney
+review. They describe how pilot data is handled today.</p>
+
+<h2>Start with synthetic or anonymized files</h2>
+<p>Until attorney review of the beta terms is complete, pilot
+accounts must use synthetic or anonymized files only. Do not
+upload live client data, real names with amounts, account
+numbers, or anything you would not send to a third-party
+service. Make a copy of a real file, replace names and account
+references with made-up values, and keep the shape and the
+mistakes: that is enough to prove the checks work.
+Anonymized means no client or employee names, account or
+routing numbers, tax IDs, addresses, or payroll details, and
+no combination of dates, vendors, and amounts that could
+identify a client. When attorney review finishes and real
+files are permitted, we will announce it in the product and
+ask for fresh acceptance before the rule changes.</p>
+
+<h2>What we store</h2>
+<p>Files you upload or send are checked against your contract
+and stored so you can see run history, diffs, and fix lists.
+Stored source files are purged after 90 days, or sooner when
+retained source passes 100 MB per account, oldest first. You
+can export your account data and delete datasets or your whole
+account at any time. Your files are not used to train models.</p>
+
+<h2>Alerts during the pilot</h2>
+<p>Alerts are delivered in the app and by webhook if you set
+one up. Email alerts are not enabled yet. If a delivery fails
+or is late, the alert appears in the app and is sent to your
+webhook; no email will arrive. Check the dashboard or your
+webhook receiver as part of your routine until email is
+turned on and announced.</p>
+
+<h2>Share links</h2>
+<p>A share link shows a run's violation values to anyone who
+has the link until it expires or you revoke it. With synthetic
+or anonymized pilot files that risk stays small; still share
+only with intended recipients and pick the shortest expiry
+that works.</p>
+{% endblock %}

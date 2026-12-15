@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Accept beta terms{% endblock %}
+{% block content %}
+<h1>Before your first dataset</h1>
+<p>DataWatch is in a closed beta. Before creating a dataset,
+please read and accept the
+<a href="/beta-terms">beta terms (version {{ state.version }})</a>
+and the <a href="/pilot-data-terms">pilot data terms</a>.</p>
+<p>The short version: start with synthetic or anonymized
+files, not live client data, until attorney review is done.
+Anonymized means no client or employee names, account or
+routing numbers, tax IDs, addresses, or payroll details,
+and no combination of dates, vendors, and amounts that
+could identify a client.
+Alerts are delivered in the app and by webhook if you set one
+up. Email alerts are not enabled yet, so do not rely on email
+to hear about a failed delivery.</p>
+{% if error %}
+<p class="note" role="alert">{{ error }}</p>
+{% endif %}
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ next_path }}">
+  <p>
+    <label>
+      <input type="checkbox" name="accept_beta" value="1">
+      I accept the beta terms version {{ state.version }} and
+      the pilot data terms, and I will start with synthetic or
+      anonymized files.
+    </label>
+  </p>
+  <p>
+    <label>
+      <input type="checkbox" name="accept_limits" value="1">
+      I understand alerts are in-app and webhook only; email
+      alerts are not enabled yet.
+    </label>
+  </p>
+  <p><button type="submit" class="btn btn-primary">Accept and continue</button></p>
+</form>
+{% endblock %}

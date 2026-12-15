@@ -11,6 +11,25 @@
     </span>
   </div>
 
+  {% if beta_state and beta_state.blocked %}
+  <p class="note" role="status">Before creating a dataset,
+  please <a href="/beta-accept">accept the beta terms and
+  pilot data terms</a>: start with synthetic or anonymized
+  files. Alerts arrive in the app and by webhook; email alerts
+  are not enabled yet.</p>
+  {% elif beta_state and beta_state.grandfathered %}
+  <p class="note" role="status">Beta terms updated to
+  version {{ beta_state.version }} with
+  <a href="/pilot-data-terms">pilot data terms</a>: start with
+  synthetic or anonymized files until attorney review is done.
+  Your existing account keeps working under the terms you
+joined with, and the synthetic or anonymized file rule
+applies to new pilot files either way; you can
+  <a href="/beta-accept">record your acceptance</a> any time.
+  Alerts arrive in the app and by webhook; email alerts are
+  not enabled yet.</p>
+  {% endif %}
+
   {% if error %}
   <p class="error" role="alert">{{ error }}</p>
   {% if error_link %}<p><a class="btn" href="{{ error_link[0] }}">{{ error_link[1] }}</a></p>{% endif %}
