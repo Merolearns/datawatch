@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: repeatedly reserving an "
+            "admin password check and letting it expire "
+            "now counts toward the lockout after a few "
+            "free expiries, a slow check keeps its slot "
+            "while it runs, and expired limit records "
+            "are cleaned up hourly.",
             "Operator safety: expired admin password "
             "check limit records are now cleaned up on "
             "schedule, an interrupted check stops "

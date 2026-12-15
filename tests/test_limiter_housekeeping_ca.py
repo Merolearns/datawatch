@@ -48,11 +48,14 @@ def test_scheduler_purge_deletes_expired_rows(tmp_path):
     assert _count(db) == 4
     purged = monitor.purge_ops_reauth_failures(db, now=NOW)
     assert purged == 3
-    assert _count(db) == 1
+    # The stale reservation settles as cycle history
+    # (track CC) instead of deleting outright, so the
+    # fresh failure and the cycle row remain.
+    assert _count(db) == 2
     # Second run is a no-op.
     assert monitor.purge_ops_reauth_failures(
         db, now=NOW) == 0
-    assert _count(db) == 1
+    assert _count(db) == 2
 
 
 def test_reservation_lease_boundary(tmp_path):
@@ -74,7 +77,12 @@ def test_reservation_lease_boundary(tmp_path):
     scope, _unlock = store.ops_reauth_spray_locked(
         db, key, now=NOW + timedelta(seconds=60))
     assert scope == ""
-    assert _count(db) == 0
+    # Expired reservations stay as cycle history
+    # (track CC) but count toward no cap: each admin
+    # used one free expiry and is not locked.
+    assert _count(db) == store.OPS_REAUTH_IP_LIMIT
+    assert not store.ops_reauth_locked(
+        db, 20, now=NOW + timedelta(seconds=60))
 
 
 def test_confirmed_reservation_counts_full_window(tmp_path):

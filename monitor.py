@@ -1541,10 +1541,11 @@ def purge_support_drafts(db_path):
 
 
 def purge_ops_reauth_failures(db_path, now=None):
-    """Daily limiter housekeeping (track CA): expired
-    re-auth failure rows and stale reservations are
-    deleted on schedule instead of lingering until the
-    next password check, logging the count only."""
+    """Hourly limiter housekeeping (tracks CA, CC):
+    expired re-auth failure rows are deleted and stale
+    reservations settled on schedule instead of
+    lingering until the next password check, logging
+    the count only."""
     count = store.purge_ops_reauth_failures(
         db_path, now=now)
     if count:
@@ -1810,12 +1811,6 @@ def start_scheduler(db_path, interval_seconds=60):
                         "event=support_draft_purge_error"
                         " error_type=%s", type(exc).__name__)
                 try:
-                    purge_ops_reauth_failures(db_path)
-                except Exception as exc:
-                    logger.warning(
-                        "event=ops_reauth_purge_error"
-                        " error_type=%s", type(exc).__name__)
-                try:
                     purge_previous_secret_sightings(db_path)
                 except Exception as exc:
                     logger.warning(
@@ -1830,6 +1825,16 @@ def start_scheduler(db_path, interval_seconds=60):
                         datetime.timezone.utc).hour)
             if last_alert_hour[0] != hour:
                 last_alert_hour[0] = hour
+                # Hourly, not daily (track CC): limiter
+                # rows past the fifteen-minute window and
+                # expired reservations settle within the
+                # hour on an idle system.
+                try:
+                    purge_ops_reauth_failures(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=ops_reauth_purge_error"
+                        " error_type=%s", type(exc).__name__)
                 try:
                     evaluate_previous_secret_alert(db_path)
                 except Exception as exc:

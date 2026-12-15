@@ -1823,7 +1823,10 @@ def _measurement_hooks(app):
                     db_path, user["id"])
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
-                "Too many failed password checks. "
+                "Too many failed or interrupted password "
+                "checks. Closing, refreshing, or losing "
+                "connection during a check counts as "
+                "interrupted after a small allowance. "
                 "Password confirmation for snooze and "
                 "correction is locked until "
                 + (unlock or "15 minutes from the first "
@@ -1855,9 +1858,9 @@ def _measurement_hooks(app):
         if reserved is None:
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
-                "Too many failed password checks. "
-                "Password confirmation for snooze and "
-                "correction is locked for up to "
+                "Too many failed or interrupted password "
+                "checks. Password confirmation for snooze "
+                "and correction is locked for up to "
                 "15 minutes; attempts during the lock "
                 "do not extend it. Your session and "
                 "signing in are not affected. Your "
@@ -1871,9 +1874,38 @@ def _measurement_hooks(app):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Retry-After"] = "900"
             return response
-        if not auth.verify_password(
+        # Heartbeat the reservation lease while the
+        # password check runs (track CC): a slow verify
+        # under load keeps its slot instead of expiring
+        # and admitting an extra guessing wave. The
+        # store bounds the total extension, and a failed
+        # heartbeat never blocks the check itself.
+        heartbeat_stop = threading.Event()
+
+        def _heartbeat():
+            while not heartbeat_stop.wait(20):
+                try:
+                    extended = \
+                        store.heartbeat_ops_reauth_reservation(
+                            db_path, reserved)
+                except Exception:
+                    break
+                if not extended:
+                    # Lease bound reached or reservation
+                    # settled: nothing left to extend.
+                    break
+
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat, daemon=True)
+        heartbeat_thread.start()
+        try:
+            password_ok = auth.verify_password(
                 request.form.get("password", ""),
-                user["password_hash"]):
+                user["password_hash"])
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=5)
+        if not password_ok:
             # The reserved slot becomes a recorded
             # failure for the full window (track CA);
             # unconfirmed reservations expire in a

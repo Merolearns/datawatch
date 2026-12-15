@@ -1044,6 +1044,26 @@ def _ensure_sighting_tables(conn):
             "ALTER TABLE ops_reauth_failures "
             "ADD COLUMN admin_cleared INTEGER NOT NULL "
             "DEFAULT 0")
+    # Track CC: expired reservations are kept as cycle
+    # history so repeated reserve-and-expire cycles count
+    # toward the admin cap past a free threshold, and a
+    # heartbeat can extend a live reservation lease only
+    # within a bounded total from when it was reserved.
+    if "cycle" not in reauth_columns:
+        conn.execute(
+            "ALTER TABLE ops_reauth_failures "
+            "ADD COLUMN cycle INTEGER NOT NULL "
+            "DEFAULT 0")
+    if "admin_only" not in reauth_columns:
+        conn.execute(
+            "ALTER TABLE ops_reauth_failures "
+            "ADD COLUMN admin_only INTEGER NOT NULL "
+            "DEFAULT 0")
+    if "reserved_since" not in reauth_columns:
+        conn.execute(
+            "ALTER TABLE ops_reauth_failures "
+            "ADD COLUMN reserved_since REAL NOT NULL "
+            "DEFAULT 0")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS "
         "ops_reauth_failures_ip_time "
@@ -1433,20 +1453,70 @@ OPS_REAUTH_IP_LIMIT = 15
 OPS_REAUTH_GLOBAL_LIMIT = 30
 OPS_REAUTH_WINDOW_SECONDS = 900
 OPS_REAUTH_RESERVATION_LEASE_SECONDS = 60
+# Track CC: the first few expired reservations inside
+# the window are free (a crash mid-check stays cheap);
+# each expiry past that counts as a failure toward the
+# admin cap, so one session cannot hold step-up checks
+# blocked forever by reserving and letting slots expire.
+OPS_REAUTH_CYCLE_FREE_LIMIT = 3
+# A heartbeat may extend a reservation lease while
+# verification is still running, but never past this
+# total from the original reservation. The bound stays
+# well under a third of the window (track CC review):
+# even at maximum lease length, repeated expiries
+# convert fast enough to reach the admin cap inside
+# one window instead of cycling forever below it.
+OPS_REAUTH_RESERVATION_MAX_SECONDS = 150
 
 
 def _purge_ops_reauth_rows(conn, stamp):
     """Drop rows past the fifteen-minute window and
-    reserved rows past their lease (track CA): a crash
-    between reserving an attempt slot and verifying the
-    password must not count for the whole window."""
+    settle reserved rows past their lease (tracks CA,
+    CC): a crash between reserving an attempt slot and
+    verifying the password must not count for the whole
+    window, but repeated expired reservations past the
+    free threshold convert into failures counted toward
+    the admin cap only, stamped at lease expiry so a
+    late purge cannot stretch the penalty. Free expiries
+    stay as cycle history until they leave the window.
+    Returns rows deleted plus expiries settled."""
+    expired = conn.execute(
+        "SELECT rowid, user_id, failed_at "
+        "FROM ops_reauth_failures "
+        "WHERE reserved = 1 AND failed_at <= ? "
+        "AND failed_at > ? "
+        "ORDER BY failed_at, rowid",
+        (stamp - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+         stamp - OPS_REAUTH_WINDOW_SECONDS
+         - OPS_REAUTH_RESERVATION_LEASE_SECONDS)).fetchall()
+    for row in expired:
+        prior = conn.execute(
+            "SELECT COUNT(*) FROM ops_reauth_failures "
+            "WHERE user_id = ? AND cycle = 1 "
+            "AND failed_at > ?",
+            (row[1],
+             stamp - OPS_REAUTH_WINDOW_SECONDS)
+        ).fetchone()[0]
+        expiry = row[2] + OPS_REAUTH_RESERVATION_LEASE_SECONDS
+        if prior >= OPS_REAUTH_CYCLE_FREE_LIMIT:
+            conn.execute(
+                "UPDATE ops_reauth_failures "
+                "SET reserved = 0, cycle = 1, "
+                "admin_only = 1, failed_at = ? "
+                "WHERE rowid = ? AND reserved = 1",
+                (expiry, row[0]))
+        else:
+            conn.execute(
+                "UPDATE ops_reauth_failures "
+                "SET reserved = 2, cycle = 1, "
+                "admin_only = 1, failed_at = ? "
+                "WHERE rowid = ? AND reserved = 1",
+                (expiry, row[0]))
     cursor = conn.execute(
         "DELETE FROM ops_reauth_failures "
-        "WHERE failed_at <= ? "
-        "OR (reserved = 1 AND failed_at <= ?)",
-        (stamp - OPS_REAUTH_WINDOW_SECONDS,
-         stamp - OPS_REAUTH_RESERVATION_LEASE_SECONDS))
-    return cursor.rowcount
+        "WHERE failed_at <= ?",
+        (stamp - OPS_REAUTH_WINDOW_SECONDS,))
+    return cursor.rowcount + len(expired)
 
 
 def _ops_reauth_moment(now):
@@ -1462,10 +1532,12 @@ def ops_reauth_locked(db_path, user_id, now=None):
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
         _purge_ops_reauth_rows(conn, stamp)
         row = conn.execute(
             "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ? AND admin_cleared = 0",
+            "WHERE user_id = ? AND admin_cleared = 0 "
+            "AND reserved != 2",
             (user_id,)).fetchone()
     return bool(row and row[0] >= OPS_REAUTH_LIMIT)
 
@@ -1479,10 +1551,12 @@ def ops_reauth_failures_in_window(db_path, user_id,
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
         _purge_ops_reauth_rows(conn, stamp)
         rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
             "WHERE user_id = ? AND admin_cleared = 0 "
+            "AND reserved != 2 "
             "ORDER BY failed_at",
             (user_id,)).fetchall()
     unlock = ""
@@ -1504,13 +1578,16 @@ def ops_reauth_spray_locked(db_path, ip_key, now=None):
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
         _purge_ops_reauth_rows(conn, stamp)
         ip_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE ip_key = ? ORDER BY failed_at",
+            "WHERE ip_key = ? AND admin_only = 0 "
+            "ORDER BY failed_at",
             (ip_key or "",)).fetchall() if ip_key else []
         all_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
+            "WHERE admin_only = 0 "
             "ORDER BY failed_at").fetchall()
     for scope, rows, limit in (
             ("ip", ip_rows, OPS_REAUTH_IP_LIMIT),
@@ -1544,8 +1621,10 @@ def record_ops_reauth_failure(db_path, user_id,
         _purge_ops_reauth_rows(conn, stamp)
         counts = conn.execute(
             "SELECT "
-            "SUM(user_id = ? AND admin_cleared = 0), "
-            "SUM(ip_key = ?), COUNT(*) "
+            "SUM(user_id = ? AND admin_cleared = 0 "
+            "AND reserved != 2), "
+            "SUM(ip_key = ? AND admin_only = 0), "
+            "SUM(admin_only = 0) "
             "FROM ops_reauth_failures",
             (user_id, ip_key or "")).fetchone()
         user_count, ip_count, total = (
@@ -1556,12 +1635,44 @@ def record_ops_reauth_failure(db_path, user_id,
                 and total < OPS_REAUTH_GLOBAL_LIMIT):
             cursor = conn.execute(
                 "INSERT INTO ops_reauth_failures "
-                "(user_id, failed_at, ip_key, reserved) "
-                "VALUES (?, ?, ?, ?)",
+                "(user_id, failed_at, ip_key, reserved, "
+                "reserved_since) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (user_id, stamp, ip_key or "",
-                 1 if reserve else 0))
+                 1 if reserve else 0,
+                 stamp if reserve else 0))
             return cursor.lastrowid
     return None
+
+
+def heartbeat_ops_reauth_reservation(db_path, row_id,
+                                     now=None):
+    """Extend a live reservation lease while password
+    verification is still running (track CC), so a slow
+    check under load does not lose its slot and admit an
+    extra guessing wave. Bounded: the lease never
+    extends past the maximum total from the original
+    reservation, and an already-expired reservation is
+    never resurrected. Returns True when extended."""
+    if not row_id:
+        return False
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        cursor = conn.execute(
+            "UPDATE ops_reauth_failures "
+            "SET failed_at = MIN(?, reserved_since + ?) "
+            "WHERE rowid = ? AND reserved = 1 "
+            "AND failed_at > ? "
+            "AND reserved_since > 0 "
+            "AND reserved_since > ?",
+            (stamp,
+             OPS_REAUTH_RESERVATION_MAX_SECONDS
+             - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+             row_id,
+             stamp - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+             stamp - OPS_REAUTH_RESERVATION_MAX_SECONDS))
+        return cursor.rowcount > 0
 
 
 def release_ops_reauth_attempt(db_path, row_id):
@@ -1596,7 +1707,9 @@ def confirm_ops_reauth_failure(db_path, row_id,
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             "UPDATE ops_reauth_failures "
-            "SET reserved = 0, failed_at = ? "
+            "SET reserved = 0, cycle = 0, "
+            "admin_only = 0, reserved_since = 0, "
+            "failed_at = ? "
             "WHERE rowid = ?",
             (stamp, row_id)) if row_id else None
         if (cursor is None or cursor.rowcount == 0) \
@@ -1609,13 +1722,16 @@ def confirm_ops_reauth_failure(db_path, row_id,
 
 
 def purge_ops_reauth_failures(db_path, now=None):
-    """Delete expired limiter rows (track CA): failures
-    past the window and reservations past their lease.
-    The scheduler runs this daily so rows do not linger
-    until the next password check. Returns the count."""
+    """Delete expired limiter rows (tracks CA, CC):
+    failures past the window, with reservations past
+    their lease settled as cycle history or admin-cap
+    failures. The scheduler runs this hourly so rows do
+    not linger until the next password check. Returns
+    the count deleted plus expiries settled."""
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
         return _purge_ops_reauth_rows(conn, stamp)
 
 
@@ -1629,22 +1745,30 @@ def reset_ops_reauth_failures(db_path, user_id,
     spray history. Failures confirmed while this
     check was verifying (row ids after the successful
     attempt's reservation) still count: a slow success
-    must not launder guesses made alongside it."""
+    must not launder guesses made alongside it. Cycle
+    history from expired reservations (track CC) clears
+    with the same bound, so a proven admin regains the
+    free expiry threshold."""
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
-        if before_row_id:
-            conn.execute(
-                "UPDATE ops_reauth_failures "
-                "SET admin_cleared = 1 "
-                "WHERE user_id = ? AND reserved = 0 "
-                "AND rowid < ?",
-                (user_id, before_row_id))
-        else:
-            conn.execute(
-                "UPDATE ops_reauth_failures "
-                "SET admin_cleared = 1 "
-                "WHERE user_id = ? AND reserved = 0",
-                (user_id,))
+        # The bound includes the successful attempt's
+        # own row: if its reservation expired and
+        # settled as a converted cycle failure while
+        # verification ran, the proven success clears
+        # it. Guesses confirmed alongside carry later
+        # row ids and still count.
+        bound = " AND rowid <= ?" if before_row_id else ""
+        params = ((user_id, before_row_id)
+                  if before_row_id else (user_id,))
+        conn.execute(
+            "UPDATE ops_reauth_failures "
+            "SET admin_cleared = 1, cycle = 0 "
+            "WHERE user_id = ? AND reserved = 0" + bound,
+            params)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE user_id = ? AND reserved = 2" + bound,
+            params)
 
 
 def audit_ops_reauth_failure(db_path, actor_user_id,
