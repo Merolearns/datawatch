@@ -125,6 +125,28 @@
   </p>
 </form>
 {% endif %}
+<h3>Webhook signing</h3>
+{% if rv.webhook_signing_secret %}
+<p role="status"><strong>Copy your signing secret now.</strong> It is shown only once and cannot be shown again. Store it in your receiver's secret store, then verify each delivery as the <a href="/api-docs">API docs</a> describe.</p>
+<p><input type="text" id="new-webhook-signing-secret" value="{{ rv.webhook_signing_secret }}" readonly aria-label="New webhook signing secret"></p>
+{% endif %}
+<p class="muted small">
+  {% if rv.webhook_signing and rv.webhook_signing.usable %}Signing is on (secret fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>, last changed {{ rv.webhook_signing.updated_at[:10] }}). Each delivery, including test and recovery test deliveries, carries <code>X-DataWatch-Timestamp</code> and <code>X-DataWatch-Signature</code> headers so your receiver can prove the alert came from DataWatch and is not a replay. Rotating replaces the secret at once: the old secret stops verifying immediately, so update your receiver first or accept a brief gap.
+  {% elif rv.webhook_signing %}A signing secret exists (fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>) but cannot be read under the current server secret, so deliveries are paused rather than sent unsigned. Rotate to restore signing.
+  {% else %}Signing is off. Generate a secret and deliveries will carry <code>X-DataWatch-Timestamp</code> and <code>X-DataWatch-Signature</code> headers so your receiver can prove the alert came from DataWatch and is not a replay.{% endif %}
+  The secret is shown once, stored encrypted on the server, and never included in exports or the delivery log.
+</p>
+<form method="post" action="/datasets/{{ dataset.id }}/webhook-signing">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><button type="submit" class="btn">{{ "Rotate signing secret" if rv.webhook_signing else "Generate signing secret" }}</button></p>
+</form>
+{% if rv.webhook_signing %}
+<form method="post" action="/datasets/{{ dataset.id }}/webhook-signing/revoke">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><button type="submit" class="btn">Revoke signing secret</button>
+  <span class="muted">Deliveries go unsigned again at once.</span></p>
+</form>
+{% endif %}
 {% if rv.webhook_test == "ok" %}
 <p role="status">Test webhook delivered. The receiving service accepted it.</p>
 {% elif rv.webhook_test == "failed" %}
@@ -165,7 +187,7 @@ Counts are exact daily totals by UTC day, kept for 90 days, so they stay complet
       <td>{{ "Test" if d.is_test else ("Recovery test (real alert)" if d.is_probe else "Alert") }}</td>
       <td>{{ "Delivered" if d.outcome == "delivered" else "Failed" }}</td>
       <td>
-        {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Dropped: delivery queue was full{% elif d.error_type == "circuit_open" %}Dropped: paused after repeated failures{% elif d.error_type == "circuit_probe" %}Dropped: recovery test delivery still running{% elif d.error_type == "dataset_capped" %}Dropped: over this dataset's hourly limit{% elif d.error_type == "host_capped" %}Dropped: over the receiving host's hourly limit{% elif d.error_type == "global_capped" %}Dropped: over the app-wide hourly limit{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
+        {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Dropped: delivery queue was full{% elif d.error_type == "circuit_open" %}Dropped: paused after repeated failures{% elif d.error_type == "circuit_probe" %}Dropped: recovery test delivery still running{% elif d.error_type == "dataset_capped" %}Dropped: over this dataset's hourly limit{% elif d.error_type == "host_capped" %}Dropped: over the receiving host's hourly limit{% elif d.error_type == "signing_unavailable" %}Dropped: signing secret cannot be read; rotate it{% elif d.error_type == "global_capped" %}Dropped: over the app-wide hourly limit{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
         {% if d.attempts > 1 %} after {{ d.attempts }} attempts{% endif %}
       </td>
     </tr>

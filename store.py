@@ -1,9 +1,11 @@
+import base64
 import hashlib
 import hmac
 import json
 import math
 import statistics
 import logging
+import os
 import secrets
 import time
 import sqlite3
@@ -8690,6 +8692,7 @@ def _delete_dataset_rows(conn, dataset_id):
         "runs",
         "contract_versions",
         "dataset_settings",
+        "webhook_signing_secrets",
         "webhook_deliveries",
         "ingest_idempotency",
         "dataset_tags",
@@ -8820,6 +8823,14 @@ def _init_recurring(conn):
             revoked_at TEXT,
             last_opened_at TEXT,
             open_count INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS webhook_signing_secrets (
+            dataset_id INTEGER PRIMARY KEY,
+            secret_enc TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS dataset_settings (
@@ -9018,6 +9029,188 @@ def revoke_api_key(db_path, key_id, user_id) -> bool:
             " WHERE id = ? AND user_id = ?",
             (_utc_now(), key_id, user_id),
         )
+        return cur.rowcount > 0
+
+
+
+# --- Webhook signing secrets (track DA) ---
+#
+# A signing secret cannot be stored as a plain hash the way
+# an API key is: the server needs the secret itself to
+# compute each delivery signature. It is encrypted at rest
+# under a subkey derived from the app secret, with a hashed
+# fingerprint for identification. The raw secret is shown
+# once at generation and never rendered, exported, or
+# logged again. Without DATAWATCH_SECRET the encryption
+# key is per-process, matching the ephemeral session
+# secret, so a restart makes stored secrets undecryptable
+# and deliveries go unsigned until rotation.
+
+_EPHEMERAL_SIGNING_SALT = secrets.token_bytes(32)
+
+
+def _signing_encryption_key():
+    secret = os.environ.get("DATAWATCH_SECRET", "")
+    root = (secret.encode("utf-8") if secret
+            else _EPHEMERAL_SIGNING_SALT)
+    return hmac.new(
+        root, b"datawatch/webhook-signing-encryption/key/v1",
+        hashlib.sha256).digest()
+
+
+def _signing_keystream(key, nonce, length):
+    out = b""
+    counter = 0
+    while len(out) < length:
+        out += hmac.new(
+            key, b"stream" + nonce
+            + counter.to_bytes(4, "big"),
+            hashlib.sha256).digest()
+        counter += 1
+    return out[:length]
+
+
+def _encrypt_signing_secret(raw):
+    key = _signing_encryption_key()
+    nonce = secrets.token_bytes(16)
+    plain = raw.encode("utf-8")
+    stream = _signing_keystream(key, nonce, len(plain))
+    cipher = bytes(a ^ b for a, b in zip(plain, stream))
+    mac = hmac.new(
+        key, b"mac" + nonce + cipher, hashlib.sha256
+    ).digest()
+    encode = lambda part: base64.urlsafe_b64encode(
+        part).decode("ascii").rstrip("=")
+    return ".".join(
+        ("v1", encode(nonce), encode(cipher), encode(mac)))
+
+
+def _decrypt_signing_secret(stored):
+    try:
+        version, nonce_s, cipher_s, mac_s = stored.split(".")
+        if version != "v1":
+            return None
+        decode = lambda part: base64.urlsafe_b64decode(
+            part + "=" * (-len(part) % 4))
+        nonce, cipher, mac = (
+            decode(nonce_s), decode(cipher_s), decode(mac_s))
+    except (ValueError, AttributeError):
+        return None
+    key = _signing_encryption_key()
+    expected = hmac.new(
+        key, b"mac" + nonce + cipher, hashlib.sha256
+    ).digest()
+    if not hmac.compare_digest(mac, expected):
+        return None
+    stream = _signing_keystream(key, nonce, len(cipher))
+    try:
+        return bytes(
+            a ^ b for a, b in zip(cipher, stream)
+        ).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def signing_secret_fingerprint(raw):
+    return hashlib.sha256(
+        raw.encode("utf-8")).hexdigest()[:12]
+
+
+def set_webhook_signing_secret(db_path, dataset_id, raw,
+                               actor_user_id=None):
+    """Store a generated secret encrypted; rotation replaces
+    the old secret at once. Returns the fingerprint."""
+    fingerprint = signing_secret_fingerprint(raw)
+    now = _utc_now()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existed = conn.execute(
+            "SELECT 1 FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone() is not None
+        conn.execute(
+            "INSERT INTO webhook_signing_secrets"
+            " (dataset_id, secret_enc, fingerprint,"
+            "  created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(dataset_id) DO UPDATE SET"
+            "  secret_enc = excluded.secret_enc,"
+            "  fingerprint = excluded.fingerprint,"
+            "  updated_at = excluded.updated_at",
+            (dataset_id, _encrypt_signing_secret(raw),
+             fingerprint, now, now),
+        )
+        _audit(
+            conn,
+            "webhook_signing_rotated" if existed
+            else "webhook_signing_created",
+            "Webhook signing secret "
+            + ("rotated" if existed else "created"),
+            actor_user_id=actor_user_id,
+            dataset_id=dataset_id,
+        )
+    return fingerprint
+
+
+def get_webhook_signing_secret(db_path, dataset_id):
+    """The raw secret for signing, or None when unset or
+    undecryptable under the current app secret."""
+    with _connect(db_path) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+            " AND name = 'webhook_signing_secrets'"
+        ).fetchone():
+            return None
+        row = conn.execute(
+            "SELECT secret_enc FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return _decrypt_signing_secret(row["secret_enc"])
+
+
+def webhook_signing_status(db_path, dataset_id):
+    """Fingerprint and dates for display, never the secret.
+    usable is False when a secret exists but cannot be
+    decrypted under the current app secret."""
+    with _connect(db_path) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+            " AND name = 'webhook_signing_secrets'"
+        ).fetchone():
+            return None
+        row = conn.execute(
+            "SELECT secret_enc, fingerprint, created_at,"
+            " updated_at FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "fingerprint": row["fingerprint"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "usable": _decrypt_signing_secret(
+            row["secret_enc"]) is not None,
+    }
+
+
+def revoke_webhook_signing_secret(db_path, dataset_id,
+                                  actor_user_id=None):
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "DELETE FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        )
+        if cur.rowcount:
+            _audit(
+                conn, "webhook_signing_revoked",
+                "Webhook signing secret revoked",
+                actor_user_id=actor_user_id,
+                dataset_id=dataset_id,
+            )
         return cur.rowcount > 0
 
 

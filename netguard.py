@@ -421,7 +421,8 @@ def fetch_https_csv(
 
 def post_https_json(
     url, payload, timeout=5, resolver=socket.getaddrinfo,
-    connector=pinned_connection, extra_headers=None
+    connector=pinned_connection, extra_headers=None,
+    body_bytes=None
 ):
     """POST JSON over pinned HTTPS without following redirects. Returns status.
 
@@ -431,7 +432,10 @@ def post_https_json(
     input, and cannot override the transport headers.
     """
     deadline = time.monotonic() + timeout
-    body = json.dumps(payload).encode("utf-8")
+    # body_bytes lets the caller sign the exact bytes sent
+    # (track DA); otherwise the payload is serialized here.
+    body = (body_bytes if body_bytes is not None
+            else json.dumps(payload).encode("utf-8"))
     conn, target = _open(url, resolver, connector, deadline)
     resp = None
     try:
