@@ -45,8 +45,8 @@ def test_tab_bounds_tightened_to_measured_counts():
     # Track DE seeds three versions per kind, so a
     # restore swaps the current version without
     # changing the older count or the stop count.
-    assert "postTabs.length === " \
-        "adminTabs.length," in driver
+    assert "adminTabs.length + " \
+        "2 * heldParkedVersions" in driver
 
 
 def test_exact_restore_labels_asserted():
