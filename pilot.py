@@ -378,7 +378,9 @@ def beta_accept():
         record_beta_acceptance(
             _db(), session["user_id"], _ip_hash(),
             session.get("username") or "")
-        return redirect(next_path)
+        pending = checker.claim_pending_contract(
+            _db(), session["user_id"])
+        return redirect(pending or next_path)
     return render_template(
         "beta_accept.html", state=state, next_path=next_path)
 
