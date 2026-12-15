@@ -2875,7 +2875,8 @@ def purge_support_drafts(db_path):
     return count
 
 
-def purge_expired_signing_overlaps(db_path, now=None):
+def purge_expired_signing_overlaps(db_path, now=None,
+                                   retry=False):
     """Daily overlap purge (track DF): previous
     signing secrets past their overlap window are
     removed on schedule instead of lingering
@@ -2883,12 +2884,43 @@ def purge_expired_signing_overlaps(db_path, now=None):
     signing access, logging the count only. Each
     purge is audited once in the store."""
     count = store.purge_expired_signing_overlaps(
-        db_path, now=now)
+        db_path, now=now, retry=retry)
     if count:
         logger.info(
             "event=signing_overlap_purge count=%s",
             count)
     return count
+
+
+def retry_interrupted_signing_purge(db_path,
+                                    now=None):
+    """Hourly resume of an interrupted overlap
+    purge (track DL). A purge that crashed after
+    some batches committed leaves a partial
+    record; instead of waiting for the next daily
+    run, the scheduler retries it within the
+    hour, at most SIGNING_PURGE_MAX_RETRIES times,
+    so a purge that crashes every time cannot
+    spin forever. Returns the count purged by the
+    retry, or 0 when there is nothing to resume
+    or the retry bound is used up."""
+    status = store.signing_overlap_purge_status(
+        db_path, now=now)
+    if not status or not status["interrupted"]:
+        return 0
+    if status["retries_exhausted"]:
+        logger.warning(
+            "event=signing_overlap_purge_retry_"
+            "exhausted retries=%s",
+            status["run_retries"])
+        return 0
+    logger.warning(
+        "event=signing_overlap_purge_retry"
+        " attempt=%s batches=%s purged=%s",
+        status["run_retries"] + 1,
+        status["run_batches"], status["run_purged"])
+    return purge_expired_signing_overlaps(
+        db_path, now=now, retry=True)
 
 
 def purge_ops_reauth_failures(db_path, now=None):
@@ -3193,6 +3225,18 @@ def start_scheduler(db_path, interval_seconds=60):
                     logger.warning(
                         "event=ops_reauth_purge_error"
                         " error_type=%s", type(exc).__name__)
+                # Hourly resume (track DL): an
+                # interrupted overlap purge retries
+                # within the hour, bounded, instead
+                # of waiting for the next daily run.
+                try:
+                    retry_interrupted_signing_purge(
+                        db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=signing_overlap_purge_"
+                        "error error_type=%s",
+                        type(exc).__name__)
                 try:
                     evaluate_previous_secret_alert(db_path)
                 except Exception as exc:

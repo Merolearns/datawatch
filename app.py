@@ -1588,7 +1588,9 @@ def _measurement_hooks(app):
                 "account export)."
                 + ("" if (overlap["stuck"]
                           or overlap["heartbeat_stale"]
-                          or overlap["no_expiry"])
+                          or overlap["no_expiry"]
+                          or overlap["interrupted"]
+                          or overlap["in_progress"])
                    else " No action needed."))
             lines.append(
                 "Webhook signing overlap purge: "
@@ -1604,7 +1606,74 @@ def _measurement_hooks(app):
                    "no run recorded yet; the daily "
                    "purge records its time and count "
                    "here after it first runs."))
-            if overlap["stuck"]:
+            if overlap["in_progress"]:
+                lines.append(
+                    "Webhook signing overlap purge: "
+                    "a run started "
+                    + overlap["run_started_at"][:16]
+                    .replace("T", " ")
+                    + " UTC is in progress and has "
+                    "removed "
+                    + str(overlap["run_purged"])
+                    + " expired secret"
+                    + ("" if overlap["run_purged"]
+                       == 1 else "s")
+                    + " in "
+                    + str(overlap["run_batches"])
+                    + " batch"
+                    + ("" if overlap["run_batches"]
+                       == 1 else "es")
+                    + " so far.")
+            if overlap["interrupted"]:
+                lines.append(
+                    "Warning: a webhook signing "
+                    "overlap purge started "
+                    + overlap["run_started_at"][:16]
+                    .replace("T", " ")
+                    + " UTC, removed "
+                    + str(overlap["run_purged"])
+                    + " expired secret"
+                    + ("" if overlap["run_purged"]
+                       == 1 else "s")
+                    + " in "
+                    + str(overlap["run_batches"])
+                    + " batch"
+                    + ("" if overlap["run_batches"]
+                       == 1 else "es")
+                    + ", and did not finish, so that "
+                    "run was interrupted. Signing "
+                    "already stopped at each "
+                    "scheduled end and current "
+                    "signing with the active secret "
+                    "is unaffected; only removal of "
+                    "the stored copies is delayed. "
+                    + ("Automatic hourly retries "
+                       "are used up ("
+                       + str(overlap["run_retries"])
+                       + " of "
+                       + str(overlap["max_retries"])
+                       + "); check the app log for "
+                       "signing_overlap_purge_error, "
+                       "fix the cause, and restart "
+                       "the app to resume, or wait "
+                       "for the next daily purge."
+                       if overlap[
+                           "retries_exhausted"]
+                       else "It will retry "
+                       "automatically within the "
+                       "hour ("
+                       + str(overlap["run_retries"])
+                       + " of "
+                       + str(overlap["max_retries"])
+                       + " hourly retries used); no "
+                       "manual action is needed "
+                       "unless this warning is still "
+                       "here once the retries are "
+                       "used up, in which case check "
+                       "the app log "
+                       "for "
+                       "signing_overlap_purge_error."))
+            elif overlap["stuck"]:
                 lines.append(
                     "Warning: expired signing "
                     "secrets are waiting and the "

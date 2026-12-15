@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Visibility: if the daily signing-overlap "
+            "purge is interrupted partway, the ops page "
+            "now shows when it started and how much it "
+            "removed before stopping, and the purge "
+            "retries within the hour instead of waiting "
+            "for the next day.",
             "Visibility: the ops page now shows when "
             "the daily signing-overlap purge last ran "
             "and how many expired secrets it removed, "
