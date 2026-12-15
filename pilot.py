@@ -914,32 +914,69 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
     return "parked", evicted
 
 
+# Distinct pastes rescued from other sections ride as
+# extra fields (track CB). The page has at most a handful
+# of preserve fields per kind; cap what one submit can
+# park so a crafted form cannot evict real versions in
+# bulk.
+MAX_EXTRA_CARRY = 3
+
+
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
     """Park unsaved text from both boxes (track BU).
 
     Restoring or undoing one kind reloads the page, so
     unsaved text in the other kind box would be lost too.
     The form carries current_body for the restored kind and
-    other_body for the other kind. Returns (displaced,
-    evicted): displaced is None, the one kind parked, or
-    "both" when both boxes had unsaved text.
+    other_body for the other kind. Distinct pastes left in
+    other sections ride as extra_current_body and
+    extra_other_body fields and park as their own versions
+    (track CB), so two different texts for one kind both
+    survive. Returns (displaced, already, evicted):
+    displaced is None, the one kind parked, or "both" when
+    both kinds had unsaved text.
     """
     other = "note" if kind == "reply" else "reply"
-    state, evicted = _park_displaced(
-        conn, operator_user_id, message_id, kind,
-        request.form.get("current_body", ""))
-    other_state, other_evicted = _park_displaced(
-        conn, operator_user_id, message_id, other,
-        request.form.get("other_body", ""))
-    parked = [k for k, st in ((kind, state), (other, other_state))
-              if st == "parked"]
-    kept = [k for k, st in ((kind, state), (other, other_state))
-            if st == "kept"]
+    states = {}
+    evicted = 0
+    extra_parked = 0
+    for park_kind, field in ((kind, "current_body"),
+                             (other, "other_body")):
+        # Extras park first, main text last, so eviction
+        # at the version cap cannot drop the operator's
+        # most current text within the same submit; a
+        # main text whose stored match was evicted by an
+        # extra simply parks as a new version.
+        extras = request.form.getlist(
+            "extra_" + field)[:MAX_EXTRA_CARRY]
+        bodies = extras + [request.form.get(field, "")]
+        kind_states = []
+        for index, body in enumerate(bodies):
+            state, body_evicted = _park_displaced(
+                conn, operator_user_id, message_id,
+                park_kind, body)
+            kind_states.append(state)
+            evicted += body_evicted
+            if index < len(extras) and state == "parked":
+                extra_parked += 1
+        # One kind can park several distinct texts; it
+        # counts as parked if any was new, kept only when
+        # every text already matched a stored version.
+        if "parked" in kind_states:
+            states[park_kind] = "parked"
+        elif "kept" in kind_states:
+            states[park_kind] = "kept"
+        else:
+            states[park_kind] = None
+    parked = [k for k in (kind, other)
+              if states[k] == "parked"]
+    kept = [k for k in (kind, other)
+            if states[k] == "kept"]
     displaced = "both" if len(parked) == 2 else (
         parked[0] if parked else None)
     already = "both" if len(kept) == 2 else (
         kept[0] if kept else None)
-    return displaced, already, evicted + other_evicted
+    return displaced, already, evicted, extra_parked
 
 
 def purge_expired_drafts(db_path, now=None):
@@ -1343,6 +1380,9 @@ def admin_support():
         draft_displaced=request.args.get(
             "draft_displaced") or "",
         draft_kept=request.args.get("draft_kept") or "",
+        draft_extra=min(
+            10, max(0, request.args.get(
+                "draft_extra", 0, type=int) or 0)),
         discarded_groups=discarded_groups,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
@@ -1677,7 +1717,8 @@ def admin_support_draft_undiscard(message_id):
     if kind not in ("reply", "note"):
         kind = "reply"
     with _connect(_db()) as conn:
-        displaced, already, park_evicted = _park_both_kinds(
+        (displaced, already, park_evicted,
+         extra_parked) = _park_both_kinds(
             conn, session.get("user_id"), message_id, kind)
         restored, evicted, expired = _undiscard_draft(
             conn, session.get("user_id"), message_id, kind,
@@ -1687,11 +1728,13 @@ def admin_support_draft_undiscard(message_id):
         return _admin_back(
             done="draft_undo_expired" if expired
             else "draft_undo_gone",
-            draft_displaced=displaced, draft_kept=already)
+            draft_displaced=displaced, draft_kept=already,
+            draft_extra=extra_parked or None)
     return _admin_back(
         done="draft_undiscarded",
         draft_evicted=1 if (evicted or park_evicted) else None,
-        draft_displaced=displaced, draft_kept=already)
+        draft_displaced=displaced, draft_kept=already,
+        draft_extra=extra_parked or None)
 
 
 @bp.route("/admin/support/<int:message_id>/draft-restore",
@@ -1711,6 +1754,7 @@ def admin_support_draft_restore(message_id):
     displaced = None
     already = None
     evicted = 0
+    extra_parked = 0
     if draft_id is not None:
         with _connect(_db()) as conn:
             live = conn.execute(
@@ -1722,7 +1766,8 @@ def admin_support_draft_restore(message_id):
                  message_id, kind)).fetchone()
             if live is None:
                 return _admin_back(done="draft_undo_gone")
-            displaced, already, evicted = _park_both_kinds(
+            (displaced, already, evicted,
+             extra_parked) = _park_both_kinds(
                 conn, session.get("user_id"), message_id, kind)
             # Parking may have evicted the target itself when
             # the cap was full; the version the operator
@@ -1765,7 +1810,8 @@ def admin_support_draft_restore(message_id):
     return _admin_back(
         done="draft_restored",
         draft_evicted=1 if evicted else None,
-        draft_displaced=displaced, draft_kept=already)
+        draft_displaced=displaced, draft_kept=already,
+        draft_extra=extra_parked or None)
 
 
 @bp.route("/admin/support/<int:message_id>/reopen", methods=["POST"])

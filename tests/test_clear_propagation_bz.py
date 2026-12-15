@@ -71,8 +71,10 @@ def test_disclosure_labels_name_subject(app_client):
     assert page.count(
         "&ldquo;Invoice file rejected&rdquo;") >= 2
     assert f"(#{mid})" in page
-    assert "rescued only when the matching box here" in page
-    assert "clearing one preserve field clears the" in page
+    # Track CB wording: distinct pastes both survive,
+    # clear propagation is identical-only.
+    assert "both are saved as versions" in page
+    assert "clears only identical text in other" in page
     assert "Invoice file rejected" in page
     # No disclosure summary is left generic per kind.
     assert "Before restoring: preserve text" not in page

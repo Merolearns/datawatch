@@ -771,6 +771,10 @@ RECOVERY_STEPS = [
     # Track BZ: clear propagation and cross-form sync
     # between two preserve fields in-browser.
     "admin-clear-propagation", "admin-cross-form-sync",
+    # Track CB: a different sibling paste survives a
+    # clear, and two distinct pastes both park.
+    "admin-distinct-clear-kept",
+    "admin-distinct-sync-both-parked",
 ]
 
 
