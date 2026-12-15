@@ -69,7 +69,7 @@ def test_inventory_bounds_and_ax_labels():
     pages = {p["name"]: p
              for p in harness.page_inventory(3, 9, "tok", "exp")}
     assert pages["beta-accept"]["path"] == "/beta-accept"
-    assert pages["beta-accept"].get("auth")
+    assert pages["beta-accept"].get("auth3")
     assert pages["pilot-data-terms"]["path"] == \
         "/pilot-data-terms"
     for name in ("beta-accept", "pilot-data-terms"):
@@ -163,6 +163,11 @@ def test_seed_unaccepted_account_is_blocked(tmp_path):
         created_at=unaccepted.get("created_at"))
     assert state["blocked"] is True
     assert state["accepted"] is False
+    second = store.get_user(db_path, "proof-unaccepted-2")
+    second_state = pilot.beta_acceptance_state(
+        db_path, second["id"], "proof-unaccepted-2",
+        created_at=second.get("created_at"))
+    assert second_state["blocked"] is True
     owner = store.get_user(db_path, "proof-owner")
     owner_state = pilot.beta_acceptance_state(
         db_path, owner["id"], "proof-owner",
@@ -210,3 +215,6 @@ def test_partial_acceptance_preserves_ticked_box(tmp_path):
     limits = body.split('name="accept_limits"')[1].split(">")[0]
     assert "checked" in beta
     assert "checked" not in limits
+    assert 'aria-invalid="true"' in limits
+    assert 'aria-describedby="error-summary"' in limits
+    assert "aria-invalid" not in beta
