@@ -1518,33 +1518,60 @@ async function keyboardRecovery(sessionId) {
     path = await waitPath(sessionId, "^/$");
     await navigate(sessionId, config.base + "/admin/support");
     await sleep(300);
+    // Track CV: a second real conversation (track CS)
+    // sits below the main thread, and its restore
+    // buttons are the next tab stops after the main
+    // note box. Scope every displacement predicate to
+    // the main section, or tabbing forward restores
+    // the second thread's version and the typed text
+    // in the main boxes is never parked.
+    const inMainSection =
+      '(() => { const section = ' +
+      'el.closest("section[data-conversation]"); ' +
+      'const head = section ? ' +
+      'section.querySelector("h2") : null; ' +
+      'return !!head && head.textContent.trim() === ' +
+      '"Proof support thread"; })()';
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
-      'el.closest("form").action.includes("/reply")');
+      'el.closest("form").action.includes("/reply") && ' +
+      inMainSection);
     await pressCtrlA(sessionId);
     await typeText(sessionId, "Typed in the reply box, unparked.");
     // Cross-kind (track BU): unsaved note text must park
     // too when a reply version is restored.
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
-      'el.closest("form").action.includes("/note")');
+      'el.closest("form").action.includes("/note") && ' +
+      inMainSection);
     await pressCtrlA(sessionId);
     await typeText(sessionId, "Typed in the note box, unparked.");
     hit = await tabUntil(sessionId,
       'el.tagName === "BUTTON" && el.textContent.trim() === ' +
       '"Restore this version instead" && ' +
       '(el.getAttribute("aria-label") || "")' +
-      '.startsWith("Restore reply version")');
+      '.startsWith("Restore reply version") && ' +
+      inMainSection);
     await pressKey(sessionId, "Enter", "Enter", 13);
     await waitFor(sessionId,
       "document.body.textContent.includes(" +
       "'nothing you typed was lost')");
-    state = await evaluate(sessionId, `(() => ({
-      body: document.body.textContent.replace(/\\s+/g, " "),
-      reply: (document.querySelector(
-        'form[action*="/reply"] textarea[name="body"]') || {})
-        .value || "",
-    }))()`);
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const main = sections.find((section) => {
+        const head = section.querySelector("h2");
+        return head && head.textContent.trim() ===
+          "Proof support thread";
+      });
+      const reply = main ? main.querySelector(
+        'form[action*="/reply"] textarea[name="body"]')
+        : null;
+      return {
+        body: document.body.textContent.replace(/\\s+/g, " "),
+        reply: reply ? reply.value : "",
+      };
+    })()`);
     await step("admin-displacement-parked",
       state.body.includes("nothing you typed was lost") &&
         state.body.includes(
@@ -1566,23 +1593,33 @@ async function keyboardRecovery(sessionId) {
     // line, so it is not parked again as a stale version.
     hit = await tabUntil(sessionId,
       'el.tagName === "SUMMARY" && ' +
-      'el.textContent.includes("preserve text")');
+      'el.textContent.includes("preserve text") && ' +
+      inMainSection);
     await pressKey(sessionId, "Enter", "Enter", 13);
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && ' +
-      'el.getAttribute("data-current-body") === "reply"');
+      'el.getAttribute("data-current-body") === "reply" && ' +
+      inMainSection);
     await typeText(sessionId, "Older parked reply version.");
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
-      'el.closest("form").action.includes("/reply")');
+      'el.closest("form").action.includes("/reply") && ' +
+      inMainSection);
     await pressCtrlA(sessionId);
     await pressKey(sessionId, "Backspace", "Backspace", 8);
     await sleep(100);
     state = await evaluate(sessionId, `(() => {
-      const carry = document.querySelector(
-        '[data-current-body="reply"]');
-      const status = document.querySelector(
-        "[data-carry-status]");
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const main = sections.find((section) => {
+        const head = section.querySelector("h2");
+        return head && head.textContent.trim() ===
+          "Proof support thread";
+      });
+      const carry = main ? main.querySelector(
+        '[data-current-body="reply"]') : null;
+      const status = main ? main.querySelector(
+        "[data-carry-status]") : null;
       return {
         carry: carry ? carry.value : "missing",
         status: status ? status.textContent : "",
