@@ -209,7 +209,9 @@ def test_mail_breaker_operator_reset_audited(
     assert len(events) == 1
     owner = store.get_user(db, "owner")
     assert events[0]["actor_user_id"] == owner["id"]
-    assert events[0]["metadata"] == {"was_open": True}
+    assert events[0]["metadata"]["was_open"] is True
+    assert events[0]["metadata"]["failures_before"] == 0
+    assert events[0]["metadata"]["resume_before"]
 
 
 def test_webhook_hourly_cap_persists_across_restart(
@@ -279,3 +281,46 @@ def test_failures_while_paused_do_not_extend_pause(
     assert state["open"] is True
     assert state["resume"] == resume
     assert state["failures"] == 0
+
+
+def test_reset_closed_breaker_keeps_failure_count(
+        client, db, monkeypatch):
+    # Repeated resets at four failures must not defeat
+    # the pause: only an open breaker resets.
+    _mail_env(monkeypatch)
+    monkeypatch.setattr(mailer, "_post_json", lambda *a, **k: 500)
+    for _ in range(mailer.CIRCUIT_FAILURES - 1):
+        mailer.send_now("x@y.example", "s", "t")
+    assert mailer.reset_circuit(actor_user_id=1) is False
+    state = mailer.circuit_state()
+    assert state["open"] is False
+    assert state["failures"] == mailer.CIRCUIT_FAILURES - 1
+    # The fifth failure still opens the breaker.
+    mailer.send_now("x@y.example", "s", "t")
+    assert mailer.circuit_state()["open"] is True
+    events = store.list_audit_log(
+        db, event_type="mail_circuit_reset")
+    assert events[0]["metadata"]["was_open"] is False
+    assert events[0]["metadata"]["failures_before"] == \
+        mailer.CIRCUIT_FAILURES - 1
+
+
+def test_mail_cap_counts_failed_attempts_after_reset(
+        client, db, monkeypatch):
+    # Failed attempts reserve daily-cap allowance before
+    # the network call and are never refunded, so reset
+    # cycles cannot generate unbounded provider attempts.
+    _mail_env(monkeypatch, cap=mailer.CIRCUIT_FAILURES)
+    calls = []
+    monkeypatch.setattr(
+        mailer, "_post_json",
+        lambda *a, **k: calls.append(1) or 500)
+    for _ in range(mailer.CIRCUIT_FAILURES):
+        mailer.send_now("x@y.example", "s", "t")
+    assert mailer.circuit_state()["open"] is True
+    assert mailer.reset_circuit(actor_user_id=1) is True
+    assert mailer.circuit_state()["open"] is False
+    # Cap is exhausted by the failed attempts: no more
+    # network calls today.
+    assert mailer.send_now("x@y.example", "s", "t") is False
+    assert len(calls) == mailer.CIRCUIT_FAILURES
