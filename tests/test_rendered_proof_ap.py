@@ -119,11 +119,14 @@ def test_page_inventory_covers_public_and_auth_pages():
                      "dashboard",
                      "builder", "dataset", "run", "digest",
                      "not-found", "expired-share",
-                     "empty-dashboard"]
+                     "empty-dashboard", "beta-accept",
+                     "pilot-data-terms"]
     public = [p["name"] for p in pages
-              if not p.get("auth") and not p.get("auth2")]
+              if not p.get("auth") and not p.get("auth2")
+              and not p.get("auth3")]
     assert public == ["landing", "login", "checker", "share",
-                      "not-found", "expired-share"]
+                      "not-found", "expired-share",
+                      "pilot-data-terms"]
     assert [p["name"] for p in pages if p.get("pdf")] == ["share", "run"]
 
 

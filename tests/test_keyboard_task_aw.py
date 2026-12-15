@@ -188,7 +188,8 @@ def test_subset_flags_refused_in_ci():
 def test_ax_pages_cover_the_core_pages():
     module = _harness()
     assert module.AX_PAGES == [
-        "landing", "builder", "dataset", "run", "share"]
+        "landing", "builder", "dataset", "run", "share",
+        "beta-accept", "pilot-data-terms"]
 
 
 def test_driver_wires_task_and_ax():

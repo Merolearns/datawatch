@@ -222,6 +222,9 @@ REQUIRED = {
     "lockout": ["a [Forgot your password?]"],
     "draft-banner": ["button [Restore draft]",
                      "button [Discard draft]"],
+    "beta-partial-error": [
+        "button [Accept and continue]",
+        "a [beta terms (version 2)]"],
 }
 
 
@@ -242,6 +245,7 @@ def _recovery():
         _crisis("expired-form", 19),
         _crisis("lockout", 20),
         _crisis("draft-banner", 112),
+        _crisis("beta-partial-error", 20),
     ]}
 
 
@@ -287,4 +291,7 @@ def test_driver_captures_crisis_states():
               ).read_text()
     for name in ("expired-form", "lockout", "draft-banner"):
         assert f'crisisAudit(sessionId, "{name}")' in driver
+    # Track DT call wraps across lines.
+    assert 'crisisAudit(\n      sessionId, ' \
+        '"beta-partial-error")' in driver
     assert "return { steps, crisis }" in driver
