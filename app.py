@@ -3190,6 +3190,9 @@ def create_app(db_path=None):
                 },
                 user_id=user_id,
             )
+            if pilot.beta_acceptance_state(
+                    db_path, user_id, username)["blocked"]:
+                return redirect("/beta-accept?next=/")
             pending = checker.claim_pending_contract(db_path, user_id)
             return redirect(pending or url_for("dashboard"))
         except ValueError as e:
@@ -3275,6 +3278,10 @@ def create_app(db_path=None):
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 trust.stamp_session(user)
+                if pilot.beta_acceptance_state(
+                        db_path, user["id"],
+                        user["username"])["blocked"]:
+                    return redirect("/beta-accept?next=/")
                 pending = checker.claim_pending_contract(db_path, user["id"])
                 return redirect(
                     pending or _safe_next(request.args.get("next"))
