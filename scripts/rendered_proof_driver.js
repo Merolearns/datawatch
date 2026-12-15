@@ -1676,7 +1676,8 @@ async function keyboardRecovery(sessionId) {
         status: status ? status.textContent : "",
         statusVisible: !!rect && rect.height > 0 &&
           rect.width > 0 && style.display !== "none" &&
-          style.visibility !== "hidden",
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0,
       };
     })()`);
     await step("admin-stale-paste-cleared",
@@ -2641,14 +2642,18 @@ async function keyboardRecovery(sessionId) {
           : null;
         return box ? box.value : "missing";
       };
+      const main = bySubject("Proof support thread");
       return {
-        mainReply: replyOf(
-          bySubject("Proof support thread")),
+        mainReply: replyOf(main),
+        mainRestoreCount: main ? main.querySelectorAll(
+          "button[aria-label^='Restore']").length : -1,
         secondReply: replyOf(
           bySubject("Second proof support thread")),
       };
     })()`);
     const mainReplyBefore = state.mainReply;
+    const mainRestoreCountBefore =
+      state.mainRestoreCount;
     const secondReplyBefore = state.secondReply;
     const inSecondSection =
       '(() => { const section = ' +
@@ -2664,6 +2669,11 @@ async function keyboardRecovery(sessionId) {
       '.startsWith("Restore reply version") && ' +
       inSecondSection);
     const secondRestoreHit = hit.found;
+    // Marker dies with the pre-restore document, so
+    // the wait below proves the value survived the
+    // reload, not an optimistic pre-reload update.
+    await evaluate(sessionId,
+      "window.__proofPreRestore = true; true");
     await pressKey(sessionId, "Enter", "Enter", 13);
     await waitFor(sessionId,
       "(() => { const sections = Array.from(document" +
@@ -2675,7 +2685,8 @@ async function keyboardRecovery(sessionId) {
       "const box = second ? second.querySelector(" +
       "'form[action*=\"/reply\"] textarea[name=\"body\"]')" +
       " : null;" +
-      "return !!box && box.value ===" +
+      "return !window.__proofPreRestore && !!box &&" +
+      "box.value ===" +
       "'Older second parked reply version.'; })()");
     state = await evaluate(sessionId, `(() => {
       const sections = Array.from(document.querySelectorAll(
@@ -2693,9 +2704,11 @@ async function keyboardRecovery(sessionId) {
       };
       const second = bySubject(
         "Second proof support thread");
+      const main = bySubject("Proof support thread");
       return {
-        mainReply: replyOf(
-          bySubject("Proof support thread")),
+        mainReply: replyOf(main),
+        mainRestoreCount: main ? main.querySelectorAll(
+          "button[aria-label^='Restore']").length : -1,
         secondReply: replyOf(second),
         secondText: second
           ? second.textContent.replace(/\\s+/g, " ")
@@ -2709,6 +2722,8 @@ async function keyboardRecovery(sessionId) {
         state.secondReply ===
           "Older second parked reply version." &&
         state.mainReply === mainReplyBefore &&
+        state.mainRestoreCount ===
+          mainRestoreCountBefore &&
         state.secondText.includes(
           "Newest second parked reply version."),
       "restore-hit " + secondRestoreHit +

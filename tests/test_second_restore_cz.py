@@ -42,6 +42,9 @@ def test_second_restore_step_required_and_scoped():
     assert "Newest second parked reply version." in block
     assert "Older second parked reply version." in block
     assert "mainReplyBefore" in block
+    assert "mainRestoreCountBefore" in block
+    # Wait proves the value survived the reload.
+    assert "__proofPreRestore" in block
     # Runs after the tab-stop bound it would disturb.
     assert driver.index('step("admin-tab-stops"') < start
 
@@ -64,5 +67,6 @@ def test_stale_paste_status_visible():
     assert "getBoundingClientRect" in block
     assert 'style.display !== "none"' in block
     assert 'style.visibility !== "hidden"' in block
+    assert "Number(style.opacity) > 0" in block
     step_block = driver[end:end + 600]
     assert "state.statusVisible" in step_block
