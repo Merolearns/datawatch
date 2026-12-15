@@ -1015,10 +1015,16 @@ def _operator_drafts(conn, operator_user_id):
         " WHERE created_at < ? AND discarded_at IS NULL",
         (cutoff,))
     drafts = [dict(r) for r in conn.execute(
-        "SELECT id, message_id, kind, body, final,"
-        " corrects_note_id, created_at FROM support_drafts"
-        " WHERE operator_user_id=? AND discarded_at IS NULL"
-        " ORDER BY message_id, kind, created_at DESC, id DESC",
+        "SELECT d.id, d.message_id, d.kind, d.body, d.final,"
+        " d.corrects_note_id, d.created_at,"
+        " COALESCE(m.subject, '') AS subject"
+        " FROM support_drafts d"
+        " LEFT JOIN support_messages m"
+        " ON m.id = d.message_id"
+        " WHERE d.operator_user_id=?"
+        " AND d.discarded_at IS NULL"
+        " ORDER BY d.message_id, d.kind,"
+        " d.created_at DESC, d.id DESC",
         (operator_user_id,))]
     return [_annotate_draft(d) for d in drafts]
 

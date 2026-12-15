@@ -61,7 +61,8 @@ def test_carry_field_is_a_nojs_disclosure(app_client):
     page = client.get("/admin/support").get_data(as_text=True)
     # Visible paste field inside a details disclosure, not a
     # hidden input only JavaScript can fill.
-    assert "Before restoring: preserve text currently in" in page
+    assert "Before restoring an older version in" in page
+    assert "preserve text" in page
     assert re.search(
         r'<textarea name="current_body"[^>]*'
         r'data-current-body="reply">', page)

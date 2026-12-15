@@ -246,6 +246,25 @@ def seed(db_path, password):
                 " (operator_user_id, message_id, kind, body,"
                 " created_at) VALUES (?, ?, 'reply', ?, ?)",
                 (admin_id, message_id, body, now))
+        # Track BZ: a discarded reply version in the undo
+        # window adds a second reply preserve field (the
+        # discarded undo form) for the same conversation,
+        # so clear propagation and cross-form sync can be
+        # exercised between the two forms in-browser. The
+        # discard time is stamped ahead so a long or
+        # retried CI run cannot expire the undo window
+        # before the admin steps execute.
+        discard_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            + datetime.timedelta(minutes=30)).isoformat()
+        conn.execute(
+            "INSERT INTO support_drafts"
+            " (operator_user_id, message_id, kind, body,"
+            " created_at, discarded_at)"
+            " VALUES (?, ?, 'reply', ?, ?, ?)",
+            (admin_id, message_id,
+             "Discarded parked reply version.", now,
+             discard_at))
         conn.commit()
     # Recovery fixture (track AZ): a failed run with a
     # warning-severity violation the keyboard script
@@ -743,6 +762,9 @@ RECOVERY_STEPS = [
     "admin-stale-paste-cleared",
     # Track BU: admin page tab stops within bound.
     "admin-tab-stops",
+    # Track BZ: clear propagation and cross-form sync
+    # between two preserve fields in-browser.
+    "admin-clear-propagation", "admin-cross-form-sync",
 ]
 
 

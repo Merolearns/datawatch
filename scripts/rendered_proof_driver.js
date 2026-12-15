@@ -1564,7 +1564,7 @@ async function keyboardRecovery(sessionId) {
     // line, so it is not parked again as a stale version.
     hit = await tabUntil(sessionId,
       'el.tagName === "SUMMARY" && ' +
-      'el.textContent.includes("Before restoring")');
+      'el.textContent.includes("preserve text")');
     await pressKey(sessionId, "Enter", "Enter", 13);
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && ' +
@@ -1592,6 +1592,101 @@ async function keyboardRecovery(sessionId) {
           "Paste cleared because the reply box was cleared"),
       "carry " + JSON.stringify(state.carry) +
         " status " + JSON.stringify(state.status));
+
+    // Clear propagation and cross-form sync (track BZ):
+    // the seeded discarded version gives this conversation
+    // two reply preserve fields, one in the discarded undo
+    // form and one in the message restore form. Clearing
+    // one must clear the other, and a paste left only in
+    // the discarded form must still be parked when the
+    // restore button in the message form is clicked.
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+    const focusReplyCarry = async (index) => {
+      await evaluate(sessionId,
+        "document.querySelectorAll(" +
+        "'[data-current-body=\"reply\"]')[" + index +
+        "].focus(); true");
+    };
+    await focusReplyCarry(0);
+    await typeText(sessionId, "Paste to clear everywhere.");
+    await focusReplyCarry(1);
+    await typeText(sessionId, "Paste to clear everywhere.");
+    // Both fields must be distinct forms holding the
+    // paste before the clear, or the step proves nothing.
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      return {
+        count: carries.length,
+        values: Array.from(carries).map((c) => c.value),
+        actions: Array.from(carries).map((c) => {
+          const form = c.closest("form");
+          return form ? form.getAttribute("action") : "";
+        }),
+      };
+    })()`);
+    const distinctForms = state.count === 2 &&
+      state.values.every(
+        (v) => v === "Paste to clear everywhere.") &&
+      state.actions[0].includes("draft-undiscard") &&
+      state.actions[1].includes("draft-restore");
+    await focusReplyCarry(0);
+    await pressCtrlA(sessionId);
+    await pressKey(sessionId, "Backspace", "Backspace", 8);
+    await sleep(100);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      return {
+        count: carries.length,
+        values: Array.from(carries).map((c) => c.value),
+      };
+    })()`);
+    await step("admin-clear-propagation",
+      distinctForms && state.count === 2 &&
+        state.values.every((v) => v === ""),
+      "reply carry values " +
+        JSON.stringify(state.values));
+    // Run-unique token, present only in the discarded
+    // form's field before submit: after navigation it can
+    // only appear on the page as a parked draft version.
+    const syncToken = "Cross-form paste " + Date.now() + ".";
+    await focusReplyCarry(0);
+    await typeText(sessionId, syncToken);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      const reply = document.querySelector(
+        'form[action*="/reply"] textarea[name="body"]');
+      return {
+        source: carries[0] ? carries[0].value : "missing",
+        destination: carries[1] ? carries[1].value : "missing",
+        reply: reply ? reply.value : "missing",
+      };
+    })()`);
+    const syncReady = state.source === syncToken &&
+      state.destination === "" && state.reply === "";
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === ' +
+      '"Restore this version instead"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.textContent.includes(" +
+      "'nothing you typed was lost')");
+    state = await evaluate(sessionId, `(() => ({
+      body: document.body.textContent.replace(/\\s+/g, " "),
+      reply: (document.querySelector(
+        'form[action*="/reply"] textarea[name="body"]') || {})
+        .value || "",
+    }))()`);
+    await step("admin-cross-form-sync",
+      syncReady && state.body.includes(syncToken) &&
+        state.body.includes("nothing you typed was lost") &&
+        state.reply !== "" && state.reply !== syncToken,
+      "reply box " + JSON.stringify(state.reply) +
+        " paste-present " + state.body.includes(syncToken));
 
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so

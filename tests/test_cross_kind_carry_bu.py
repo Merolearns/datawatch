@@ -129,7 +129,8 @@ def test_one_disclosure_per_kind_list(app_client):
     # Two older versions, one grouped restore form, one
     # preserve disclosure summary (one tab stop, not two).
     assert page.count("Restore this version instead") == 2
-    assert page.count("Before restoring: preserve text") == 1
+    assert page.count(
+        "Before restoring an older version in") == 1
     assert page.count('name="other_body"') == 1
     assert "update or clear the matching field below" in page
 
