@@ -30,14 +30,16 @@ Alerts are delivered in the app and by webhook if you set one
 up. Email alerts are not enabled yet, so do not rely on email
 to hear about a failed delivery.</p>
 {% if error %}
-<p class="note" role="alert">{{ error }}</p>
+<p class="note" role="alert" id="error-summary"
+   tabindex="-1">{{ error }}</p>
 {% endif %}
 <form method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="next" value="{{ next_path }}">
   <p>
     <label>
-      <input type="checkbox" name="accept_beta" value="1">
+      <input type="checkbox" name="accept_beta" value="1"
+             {% if request.form.get('accept_beta') == '1' %}checked{% endif %}>
       I accept the beta terms version {{ state.version }} and
       the pilot data terms, and I will start with synthetic or
       anonymized files.
@@ -45,7 +47,8 @@ to hear about a failed delivery.</p>
   </p>
   <p>
     <label>
-      <input type="checkbox" name="accept_limits" value="1">
+      <input type="checkbox" name="accept_limits" value="1"
+             {% if request.form.get('accept_limits') == '1' %}checked{% endif %}>
       I understand alerts are in-app and webhook only; email
       alerts are not enabled yet.
     </label>

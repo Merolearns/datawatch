@@ -24,6 +24,11 @@ ENTRIES = [
             "off-host copy decrypts and restores; the "
             "ops page warns when no off-host copy is "
             "recorded or the last one is stale.",
+            "Accessibility: the beta acceptance gate "
+            "is now walked keyboard-only in the "
+            "rendered proof, including the partial-"
+            "acceptance error state, and the pilot "
+            "data terms page joins the audited pages.",
             "Pilot: new accounts now accept the beta "
             "terms and pilot data terms before creating "
             "their first dataset, with the acceptance "

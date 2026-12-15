@@ -3260,6 +3260,145 @@ async function keyboardRecovery(sessionId) {
         " tab stops on admin support after restores" +
         " (bound 65-77, post = pre + 2 x held)");
 
+    // Track DT: the unaccepted account walks the
+    // beta-accept gate keyboard-only. Sign out of the
+    // admin session, sign in as proof-unaccepted (seeded
+    // acceptance-required, never accepted), and the
+    // sign-in itself must land on the gate.
+    await navigate(sessionId, config.base + "/");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Log out"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!document.querySelector('form[action$=logout]')");
+    await navigate(sessionId, config.base + "/login");
+    hit = await tabUntil(sessionId, 'el.id === "username"');
+    await typeText(sessionId, config.unacceptedUsername);
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    await typeText(sessionId, config.password);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.type === "submit"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/beta-accept$");
+    const gate = await evaluate(sessionId, `(() => {
+      const beta = document.querySelector(
+        'input[name="accept_beta"]');
+      const limits = document.querySelector(
+        'input[name="accept_limits"]');
+      const labelOf = (input) => input && input.closest("label")
+        ? input.closest("label").textContent
+            .trim().replace(/\\s+/g, " ") : "";
+      return {
+        heading: document.body.innerText
+          .includes("Before your first dataset"),
+        betaLabel: labelOf(beta),
+        limitsLabel: labelOf(limits),
+        betaChecked: !!(beta && beta.checked),
+        limitsChecked: !!(limits && limits.checked),
+      };
+    })()`);
+    await step("beta-accept-lands",
+      path === "/beta-accept" && gate.heading &&
+        gate.betaLabel.includes("I accept the beta terms") &&
+        gate.betaLabel.includes("synthetic or") &&
+        gate.limitsLabel.includes(
+          "email alerts are not enabled yet") &&
+        !gate.betaChecked && !gate.limitsChecked,
+      "landed on " + path + ", heading " + gate.heading +
+        ", beta label " + JSON.stringify(gate.betaLabel) +
+        ", limits label " +
+        JSON.stringify(gate.limitsLabel));
+
+    // Partial acceptance: tick only the beta box and
+    // submit. The error state must name the fix, keep
+    // the user on the gate, and leave both boxes
+    // unticked so nothing is silently half-accepted.
+    hit = await tabUntil(sessionId,
+      'el.tagName === "INPUT" && el.name === "accept_beta"');
+    await pressKey(sessionId, " ", "Space", 32);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Accept and continue"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "!!document.querySelector('[role=\"alert\"]')");
+    const partial = await evaluate(sessionId, `(() => {
+      const alert = document.querySelector('[role="alert"]');
+      const beta = document.querySelector(
+        'input[name="accept_beta"]');
+      const limits = document.querySelector(
+        'input[name="accept_limits"]');
+      return {
+        path: location.pathname,
+        alert: alert ? alert.textContent.trim() : "",
+        betaChecked: !!(beta && beta.checked),
+        limitsChecked: !!(limits && limits.checked),
+        alertFocused: document.activeElement ===
+          document.getElementById("error-summary"),
+      };
+    })()`);
+    await step("beta-partial-error",
+      partial.path === "/beta-accept" &&
+        partial.alert.includes("Tick both boxes") &&
+        partial.betaChecked && !partial.limitsChecked &&
+        partial.alertFocused,
+      "path " + partial.path + ", alert " +
+        JSON.stringify(partial.alert) + ", checked " +
+        partial.betaChecked + "/" + partial.limitsChecked +
+        ", alert focused " + partial.alertFocused);
+
+    // The error state itself must stay keyboard-crossable
+    // within its recorded bound, recovery controls
+    // reachable, Shift+Tab mirroring forward (judged in
+    // crisis_defects; the step names the count here).
+    const betaCrisis = await crisisAudit(
+      sessionId, "beta-partial-error");
+    crisis.push(betaCrisis);
+    await step("beta-error-traversal",
+      betaCrisis.tabStops >= 17 && betaCrisis.tabStops <= 23 &&
+        betaCrisis.elements.some((el) =>
+          el.includes("Accept and continue")),
+      betaCrisis.tabStops +
+        " tab stops on partial-acceptance error state" +
+        " (bound 17-23)");
+
+    // Tick the remaining box by keyboard from the top
+    // of the page (the traversal ended at the last
+    // stop; the beta box stayed ticked through the
+    // error render).
+    await evaluate(sessionId,
+      "(() => { const el = document.querySelector(" +
+      "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
+      "return true; })()");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "INPUT" && el.name === "accept_limits"');
+    await pressKey(sessionId, " ", "Space", 32);
+    const both = await evaluate(sessionId, `(() => ({
+      beta: document.querySelector(
+        'input[name="accept_beta"]').checked,
+      limits: document.querySelector(
+        'input[name="accept_limits"]').checked,
+    }))()`);
+    await step("beta-accept-both",
+      both.beta && both.limits,
+      "checked " + both.beta + "/" + both.limits);
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && ' +
+      'el.textContent.trim() === "Accept and continue"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    path = await waitPath(sessionId, "^/$");
+    const dashAfter = await waitFor(sessionId,
+      "document.body && document.body.innerText" +
+      ".includes('New dataset')");
+    const gateGone = await evaluate(sessionId,
+      "!document.body.innerText" +
+      ".includes('Before your first dataset')");
+    await step("beta-accept-dashboard",
+      path === "/" && dashAfter && gateGone,
+      "landed on " + path + ", dashboard " + dashAfter +
+        ", gate gone " + gateGone);
+
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });
