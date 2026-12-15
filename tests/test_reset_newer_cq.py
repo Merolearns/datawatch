@@ -127,8 +127,9 @@ def test_newer_stable_under_inserts(app_client):
 
 def test_per_section_hint_pinned():
     js = (ROOT / "static" / "app.js").read_text()
-    assert "var staleSaltHintShown = {};" in js
-    assert "staleSaltHintShown[signal.conversation]" in js
+    assert "new Set()" in js
+    assert "staleSaltHintShown.has(" in js
+    assert "staleSaltHintShown.add(" in js
     assert "staleSaltHintShown = true" not in js
     proof = (ROOT / "scripts"
              / "rendered_proof.py").read_text()

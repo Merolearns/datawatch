@@ -264,7 +264,7 @@
         "that cleared it stay cleared.";
     });
   }
-  var staleSaltHintShown = {};
+  var staleSaltHintShown = new Set();
   var seenCarryNonces = {};
   function showStaleSaltHint(signal) {
     // Once per conversation section (track CQ), and
@@ -273,7 +273,8 @@
     // reach other conversations, and a second stale
     // conversation still gets its own hint. Nothing
     // is cleared.
-    if (staleSaltHintShown[signal.conversation]) return;
+    if (staleSaltHintShown.has(signal.conversation) ||
+        staleSaltHintShown.size >= 5) return;
     var sections = document.querySelectorAll(
       '[data-conversation="' + signal.conversation + '"]');
     for (var i = 0; i < sections.length; i++) {
@@ -288,10 +289,11 @@
       // held; a tab merely viewing the conversation
       // has nothing stale to reload for.
       if (!status || !carry.value.trim()) continue;
-      staleSaltHintShown[signal.conversation] = true;
+      staleSaltHintShown.add(signal.conversation);
       status.textContent = "A clear from another tab " +
         "could not be checked here because this tab " +
-        "may be using an older sign-in. Reload this " +
+        "may be using an older sign-in. Copy the text " +
+        "below first if you need it, then reload this " +
         "tab, " +
         "then check the " + signal.kind + " text in " +
         "this section before continuing.";

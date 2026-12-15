@@ -2072,7 +2072,7 @@ async function keyboardRecovery(sessionId) {
         state.values.every(
           (v) => v === isolationText) &&
         state.status.includes("older sign-in") &&
-        state.status.includes("Reload this tab"),
+        state.status.includes("reload this tab"),
       "reply carry values " +
         JSON.stringify(state.values) +
         " status " + JSON.stringify(state.status));

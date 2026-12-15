@@ -160,7 +160,7 @@ def test_stale_salt_hint_pinned():
     assert "showStaleSaltHint" in js
     assert "staleSaltHintShown" in js
     assert "older sign-in" in js
-    assert "Reload this " in js
+    assert "reload this " in js
     hint = js.split("function showStaleSaltHint")[1]
     hint = hint.split("window.addEventListener")[0]
     assert "carry.value =" not in hint
