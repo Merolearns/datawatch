@@ -423,25 +423,7 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                     # (track CP), same transaction so the
                     # note never claims a backfill that
                     # did not land. Count and time only.
-                    conn.execute(
-                        "CREATE TABLE IF NOT EXISTS "
-                        "webhook_backfill_meta ("
-                        "id INTEGER PRIMARY KEY "
-                        "CHECK (id = 1), "
-                        "admissions INTEGER NOT NULL, "
-                        "backfilled_at REAL NOT NULL, "
-                        "expired INTEGER NOT NULL "
-                        "DEFAULT 0)")
-                    columns = {
-                        row[1] for row in conn.execute(
-                            "PRAGMA table_info("
-                            "webhook_backfill_meta)")}
-                    if "expired" not in columns:
-                        conn.execute(
-                            "ALTER TABLE "
-                            "webhook_backfill_meta "
-                            "ADD COLUMN expired INTEGER "
-                            "NOT NULL DEFAULT 0")
+                    _ensure_backfill_meta(conn)
                     # Backfill history (track CR): last
                     # ten events, same transaction, so the
                     # ops page can show more than the most
@@ -470,13 +452,22 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                     conn.execute(
                         "INSERT INTO webhook_backfill_meta "
                         "(id, admissions, backfilled_at, "
-                        "expired) VALUES (1, ?, ?, ?) "
+                        "expired, total_events, "
+                        "total_admissions) "
+                        "VALUES (1, ?, ?, ?, 1, ?) "
                         "ON CONFLICT(id) DO UPDATE SET "
                         "admissions = excluded.admissions, "
                         "backfilled_at = "
                         "excluded.backfilled_at, "
-                        "expired = excluded.expired",
-                        (written, now, expired))
+                        "expired = excluded.expired, "
+                        "total_events = "
+                        "webhook_backfill_meta.total_events "
+                        "+ 1, "
+                        "total_admissions = "
+                        "webhook_backfill_meta."
+                        "total_admissions + "
+                        "excluded.admissions",
+                        (written, now, expired, written))
                 conn.commit()
                 # Backfill landed: drop exactly the rows
                 # written, keeping any appended while it
@@ -522,34 +513,71 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
         return False
 
 
+def _ensure_backfill_meta(conn):
+    """Create/migrate webhook_backfill_meta (tracks CP, CY).
+
+    Lifetime totals (track CY) count every backfill event
+    and admission ever written back, so pruning the
+    history to the last ten never loses the total. Rows
+    recorded before the totals existed are seeded from
+    the surviving history, the best record available;
+    events already pruned before this migration cannot
+    be recovered and are not invented."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS "
+        "webhook_backfill_meta ("
+        "id INTEGER PRIMARY KEY CHECK (id = 1), "
+        "admissions INTEGER NOT NULL, "
+        "backfilled_at REAL NOT NULL, "
+        "expired INTEGER NOT NULL DEFAULT 0, "
+        "total_events INTEGER NOT NULL DEFAULT 0, "
+        "total_admissions INTEGER NOT NULL DEFAULT 0)")
+    columns = {
+        row[1] for row in conn.execute(
+            "PRAGMA table_info(webhook_backfill_meta)")}
+    added = False
+    for column in ("expired", "total_events",
+                   "total_admissions"):
+        if column not in columns:
+            conn.execute(
+                "ALTER TABLE webhook_backfill_meta "
+                "ADD COLUMN " + column + " INTEGER "
+                "NOT NULL DEFAULT 0")
+            added = True
+    if added:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS "
+            "webhook_backfill_history ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "admissions INTEGER NOT NULL, "
+            "backfilled_at REAL NOT NULL, "
+            "expired INTEGER NOT NULL DEFAULT 0)")
+        conn.execute(
+            "UPDATE webhook_backfill_meta SET "
+            "total_events = MAX(1, (SELECT COUNT(*) "
+            "FROM webhook_backfill_history)), "
+            "total_admissions = MAX(admissions, "
+            "(SELECT COALESCE(SUM(admissions), 0) "
+            "FROM webhook_backfill_history)) "
+            "WHERE id = 1 AND total_events = 0")
+
+
 def last_webhook_backfill(db_path):
-    """(admissions, ISO UTC time, expired excluded) of
-    the last hourly-cap
+    """(admissions, ISO UTC time, expired excluded,
+    lifetime events, lifetime admissions) of the last
+    hourly-cap
     backfill, or None when none is recorded (track CP).
     Persisted with the backfill itself, so the ops page
     note survives a restart; count and time only."""
     try:
         conn = _hourly_guard_conn(db_path)
         try:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS "
-                "webhook_backfill_meta ("
-                "id INTEGER PRIMARY KEY CHECK (id = 1), "
-                "admissions INTEGER NOT NULL, "
-                "backfilled_at REAL NOT NULL, "
-                "expired INTEGER NOT NULL DEFAULT 0)")
-            columns = {
-                row[1] for row in conn.execute(
-                    "PRAGMA table_info("
-                    "webhook_backfill_meta)")}
-            if "expired" not in columns:
-                conn.execute(
-                    "ALTER TABLE webhook_backfill_meta "
-                    "ADD COLUMN expired INTEGER "
-                    "NOT NULL DEFAULT 0")
+            _ensure_backfill_meta(conn)
             row = conn.execute(
                 "SELECT admissions, backfilled_at, "
-                "expired FROM webhook_backfill_meta "
+                "expired, total_events, "
+                "total_admissions "
+                "FROM webhook_backfill_meta "
                 "WHERE id = 1"
             ).fetchone()
             conn.commit()
@@ -563,7 +591,7 @@ def last_webhook_backfill(db_path):
 
     return (row[0], datetime.datetime.fromtimestamp(
         row[1], datetime.timezone.utc).isoformat(),
-        row[2] or 0)
+        row[2] or 0, row[3] or 0, row[4] or 0)
 
 
 def webhook_backfill_history(db_path, limit=10):

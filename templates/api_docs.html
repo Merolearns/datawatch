@@ -143,7 +143,14 @@ X-API-Key: dw_your_key_here</code></pre>
   proves the endpoint again. It carries the header
   <code>X-DataWatch-Recovery-Test: 1</code> with the body unchanged, so
   receivers that must not act twice on it can filter on that header.
-  Normal deliveries do not carry the header.
+  Normal deliveries do not carry the header. The header is an
+  unauthenticated marker only: it is not signed and proves nothing
+  about who sent the request, so never use it alone for a security
+  decision, and do not let the header alone suppress a delivery
+  you would otherwise act on. Treat it like the rest of the
+  payload and authenticate the endpoint itself, for example with
+  an unguessable secret in the webhook URL path, kept out of logs
+  and rotated if it ever leaks.
 </p>
 
 <h2>Scheduled fetch</h2>

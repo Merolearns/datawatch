@@ -56,11 +56,13 @@ within the provider dedupe window.
 
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import os
 import queue
 import re
+import secrets
 import threading
 import time
 import urllib.error
@@ -78,6 +80,38 @@ CIRCUIT_DECAY_SECONDS = 3600
 # Half-open probe claim lifetime (track CP): a probe
 # that never resolves releases after this long.
 CIRCUIT_PROBE_SECONDS = 60
+# Salt for probe idempotency keys (track CY): the app
+# secret when configured, so the key is stable across
+# restarts and a crash retry reuses it; otherwise a
+# per-process random salt, matching the ephemeral
+# secret the app itself falls back to. Either way the
+# key is an HMAC, so low-entropy mail content cannot
+# be dictionary-attacked from a provider log.
+_EPHEMERAL_IDEMPOTENCY_SALT = secrets.token_bytes(32)
+
+
+def _probe_idempotency_key(incident, kind, to, subject,
+                           text):
+    """Provider idempotency key for one probe send.
+
+    HMAC-SHA256 keyed with the app secret (domain
+    separated), over the pause incident plus the mail
+    content: same incident and same mail reuse the key
+    so the provider dedupes a crash retry, a later
+    incident gets a fresh key and really sends. No
+    address or body leaves in the key, and without the
+    secret the content cannot be guessed back from it.
+    """
+    secret = os.environ.get("DATAWATCH_SECRET", "")
+    key = (secret.encode("utf-8") if secret
+           else _EPHEMERAL_IDEMPOTENCY_SALT)
+    message = "\0".join(
+        ("datawatch/mail-probe-idempotency/v1",
+         incident, kind, to.strip().lower(), subject,
+         text)).encode("utf-8")
+    digest = hmac.new(key, message,
+                      hashlib.sha256).hexdigest()
+    return "datawatch-probe-" + digest[:48]
 
 _queue = queue.Queue(maxsize=100)
 _workers = []
@@ -1077,18 +1111,16 @@ def send_now(to, subject, text, *, kind="mail"):
             # the provider returns the first result
             # instead of sending twice, while a later
             # incident with identical mail gets a fresh
-            # key and really sends. The key is a hash:
-            # no address or body leaves in it.
+            # key and really sends. The key is a
+            # salted HMAC (track CY): no address or
+            # body leaves in it, and the content cannot
+            # be guessed back from provider logs.
             incident = (
                 repr(probe_claim[3])
                 if len(probe_claim) > 3 else "unknown")
-            digest = hashlib.sha256(
-                "\0".join(
-                    (incident, kind, to.strip().lower(),
-                     subject, text)).encode("utf-8")
-            ).hexdigest()
             headers["Idempotency-Key"] = (
-                "datawatch-probe-" + digest[:48])
+                _probe_idempotency_key(
+                    incident, kind, to, subject, text))
         status = _post_json(
             RESEND_ENDPOINT,
             {"from": sender, "to": [to], "subject": subject, "text": text},
