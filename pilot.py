@@ -259,6 +259,9 @@ def _connect(db_path):
             version INTEGER NOT NULL,
             accepted_at TEXT NOT NULL,
             ip_hash TEXT NOT NULL,
+            terms_hash TEXT NOT NULL DEFAULT '',
+            method TEXT NOT NULL DEFAULT '',
+            ua_hash TEXT NOT NULL DEFAULT '', 
             PRIMARY KEY (user_id, version)
         )
         """
@@ -291,6 +294,13 @@ def _login_required(view):
 # Bump when beta terms change materially; accounts marked
 # required must re-accept before creating another dataset.
 BETA_TERMS_VERSION = 2
+# Accounts created on or after the cutoff are never
+# grandfathered, even if the required marker is missing:
+# absence of a row must fail closed, not exempt.
+BETA_GATE_CUTOFF = "2026-12-15"
+# Grandfathered accounts must accept by this date before
+# creating or feeding another dataset.
+GRANDFATHER_DEADLINE = "2027-01-15"
 
 
 def mark_beta_acceptance_required(db_path, user_id,
@@ -305,21 +315,41 @@ def mark_beta_acceptance_required(db_path, user_id,
         conn.commit()
 
 
+def _terms_hash():
+    import os
+    digest = hashlib.sha256()
+    base = os.path.join(os.path.dirname(__file__), "templates")
+    for name in ("beta_terms.html", "pilot_data_terms.html",
+                 "beta_accept.html"):
+        try:
+            with open(os.path.join(base, name), "rb") as fh:
+                digest.update(fh.read())
+        except OSError:
+            digest.update(name.encode())
+    return digest.hexdigest()
+
+
 def record_beta_acceptance(db_path, user_id, ip_hash,
-                           username=""):
+                           username="", method="accept_page"):
+    ua = request.headers.get("User-Agent", "") \
+        if request else ""
     with _connect(db_path) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO beta_acceptances"
             " (user_id, username, version, accepted_at,"
-            " ip_hash) VALUES (?, ?, ?, ?, ?)",
+            " ip_hash, terms_hash, method, ua_hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, username, BETA_TERMS_VERSION,
-             _now().isoformat(), ip_hash),
+             _now().isoformat(), ip_hash, _terms_hash(),
+             method,
+             hashlib.sha256(ua.encode()).hexdigest()),
         )
         conn.commit()
 
 
 def beta_acceptance_state(db_path, user_id,
-                          username=None):
+                          username=None, created_at=None,
+                          now=None):
     """required: gate applies. accepted: current version on
     record. grandfathered: predates the gate, notice only."""
     with _connect(db_path) as conn:
@@ -340,20 +370,34 @@ def beta_acceptance_state(db_path, user_id,
         ).fetchone()
     accepted = bool(row and row[0] is not None
                     and row[0] >= BETA_TERMS_VERSION)
+    post_cutoff = bool(created_at
+                       and str(created_at)[:10]
+                       >= BETA_GATE_CUTOFF)
+    today = (now or _now()).date().isoformat() \
+        if hasattr(now or _now(), "date") else str(now)[:10]
+    past_deadline = today >= GRANDFATHER_DEADLINE
+    grandfathered = not required and not post_cutoff \
+        and not accepted
+    blocked = (required or post_cutoff
+               or (grandfathered and past_deadline)) \
+        and not accepted
     return {
-        "required": required,
+        "required": required or post_cutoff,
         "accepted": accepted,
-        "grandfathered": not required and not accepted,
-        "blocked": required and not accepted,
+        "grandfathered": grandfathered,
+        "blocked": blocked,
         "version": BETA_TERMS_VERSION,
+        "deadline": GRANDFATHER_DEADLINE,
     }
 
 
 def _ip_hash():
     import edge
     ip = edge.client_ip() or ""
-    return hashlib.sha256(
-        ("beta-accept:" + ip).encode()).hexdigest()
+    secret = str(current_app.secret_key or "beta-accept")
+    return hmac.new(
+        secret.encode(), ("beta-accept:" + ip).encode(),
+        hashlib.sha256).hexdigest()
 
 
 @bp.route("/beta-accept", methods=["GET", "POST"])
