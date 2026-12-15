@@ -129,7 +129,7 @@ def test_noisy_dataset_does_not_starve_other(
     delivered = []
     lock = threading.Lock()
 
-    def deliver(url, payload):
+    def deliver(url, payload, **kwargs):
         with lock:
             delivered.append(payload["dataset"]["id"])
         release.wait(5)

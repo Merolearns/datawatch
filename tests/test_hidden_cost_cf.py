@@ -149,7 +149,7 @@ def test_webhook_circuit_breaker_and_test_bypass(
     status = {"code": 500}
     posts = []
 
-    def post(url, payload, timeout=5):
+    def post(url, payload, timeout=5, **kwargs):
         posts.append(1)
         return status["code"]
 

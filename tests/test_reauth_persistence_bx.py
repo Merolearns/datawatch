@@ -132,7 +132,7 @@ def test_override_expiry_mid_snooze_resumes_alert(
     sent = []
     monkeypatch.setattr(
         monitor, "_deliver_webhook",
-        lambda url, payload: sent.append(payload)
+        lambda url, payload, **kwargs: sent.append(payload)
         or {"ok": True, "http_status": 200,
             "error_type": None, "attempts": 1})
     # Age thirteen days: a snooze covering today covers

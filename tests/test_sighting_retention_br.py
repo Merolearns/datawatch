@@ -81,7 +81,7 @@ def test_overdue_alert_once_per_day(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(
         monitor, "_deliver_webhook",
-        lambda url, payload: sent.append((url, payload))
+        lambda url, payload, **kwargs: sent.append((url, payload))
         or {"ok": True, "http_status": 200,
             "error_type": None, "attempts": 1})
     result = monitor.evaluate_previous_secret_alert(
@@ -120,7 +120,7 @@ def test_overdue_alert_cutoff_and_quiet_cases(
     sent = []
     monkeypatch.setattr(
         monitor, "_deliver_webhook",
-        lambda url, payload: sent.append(payload)
+        lambda url, payload, **kwargs: sent.append(payload)
         or {"ok": True, "http_status": 200,
             "error_type": None, "attempts": 1})
     # In window: no alert.
@@ -235,7 +235,7 @@ def test_overdue_alert_failed_delivery_retries(
     db = str(tmp_path / "test.db")
     attempts = []
 
-    def flaky(url, payload):
+    def flaky(url, payload, **kwargs):
         attempts.append(payload)
         ok = len(attempts) > 1
         return {"ok": ok,

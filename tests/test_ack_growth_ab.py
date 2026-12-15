@@ -73,7 +73,7 @@ def client(app):
 def posts(monkeypatch):
     sent = []
 
-    def fake_post(url, payload, timeout=5):
+    def fake_post(url, payload, timeout=5, **kwargs):
         sent.append((url, payload))
         return 200
 

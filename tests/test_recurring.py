@@ -512,7 +512,7 @@ def test_row_count_from_zero_alerts(db, client):
 def posts(monkeypatch):
     sent = []
 
-    def fake_post(url, payload, timeout=5):
+    def fake_post(url, payload, timeout=5, **kwargs):
         sent.append((url, payload, timeout))
         return fake_post.status
 
@@ -564,7 +564,7 @@ def test_webhook_retries_once_and_never_breaks_the_run(
     assert run_id and len(sent) == 2
     assert "status=500" in caplog.text and "s3cret" not in caplog.text
 
-    def raising(url, payload, timeout=5):
+    def raising(url, payload, timeout=5, **kwargs):
         raise netguard.NetGuardError("refused")
 
     monkeypatch.setattr(netguard, "post_https_json", raising)
@@ -974,7 +974,7 @@ def test_webhook_queue_drops_excess_with_two_workers(db, client, monkeypatch, ca
     both_running = threading.Event()
     workers = set()
 
-    def deliver(url, payload):
+    def deliver(url, payload, **kwargs):
         workers.add(threading.get_ident())
         if len(workers) == 2:
             both_running.set()
@@ -1009,7 +1009,7 @@ def test_webhook_retry_shares_delivery_deadline(monkeypatch):
     now = 10
     timeouts = []
 
-    def post(url, payload, timeout):
+    def post(url, payload, timeout, **kwargs):
         nonlocal now
         timeouts.append(timeout)
         now += 4

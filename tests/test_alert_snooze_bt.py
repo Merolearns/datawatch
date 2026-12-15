@@ -38,7 +38,7 @@ def _alert_env(**overrides):
 def _capture(monkeypatch):
     sent = []
 
-    def fake_deliver(url, payload):
+    def fake_deliver(url, payload, **kwargs):
         sent.append(payload)
         return {"ok": True}
 

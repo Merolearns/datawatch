@@ -58,7 +58,7 @@ def client(app):
 def posts(monkeypatch):
     sent = []
 
-    def fake_post(url, payload, timeout=5):
+    def fake_post(url, payload, timeout=5, **kwargs):
         sent.append((url, payload))
         return fake_post.status
 
@@ -114,7 +114,7 @@ def test_failed_delivery_logs_status_and_attempts(db, client, posts):
 
 
 def test_network_error_logs_error_class(db, client, monkeypatch):
-    def raising(url, payload, timeout=5):
+    def raising(url, payload, timeout=5, **kwargs):
         raise netguard.NetGuardError("refused")
 
     monkeypatch.setattr(netguard, "post_https_json", raising)

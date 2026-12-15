@@ -1852,6 +1852,24 @@ def _webhook_worker():
                     db_path, dataset_id, alert_id, False,
                     result,
                     is_probe=probe_claim is not None)
+        except Exception as exc:
+            # A delivery bug must never kill the worker:
+            # a dead worker strands every queued alert
+            # behind it and hangs queue joins. Record
+            # the failure and keep draining (track CU).
+            logger.warning(
+                "event=webhook_worker_failed "
+                "dataset_id=%s error_type=%s",
+                dataset_id, type(exc).__name__)
+            try:
+                _record_delivery(
+                    db_path, dataset_id, alert_id, False,
+                    {"ok": False, "http_status": None,
+                     "error_type": type(exc).__name__,
+                     "attempts": 0},
+                    is_probe=item[5] is not None)
+            except Exception:
+                pass
         finally:
             _webhook_queue.task_done(item)
 
