@@ -1906,7 +1906,9 @@ async function keyboardRecovery(sessionId) {
       ".getAttribute('content');" +
       "const buf = await crypto.subtle.digest(" +
       "'SHA-256', new TextEncoder().encode(" +
-      "salt + '\\0' + carry.value.trim()));" +
+      "salt + '\\0' + host.getAttribute(" +
+      "'data-conversation') + '\\0reply\\0' +" +
+      "carry.value.trim()));" +
       "const hash = Array.from(" +
       "new Uint8Array(buf)).map((b) =>" +
       "('0' + b.toString(16)).slice(-2)).join('');" +
@@ -2005,7 +2007,9 @@ async function keyboardRecovery(sessionId) {
       ".getAttribute('content');" +
       "const buf = await crypto.subtle.digest(" +
       "'SHA-256', new TextEncoder().encode(" +
-      "salt + '\\0' + carry.value.trim()));" +
+      "salt + '\\0' + String(Number(host" +
+      ".getAttribute('data-conversation')) + 999999)" +
+      " + '\\0reply\\0' + carry.value.trim()));" +
       "const hash = Array.from(" +
       "new Uint8Array(buf)).map((b) =>" +
       "('0' + b.toString(16)).slice(-2)).join('');" +

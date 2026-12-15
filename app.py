@@ -2768,6 +2768,10 @@ def create_app(db_path=None):
             user_id = store.create_user(
                 db_path, username, auth.hash_password(password), email=email
             )
+            # Fresh cross-tab clear salt per sign-in
+            # (track CM): never inherit a salt
+            # planted before authentication.
+            session.pop("carry_clear_salt", None)
             session["user_id"] = user_id
             session["username"] = username
             new_user = store.get_user_by_id(db_path, user_id)
@@ -2873,6 +2877,10 @@ def create_app(db_path=None):
                 login_limiter.reset(limiter_key)
                 account_login_limiter.reset(account_key)
                 app.logger.info("event=login_success")
+                # Fresh cross-tab clear salt per sign-in
+                # (track CM): never inherit a salt
+                # planted before authentication.
+                session.pop("carry_clear_salt", None)
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 trust.stamp_session(user)

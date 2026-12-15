@@ -111,15 +111,19 @@
       window.localStorage.removeItem(CARRY_CLEAR_KEY);
     }
   } catch (err) { /* ignore */ }
-  function carryTextHash(text) {
+  function carryTextHash(conversation, kind, text) {
     if (!carryClearSalt || !window.crypto ||
         !window.crypto.subtle) {
       return Promise.resolve(null);
     }
     return window.crypto.subtle.digest(
       "SHA-256",
+      // Conversation and kind are bound into the hash
+      // (track CM review), so a copied signal cannot be
+      // retargeted to another conversation or kind.
       new TextEncoder().encode(
-        carryClearSalt + "\0" + text.trim())
+        carryClearSalt + "\0" + conversation +
+        "\0" + kind + "\0" + text.trim())
     ).then(function (buf) {
       return Array.prototype.map.call(
         new Uint8Array(buf), function (b) {
@@ -133,7 +137,7 @@
     if (!host || !text || !text.trim()) return;
     var conversation = host.getAttribute(
       "data-conversation");
-    carryTextHash(text).then(function (hash) {
+    carryTextHash(conversation, kind, text).then(function (hash) {
       if (!hash) {
         // Never fall back to plaintext, and never fail
         // silently: the operator should know other tabs
@@ -253,7 +257,7 @@
       ).forEach(function (carry) {
         if (!carry.value.trim()) return;
         var snapshot = carry.value;
-        carryTextHash(snapshot).then(function (hash) {
+        carryTextHash(signal.conversation, signal.kind, snapshot).then(function (hash) {
           if (hash !== signal.hash) return;
           // Edited while hashing: the snapshot verdict
           // no longer describes the field.

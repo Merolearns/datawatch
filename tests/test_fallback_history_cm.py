@@ -120,6 +120,27 @@ def test_reset_history_capped_and_actor_safe(app_client):
     assert "clearing a count of 12" in page
     assert "clearing a count of 11" not in page
     assert "clearing a count of 10" not in page
+    # A hostile actor username renders escaped, never
+    # as markup, on the admin page.
+    with sqlite3.connect(db) as conn:
+        cur = conn.execute(
+            "INSERT INTO users (username, password_hash,"
+            " created_at) VALUES (?, 'x',"
+            " '2026-12-14T00:00:00+00:00')",
+            ("<img src=x onerror=alert(1)>",))
+        conn.execute(
+            "INSERT INTO audit_log (actor_user_id,"
+            " event_type, summary, metadata_json,"
+            " created_at) VALUES (?,"
+            " 'support_source_fallback_reset', 'reset',"
+            " '{\"previous_total\": 3}',"
+            " '2026-12-15T00:00:00+00:00')",
+            (cur.lastrowid,))
+        conn.commit()
+    page = client.get(
+        "/admin/support").get_data(as_text=True)
+    assert "<img src=x onerror" not in page
+    assert "&lt;img src=x onerror=alert(1)&gt;" in page
 
 
 def test_carry_clear_salt_per_session(app_client):
@@ -163,7 +184,9 @@ def test_salted_signal_and_isolation_pinned():
     # Salt prefixes the trimmed text; no unsalted hash
     # of the bare text remains, and a missing salt
     # means no sync rather than a plaintext fallback.
-    assert 'carryClearSalt + "\\0" + text.trim()' in js
+    assert "carryClearSalt" in js
+    assert "conversation +" in js
+    assert "kind + " in js
     assert "encode(text.trim())" not in js
     assert "if (!carryClearSalt" in js
     # The signal itself never carries the salt.
