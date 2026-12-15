@@ -1,0 +1,56 @@
+# Backup job wiring
+
+The nightly backup job (`deploy/backup.sh`, 04:30 UTC) snapshots
+the database, verifies it, keeps the newest 14, and pushes an
+encrypted off-host copy once a destination is approved. Template:
+`deploy/backup-job.example`. Encrypted push and restore drill:
+`docs/offhost-backup.md`.
+
+## What every run records
+
+Each run merges `last_run_at` and `last_result` (`ok` or
+`failed`, plus `last_error_stage` on failure) into the status
+JSON at `DATAWATCH_BACKUP_STATUS_PATH` (default
+`/srv/datawatch/backup-status.json`), alongside the
+`last_local_at` and `last_offhost_at` fields the backup scripts
+maintain. The ops page shows last run, result, and a warning
+when the last run failed. Times, stage names, and results only;
+never secrets.
+
+## Failure alert
+
+When `DATAWATCH_BACKUP_ALERT_WEBHOOK_URL` is set in
+`/srv/datawatch/backup.env`, a failed run POSTs one plain JSON
+alert (job, result, stage, time) to that webhook. No snapshot
+contents, paths beyond the job name, passphrase, or tokens are
+sent. Without the webhook, failure is visible in the backup log
+and on the ops page only, which is passive; wiring the webhook
+is part of enabling the job.
+
+## Enable steps (once the owner approves a destination)
+
+1. Create the destination (private repository, bucket with
+   versioning or object lock, or second host) per
+   `docs/offhost-backup.md`.
+2. Create `/srv/datawatch/backup.env` (mode 600) from
+   `deploy/backup-job.example`: off-host command, passphrase
+   escrowed separately from the destination, status path, and
+   alert webhook URL. Values live only in that file.
+3. Point the app at the status file: set
+   `DATAWATCH_BACKUP_STATUS_PATH` in the app environment to the
+   same path, readable by the app.
+4. Install the cron line from the template in the operator user
+   crontab (04:30 UTC, log appended to
+   `/srv/datawatch/backup.log`).
+5. Run the job once by hand; confirm exit 0, the status JSON
+   shows `last_result` ok with fresh local and off-host times,
+   and the ops page shows the run with no backup warning.
+6. Prove failure alerting once: point the off-host command at a
+   failing command in a scratch env copy, run, confirm one alert
+   arrives and the ops page warns, then restore the real command
+   and run clean again.
+7. Run the restore drill from the off-host copy
+   (`docs/offhost-backup.md`) before trusting it, then monthly.
+
+Until step 1 is approved, backups exist on this host only and
+the ops page warning is the honest state.

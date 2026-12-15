@@ -1,0 +1,14 @@
+# DataWatch nightly backup job template (track EA).
+# Copy the env block into /srv/datawatch/backup.env (mode 600),
+# fill values only after the owner approves a destination, and
+# install the cron line in the operator user crontab.
+# Env names only here; never commit real values.
+
+# --- /srv/datawatch/backup.env (mode 600) ---
+# DATAWATCH_BACKUP_OFFHOST_CMD=<owner-approved upload command>
+# DATAWATCH_BACKUP_PASSPHRASE=<escrowed separately from destination>
+# DATAWATCH_BACKUP_STATUS_PATH=/srv/datawatch/backup-status.json
+# DATAWATCH_BACKUP_ALERT_WEBHOOK_URL=<failure alert webhook>
+
+# --- crontab (04:30 UTC nightly) ---
+# 30 4 * * * /srv/datawatch/repo/deploy/backup.sh >> /srv/datawatch/backup.log 2>&1

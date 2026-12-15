@@ -1810,6 +1810,38 @@ def _measurement_hooks(app):
                 "Warning: the last local backup "
                 "snapshot is over 36 hours old. Check "
                 "the backup job.")
+        # Backup job run state (track EA): last run
+        # time and result from the same status file.
+        last_run = backup_status.get("last_run_at")
+        last_result = backup_status.get("last_result")
+        if last_run or last_result:
+            run_line = (
+                "Backup job: last run "
+                + (last_run[:16].replace("T", " ")
+                   + " UTC" if last_run else
+                   "not recorded")
+                + ", result "
+                + (last_result if last_result in
+                   ("ok", "failed") else "not recorded")
+                + ".")
+            lines.append(run_line)
+            if last_result == "failed":
+                stage = backup_status.get(
+                    "last_error_stage", "")
+                lines.append(
+                    "Warning: the last backup job run "
+                    "failed"
+                    + (" at stage " + stage
+                       if stage else "")
+                    + ". Check the backup log; a "
+                    "failure alert is sent only when "
+                    "the alert webhook is configured "
+                    "(see docs/backup-job.md).")
+        else:
+            lines.append(
+                "Backup job: no run recorded yet. "
+                "The nightly job records each run "
+                "once wired (see docs/backup-job.md).")
         # Request body cap (tracks DW/DX): both caps
         # live; the app cap answers declared-length
         # oversize first, so say so plainly.
