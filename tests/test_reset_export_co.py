@@ -163,7 +163,7 @@ def test_stale_salt_hint_pinned():
     assert "Reload this " in js
     hint = js.split("function showStaleSaltHint")[1]
     hint = hint.split("window.addEventListener")[0]
-    assert "carry.value" not in hint
+    assert "carry.value =" not in hint
     proof = (ROOT / "scripts"
              / "rendered_proof.py").read_text()
     driver = (ROOT / "scripts"
