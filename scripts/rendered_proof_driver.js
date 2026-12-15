@@ -1688,6 +1688,95 @@ async function keyboardRecovery(sessionId) {
       "reply box " + JSON.stringify(state.reply) +
         " paste-present " + state.body.includes(syncToken));
 
+    // Distinct paste rescue (track CB): clearing one
+    // preserve field must not erase a different paste in
+    // the sibling field, and submitting with two distinct
+    // pastes must park both as versions.
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+    await focusReplyCarry(0);
+    await typeText(sessionId, "First distinct paste.");
+    await focusReplyCarry(1);
+    await typeText(sessionId, "Second distinct paste.");
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      return {
+        count: carries.length,
+        values: Array.from(carries).map((c) => c.value),
+      };
+    })()`);
+    const distinctReady = state.count === 2 &&
+      state.values[0] === "First distinct paste." &&
+      state.values[1] === "Second distinct paste.";
+    await focusReplyCarry(0);
+    await pressCtrlA(sessionId);
+    await pressKey(sessionId, "Backspace", "Backspace", 8);
+    await sleep(100);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      const form = carries[0]
+        ? carries[0].closest("form") : null;
+      const status = form
+        ? form.querySelector("[data-carry-status]") : null;
+      return {
+        values: Array.from(carries).map((c) => c.value),
+        status: status ? status.textContent : "",
+      };
+    })()`);
+    await step("admin-distinct-clear-kept",
+      distinctReady && state.values[0] === "" &&
+        state.values[1] === "Second distinct paste." &&
+        state.status.includes(
+          "will be saved " +
+          "as its own version when you continue"),
+      "reply carry values " +
+        JSON.stringify(state.values) +
+        " status " + JSON.stringify(state.status));
+    // Run-unique tokens, one per form, both non-empty and
+    // different at submit: both can only appear after
+    // navigation as parked draft versions.
+    const tokenA = "Distinct paste A " + Date.now() + ".";
+    const tokenB = "Distinct paste B " + Date.now() + ".";
+    await focusReplyCarry(0);
+    await typeText(sessionId, tokenA);
+    await focusReplyCarry(1);
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, tokenB);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      return {
+        values: Array.from(carries).map((c) => c.value),
+        actions: Array.from(carries).map((c) => {
+          const form = c.closest("form");
+          return form ? form.getAttribute("action") : "";
+        }),
+      };
+    })()`);
+    const bothReady = state.values[0] === tokenA &&
+      state.values[1] === tokenB &&
+      state.actions[0].includes("draft-undiscard") &&
+      state.actions[1].includes("draft-restore");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === ' +
+      '"Restore this version instead"');
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.textContent.includes(" +
+      "'nothing you typed was lost')");
+    state = await evaluate(sessionId, `(() => ({
+      body: document.body.textContent.replace(/\\s+/g, " "),
+    }))()`);
+    await step("admin-distinct-sync-both-parked",
+      bothReady && state.body.includes(tokenA) &&
+        state.body.includes(tokenB) &&
+        state.body.includes("nothing you typed was lost"),
+      "paste A present " + state.body.includes(tokenA) +
+        " paste B present " + state.body.includes(tokenB));
+
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so
     // the seeded admin page stays within its bound.

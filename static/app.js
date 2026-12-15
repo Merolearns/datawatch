@@ -124,15 +124,45 @@
     carry.addEventListener("input", function () {
       pastedWhileBoxHadText = !!box.value.trim();
       pastedValue = carry.value;
-      // An intentional clear wins (track BW review):
-      // emptying one preserve field clears the same
-      // kind's fields across the conversation, so the
-      // submit-time sync cannot resurrect stale text.
+      // An intentional clear wins (track BW review), but
+      // only over identical text (track CB, compared
+      // trimmed because the server strips anyway, so a
+      // trailing-newline variant cannot resurrect cleared
+      // text): emptying one
+      // preserve field clears the same kind's fields
+      // across the conversation when they hold the same
+      // paste, so the submit-time sync cannot resurrect
+      // stale text. A different paste in another section
+      // is the operator's separate text and survives,
+      // with a status line saying it was kept.
       if (!carry.value && lastCarryValue) {
+        var keptDifferent = false;
+        var clearedIdentical = false;
         conversationCarries(carry, kind).forEach(
           function (other) {
-            if (other !== carry) other.value = "";
+            if (other === carry) return;
+            if (other.value.trim() ===
+                lastCarryValue.trim()) {
+              if (other.value) clearedIdentical = true;
+              other.value = "";
+            } else if (other.value.trim()) {
+              keptDifferent = true;
+            }
           });
+        var clearForm = carry.closest("form");
+        var clearStatus = clearForm
+          ? clearForm.querySelector(
+            "[data-carry-status]") : null;
+        if (clearStatus && keptDifferent) {
+          clearStatus.textContent =
+            "Different " + kind + " text in another " +
+            "section is still there and will be saved " +
+            "as its own version when you continue.";
+        } else if (clearStatus && clearedIdentical) {
+          clearStatus.textContent =
+            "Identical " + kind + " text in another " +
+            "section was also cleared.";
+        }
       }
       lastCarryValue = carry.value;
     });
@@ -149,12 +179,32 @@
         if (status) {
           status.textContent = "Paste cleared because " +
             "the " + kind + " box was cleared.";
+          // A different paste in another section survives
+          // this clear too; say so at the moment of
+          // clearing, not only on preserve-field clears.
+          var siblingKept = conversationCarries(
+            carry, kind).some(function (other) {
+              return other !== carry &&
+                other.value.trim() &&
+                other.value.trim() !==
+                  pastedValue.trim();
+            });
+          if (siblingKept) {
+            status.textContent += " Different " + kind +
+              " text in another section is still there " +
+              "and will be saved as its own version " +
+              "when you continue.";
+          }
         }
       }
     });
   });
   document.querySelectorAll("form").forEach(function (form) {
     form.addEventListener("submit", function () {
+      // A repeated submit (back button, double click)
+      // must not stack another set of extra fields.
+      form.querySelectorAll("[data-extra-carry]").forEach(
+        function (stale) { stale.remove(); });
       var section = form.closest("section");
       ["current", "other"].forEach(function (which) {
         var carry = form.querySelector(
@@ -163,23 +213,46 @@
         var kind = carry.getAttribute(
           "data-" + which + "-body");
         var box = draftBox(section, kind);
-        // Only overwrite when the box has text, so a
-        // manually pasted carry field survives.
-        if (box && box.value.trim()) carry.value = box.value;
-        // Cross-form sync (track BW): text pasted into
-        // another form's preserve field in this section
-        // still counts when a different form is submitted,
-        // so the paste is not stranded in the wrong form.
-        if (!carry.value.trim() && section) {
-          var others = conversationCarries(carry, kind);
-          for (var i = 0; i < others.length; i++) {
-            if (others[i] !== carry &&
-                others[i].value.trim()) {
-              carry.value = others[i].value;
-              break;
-            }
+        // Distinct paste rescue (track CB): every
+        // different text the operator left for this kind
+        // must reach the server, not just one of them.
+        // The box text wins the carry field itself; a
+        // different paste in this field, or in another
+        // form's preserve field for the same conversation
+        // (Cross-form sync (track BW)), rides along as an
+        // extra field the server parks as its own
+        // version, so no distinct paste is stranded or
+        // overwritten.
+        var candidates = [];
+        var seen = {};
+        function addCandidate(value) {
+          var text = (value || "").trim();
+          if (text && !seen[text]) {
+            seen[text] = true;
+            candidates.push(value);
           }
         }
+        addCandidate(carry.value);
+        if (section) {
+          conversationCarries(carry, kind).forEach(
+            function (other) {
+              if (other !== carry) {
+                addCandidate(other.value);
+              }
+            });
+        }
+        var finalValue = (box && box.value.trim())
+          ? box.value : (candidates[0] || "");
+        carry.value = finalValue;
+        candidates.forEach(function (value) {
+          if (value.trim() === finalValue.trim()) return;
+          var extra = document.createElement("input");
+          extra.type = "hidden";
+          extra.name = "extra_" + which + "_body";
+          extra.setAttribute("data-extra-carry", "");
+          extra.value = value;
+          form.appendChild(extra);
+        });
       });
       // Logging out clears builder drafts so the next person on
       // this browser cannot restore them.
