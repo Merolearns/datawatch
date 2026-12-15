@@ -2852,13 +2852,30 @@ async function keyboardRecovery(sessionId) {
           mainRestoreCountBefore &&
         state.secondText.includes(
           "Newest second parked reply version.") &&
-        state.secondReplyLabelsAfter.length === 2 &&
+        // Track DH: earlier steps park the held reply
+        // text as its own version, so labels-after may
+        // carry that extra named label beside Middle
+        // and Newest. Older must be gone (it is now
+        // current), Middle and Newest must remain, and
+        // every other label must be the held text.
+        !state.secondReplyLabelsAfter.some((label) =>
+          label.includes(
+            "Older second parked reply version.")) &&
         state.secondReplyLabelsAfter.some((label) =>
           label.includes(
             "Middle second parked reply version.")) &&
         state.secondReplyLabelsAfter.some((label) =>
           label.includes(
-            "Newest second parked reply version.")),
+            "Newest second parked reply version.")) &&
+        state.secondReplyLabelsAfter.every((label) =>
+          label.includes(
+            "Middle second parked reply version.") ||
+          label.includes(
+            "Newest second parked reply version.") ||
+          label.includes("Second held reply text.")) &&
+        state.secondReplyLabelsAfter.filter((label) =>
+          label.includes(
+            "Second held reply text.")).length <= 1,
       "restore-hit " + secondRestoreHit +
         " in-section " + secondRestoreInSection +
         " label-ok " + secondReplyLabelOk +
@@ -3015,6 +3032,10 @@ async function keyboardRecovery(sessionId) {
         secondNote: noteOf(second),
         secondNoteForms: noteForms(second).length,
         mainNoteForms: noteForms(main).length,
+        secondNoteLabelsAfter: second ? Array.from(
+          second.querySelectorAll(
+            "button[aria-label^='Restore note version']"))
+          .map((b) => b.getAttribute("aria-label")) : [],
         secondText: second
           ? second.textContent.replace(/\\s+/g, " ")
           : "",
@@ -3054,11 +3075,33 @@ async function keyboardRecovery(sessionId) {
         state.mainRestoreCount ===
           mainNoteRestoreCountBefore &&
         state.secondText.includes(
-          "Newest second parked note version."),
+          "Newest second parked note version.") &&
+        // Track DH: same labels-after audit as the
+        // reply step. Older gone, Middle and Newest
+        // remain, any extra label must be held text.
+        !state.secondNoteLabelsAfter.some((label) =>
+          label.includes(
+            "Older second parked note version.")) &&
+        state.secondNoteLabelsAfter.some((label) =>
+          label.includes(
+            "Middle second parked note version.")) &&
+        state.secondNoteLabelsAfter.some((label) =>
+          label.includes(
+            "Newest second parked note version.")) &&
+        state.secondNoteLabelsAfter.every((label) =>
+          label.includes(
+            "Middle second parked note version.") ||
+          label.includes(
+            "Newest second parked note version.") ||
+          label.includes("held")) &&
+        state.secondNoteLabelsAfter.filter((label) =>
+          label.includes("held")).length <= 1,
       "restore-hit " + secondNoteRestoreHit +
         " in-section " + secondNoteRestoreInSection +
         " label-ok " + secondNoteLabelOk +
         " labels " + JSON.stringify(secondNoteLabels) +
+        " labels-after " +
+        JSON.stringify(state.secondNoteLabelsAfter) +
         " note-forms " + state.secondNoteForms +
         "/" + state.mainNoteForms +
         " main-restore-count " +
