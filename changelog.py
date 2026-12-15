@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: when a webhook pause after "
+            "repeated delivery failures ends, one "
+            "test delivery proves the endpoint first; "
+            "other alerts wait, and a failed test "
+            "pauses sending again instead of letting "
+            "every alert retry a dead endpoint.",
             "Safety: a delivery or provider failure "
             "older than one hour no longer counts "
             "toward the pause that stops repeated "

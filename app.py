@@ -1709,7 +1709,11 @@ def _measurement_hooks(app):
             "of the pause; dropped mail is not "
             "resent. The daily cap still stops "
             "volume, and the reset is audited.</p>"
-            '<p><button type="submit">'
+            '<p><label>Confirm your password '
+            '<input type="password" name="password" '
+            'autocomplete="current-password" '
+            "required></label> "
+            '<button type="submit">'
             "Reset mail pause"
             "</button></p></form>")
         if app.config.get("SECRET_KEY_PREVIOUS"):
@@ -1800,6 +1804,23 @@ def _measurement_hooks(app):
         corrected date and reason. The password field is
         always blank."""
         token = escape(generate_csrf())
+        if action == "reset_mail_circuit":
+            return (
+                '<form method="post" '
+                'action="/admin/ops/reset-mail-circuit">'
+                '<input type="hidden" name="csrf_token" '
+                f'value="{token}">'
+                "<p>Reset the mail pause. Dropped mail "
+                "is not resent.</p>"
+                '<p><label>Confirm your password '
+                '<input type="password" name="password" '
+                'autocomplete="current-password" '
+                + ("disabled" if locked else "required")
+                + "></label> "
+                '<button type="submit"'
+                + (" disabled" if locked else "")
+                + ">Reset mail pause"
+                "</button></p></form>")
         if action == "snooze":
             days = request.form.get("days", "")
             radios = "".join(
@@ -1876,12 +1897,15 @@ def _measurement_hooks(app):
                 "<!doctype html><title>Ops</title><pre>"
                 "Too many failed password checks "
                 + where
-                + ". Password confirmation for snooze "
-                "and correction is locked until "
+                + ". Password confirmation for ops "
+                "actions is locked until "
                 + (spray_unlock or "15 minutes from the "
                    "first failure")
                 + "; attempts during the lock do not "
-                "extend it. Your session and signing in "
+                "extend it. The limit is shared across "
+                "ops actions, so failed checks for one "
+                "action count toward the others. Your "
+                "session and signing in "
                 "are not affected. If you did not make "
                 "these attempts, review recent account "
                 "activity. Your entries are kept below; "
@@ -1904,12 +1928,15 @@ def _measurement_hooks(app):
                 "checks. Closing, refreshing, or losing "
                 "connection during a check counts as "
                 "interrupted after a small allowance. "
-                "Password confirmation for snooze and "
-                "correction is locked until "
+                "Password confirmation for ops actions "
+                "is locked until "
                 + (unlock or "15 minutes from the first "
                    "failure")
                 + "; attempts during the lock do not "
-                "extend it. Your session and signing in "
+                "extend it. The limit is shared across "
+                "ops actions, so failed checks for one "
+                "action count toward the others. Your "
+                "session and signing in "
                 "are not affected. If the rotation date "
                 "itself is wrong, fixing "
                 "DATAWATCH_SECRET_PREVIOUS_SINCE in the "
@@ -1989,8 +2016,8 @@ def _measurement_hooks(app):
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
                 "Too many failed or interrupted password "
-                "checks. Password confirmation for snooze "
-                "and correction is locked for up to "
+                "checks. Password confirmation for ops "
+                "actions is locked for up to "
                 "15 minutes; attempts during the lock "
                 "do not extend it. Your session and "
                 "signing in are not affected. Your "
@@ -2085,10 +2112,14 @@ def _measurement_hooks(app):
                methods=["POST"])
     def ops_reset_mail_circuit():
         # Operator reset (track CL): admin only, audited
-        # in mailer.reset_circuit with the actor. No
-        # step-up password: the daily cap still bounds
-        # spend, unlike the secret-trust actions below.
+        # in mailer.reset_circuit with the actor. Step-up
+        # password (track CN) through the same limiter as
+        # snooze and correction, so a stolen admin
+        # session cannot reopen mail sending alone.
         user = _ops_admin()
+        refused = _ops_reauth(user, "reset_mail_circuit")
+        if refused is not None:
+            return refused
         mailer.reset_circuit(actor_user_id=user["id"])
         return redirect("/admin/ops")
 

@@ -130,6 +130,8 @@ def _webhook_counts_view(dataset_id, owner):
         _db(), dataset_id, days=7)
     pause_until = monitor.webhook_circuit_resume(
         _db(), dataset_id)
+    probe_until = monitor.webhook_circuit_probe_until(
+        _db(), dataset_id)
     owner_timezone = owner.get("timezone") if owner else None
     counting_since = summary["counting_since"]
     return {
@@ -145,6 +147,10 @@ def _webhook_counts_view(dataset_id, owner):
             else None
         ),
         "webhook_pause_until": pause_until,
+        "webhook_probe_until": probe_until,
+        "webhook_probe_local":
+            store.format_timestamp_in_timezone(
+                probe_until, owner_timezone),
         "webhook_pause_local": store.format_timestamp_in_timezone(
             pause_until, owner_timezone),
         "owner_timezone": owner_timezone or "",
