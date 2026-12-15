@@ -51,6 +51,12 @@ Fixed in track CF:
   Cap state persists in the app database (track CL), so a
   restart cannot refill the hourly budget; the in-process
   counters are only a fallback when the database cannot be read.
+  Fallback admissions during an outage are backfilled into the
+  persisted guard on recovery (track CN); pending fallback rows
+  live in memory, so a restart during an outage can forget them
+  and the cap can overshoot by those admissions. That is the
+  stated bound, not a hard guarantee across that compound
+  failure.
 - Manual fetch-now cap: 30 per account per hour, on top of the
   existing concurrency cap. Scheduled checks are unaffected.
 - App-level per-address request cap in edge.py: 1,800 requests

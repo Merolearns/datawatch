@@ -240,3 +240,32 @@ def test_fallback_admissions_backfilled_on_recovery(
             "SELECT COUNT(*) FROM webhook_hourly_guard "
             "WHERE scope = 'dataset'").fetchone()[0]
     assert rows == 1
+
+
+def test_stale_outcomes_cannot_steal_probe(
+        client, db, monkeypatch):
+    dataset = _dataset(db)
+    _open_breaker(db, dataset, monkeypatch)
+    _expire_pause(db, dataset)
+    claim = monitor._claim_probe_persisted(db, dataset["id"])
+    assert claim is not None
+    # Stale queued success does not close the breaker
+    # while a successor probe owns it.
+    monitor._note_webhook_outcome(
+        db, dataset["id"], {"ok": True})
+    row = _circuit_row(db, dataset)
+    assert row is not None and row[2] == claim
+    # Stale queued failure does not reopen or clear the
+    # successor claim either.
+    monitor._note_webhook_outcome(
+        db, dataset["id"], {"ok": False})
+    row = _circuit_row(db, dataset)
+    assert row[1] < time.time()
+    assert row[2] == claim
+    # The owning probe failure reopens.
+    monitor._note_webhook_outcome(
+        db, dataset["id"], {"ok": False},
+        probe_claim=("db", claim))
+    row = _circuit_row(db, dataset)
+    assert row[1] > time.time() + 800
+    assert row[2] == 0
