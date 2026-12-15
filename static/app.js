@@ -84,6 +84,145 @@
     });
     return found;
   }
+  // Cross-tab clear (track CD): clearing a preserve
+  // field in one tab clears identical text in other
+  // tabs, so a stale tab cannot resurrect cleared text
+  // on submit. Only a hash of the cleared text crosses
+  // tabs, never the text itself, and the signal removes
+  // itself moments later. Different text is untouched,
+  // matching the identical-only rule within a page.
+  var CARRY_CLEAR_KEY = "datawatch-carry-clear";
+  // A signal left behind by a tab that closed before
+  // its cleanup timer ran is stale: drop it on load.
+  try {
+    if (window.localStorage) {
+      window.localStorage.removeItem(CARRY_CLEAR_KEY);
+    }
+  } catch (err) { /* ignore */ }
+  function carryTextHash(text) {
+    if (!window.crypto || !window.crypto.subtle) {
+      return Promise.resolve(null);
+    }
+    return window.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(text.trim())
+    ).then(function (buf) {
+      return Array.prototype.map.call(
+        new Uint8Array(buf), function (b) {
+          return ("0" + b.toString(16)).slice(-2);
+        }).join("");
+    }).catch(function () { return null; });
+  }
+  function broadcastCarryClear(carry, kind, text) {
+    var host = carry.closest
+      ? carry.closest("[data-conversation]") : null;
+    if (!host || !text || !text.trim()) return;
+    var conversation = host.getAttribute(
+      "data-conversation");
+    carryTextHash(text).then(function (hash) {
+      if (!hash) {
+        // Never fall back to plaintext, and never fail
+        // silently: the operator should know other tabs
+        // may still hold the cleared text.
+        var form = carry.closest("form");
+        var status = form
+          ? form.querySelector("[data-carry-status]")
+          : null;
+        if (status) {
+          status.textContent = "Cleared here, but the " +
+            "clear could not be synced to other tabs; " +
+            "check them before continuing.";
+        }
+        return;
+      }
+      if (!window.localStorage) return;
+      var nonce = String(Date.now()) + "-" +
+        Math.random().toString(36).slice(2);
+      try {
+        window.localStorage.setItem(CARRY_CLEAR_KEY,
+          JSON.stringify({ conversation: conversation,
+            kind: kind, hash: hash, nonce: nonce,
+            at: Date.now() }));
+      } catch (err) { return; }
+      window.setTimeout(function () {
+        try {
+          var current = window.localStorage.getItem(
+            CARRY_CLEAR_KEY);
+          if (current &&
+              JSON.parse(current).nonce === nonce) {
+            window.localStorage.removeItem(
+              CARRY_CLEAR_KEY);
+          }
+        } catch (err) { /* ignore */ }
+      }, 500);
+    });
+  }
+  window.addEventListener("storage", function (event) {
+    if (event.key !== CARRY_CLEAR_KEY ||
+        !event.newValue) return;
+    var signal;
+    try {
+      signal = JSON.parse(event.newValue);
+    } catch (err) { return; }
+    if (!signal ||
+        (signal.kind !== "reply" &&
+         signal.kind !== "note") ||
+        !/^[0-9]+$/.test(String(signal.conversation)) ||
+        !/^[0-9a-f]{64}$/.test(signal.hash || "") ||
+        typeof signal.at !== "number" ||
+        Math.abs(Date.now() - signal.at) > 10000) {
+      // Malformed or stale signal (a frozen tab thawing
+      // late must not clear text re-entered since).
+      return;
+    }
+    document.querySelectorAll(
+      '[data-conversation="' + signal.conversation + '"]'
+    ).forEach(function (section) {
+      section.querySelectorAll(
+        '[data-current-body="' + signal.kind + '"], ' +
+        '[data-other-body="' + signal.kind + '"]'
+      ).forEach(function (carry) {
+        if (!carry.value.trim()) return;
+        var snapshot = carry.value;
+        carryTextHash(snapshot).then(function (hash) {
+          if (hash !== signal.hash) return;
+          // Edited while hashing: the snapshot verdict
+          // no longer describes the field.
+          if (carry.value !== snapshot) return;
+          var form2 = carry.closest("form");
+          var status2 = form2
+            ? form2.querySelector("[data-carry-status]")
+            : null;
+          if (document.activeElement === carry) {
+            // Never pull text from under the operator's
+            // cursor; say what happened instead.
+            if (status2) {
+              status2.textContent = "The same " +
+                signal.kind + " text was cleared in " +
+                "another tab. This field was left " +
+                "alone because you are editing it; " +
+                "clear it too if you meant to remove it.";
+            }
+            return;
+          }
+          carry.value = "";
+          // Fire the same input path as a manual clear
+          // so sibling fields and dirty state agree.
+          carry.dispatchEvent(
+            new Event("input", { bubbles: true }));
+          var form = carry.closest("form");
+          var status = form
+            ? form.querySelector("[data-carry-status]")
+            : null;
+          if (status) {
+            status.textContent = "Cleared here too " +
+              "because you cleared the same " +
+              signal.kind + " text in another tab.";
+          }
+        });
+      });
+    });
+  });
   function draftBox(section, kind) {
     if (!section) return null;
     var boxes = [];
@@ -163,6 +302,7 @@
             "Identical " + kind + " text in another " +
             "section was also cleared.";
         }
+        broadcastCarryClear(carry, kind, lastCarryValue);
       }
       lastCarryValue = carry.value;
     });
@@ -171,6 +311,7 @@
       // edited after pasting is theirs to keep.
       if (!box.value.trim() && pastedWhileBoxHadText &&
           carry.value === pastedValue && carry.value) {
+        broadcastCarryClear(carry, kind, pastedValue);
         carry.value = "";
         pastedWhileBoxHadText = false;
         var form = carry.closest("form");
@@ -223,35 +364,60 @@
         // extra field the server parks as its own
         // version, so no distinct paste is stranded or
         // overwritten.
+        // Provenance (track CD): each candidate names
+        // the section it came from, so the parked
+        // version can say where it was rescued from.
+        // The server accepts only its own source codes
+        // and renders its own wording.
+        function carrySource(sourceCarry) {
+          var owner = sourceCarry.closest("form");
+          var action = owner
+            ? (owner.getAttribute("action") || "") : "";
+          if (action.indexOf("draft-undiscard") !== -1) {
+            return "discarded";
+          }
+          if (owner && owner !== form) return "older";
+          return "preserve";
+        }
         var candidates = [];
         var seen = {};
-        function addCandidate(value) {
+        function addCandidate(sourceCarry) {
+          var value = sourceCarry.value;
           var text = (value || "").trim();
           if (text && !seen[text]) {
             seen[text] = true;
-            candidates.push(value);
+            candidates.push({ value: value,
+              source: carrySource(sourceCarry) });
           }
         }
-        addCandidate(carry.value);
+        addCandidate(carry);
         if (section) {
           conversationCarries(carry, kind).forEach(
             function (other) {
               if (other !== carry) {
-                addCandidate(other.value);
+                addCandidate(other);
               }
             });
         }
         var finalValue = (box && box.value.trim())
-          ? box.value : (candidates[0] || "");
+          ? box.value
+          : (candidates.length ? candidates[0].value : "");
         carry.value = finalValue;
-        candidates.forEach(function (value) {
-          if (value.trim() === finalValue.trim()) return;
+        candidates.forEach(function (candidate) {
+          if (candidate.value.trim() ===
+              finalValue.trim()) return;
           var extra = document.createElement("input");
           extra.type = "hidden";
           extra.name = "extra_" + which + "_body";
           extra.setAttribute("data-extra-carry", "");
-          extra.value = value;
+          extra.value = candidate.value;
           form.appendChild(extra);
+          var source = document.createElement("input");
+          source.type = "hidden";
+          source.name = "extra_" + which + "_body_source";
+          source.setAttribute("data-extra-carry", "");
+          source.value = candidate.source;
+          form.appendChild(source);
         });
       });
       // Logging out clears builder drafts so the next person on
@@ -260,7 +426,8 @@
           window.localStorage) {
         Object.keys(window.localStorage)
           .filter(function (k) {
-            return k.indexOf("datawatch-builder-draft:") === 0;
+            return k.indexOf("datawatch-builder-draft:") === 0 ||
+              k === CARRY_CLEAR_KEY;
           })
           .forEach(function (k) { window.localStorage.removeItem(k); });
       }

@@ -252,6 +252,18 @@ def seed(db_path, password):
                 " (operator_user_id, message_id, kind, body,"
                 " created_at) VALUES (?, ?, 'reply', ?, ?)",
                 (admin_id, message_id, body, now))
+        # Track CD: parked note versions give the page a
+        # note restore form, so note preserve fields exist
+        # in both orientations (current in the note form,
+        # other in the reply form) for the opposite-
+        # orientation rescue scenario.
+        for body in ("Older parked note version.",
+                     "Newest parked note version."):
+            conn.execute(
+                "INSERT INTO support_drafts"
+                " (operator_user_id, message_id, kind, body,"
+                " created_at) VALUES (?, ?, 'note', ?, ?)",
+                (admin_id, message_id, body, now))
         # Track BZ: a discarded reply version in the undo
         # window adds a second reply preserve field (the
         # discarded undo form) for the same conversation,
@@ -775,6 +787,10 @@ RECOVERY_STEPS = [
     # clear, and two distinct pastes both park.
     "admin-distinct-clear-kept",
     "admin-distinct-sync-both-parked",
+    # Track CD: opposite-orientation note rescue with
+    # provenance labels, and cross-tab identical clear.
+    "admin-opposite-orientation-rescue",
+    "admin-cross-tab-clear",
 ]
 
 

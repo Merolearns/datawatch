@@ -53,6 +53,10 @@ to see the latest order from the first page.</p>
     <summary>Show full text ({{ d.body|length }} characters)</summary>
     <p>{{ d.body }}</p>
   </details>{% endif %}{% endmacro %}
+{# Rescued-version provenance (track CD): server wording
+   only, from the stored source code. #}
+{% macro source_note(d) %}{% if d.source_label %}
+  <span class="muted">{{ d.source_label }}</span>{% endif %}{% endmacro %}
 {% macro carry_field(kind, subject="",
     action="restoring an older version", message_id="") %}
   {% set other = "note" if kind == "reply" else "reply" %}
@@ -113,7 +117,7 @@ to see the latest order from the first page.</p>
   deadline ({{ d.undo_remaining }} left when this page
   loaded, so trust the clock time if the page has been
   open a while). After that the version
-  is deleted for good: {{ d.preview }}</p>
+  is deleted for good: {{ d.preview }}{{ source_note(d) }}</p>
   {{ draft_expand(d) }}
     <p><button type="submit" class="btn" name="draft_id" value="{{ d.id }}" aria-label="Undo discard of {{ d.kind }} version #{{ d.id }} from {{ d.created_at[:16].replace('T', ' ') }} UTC for conversation {{ g.subject }}: {{ d.preview[:60] }}">Undo discard</button></p>
   {% endfor %}
@@ -125,7 +129,7 @@ to see the latest order from the first page.</p>
   <p class="note">Your unsent {{ d.kind }} for a conversation
   that is not on this page was kept. It stays saved only for
   you until you post or discard it:</p>
-  <p>{{ d.preview }}</p>
+  <p>{{ d.preview }}{{ source_note(d) }}</p>
   {{ draft_expand(d) }}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -145,7 +149,7 @@ to see the latest order from the first page.</p>
   the user){% endif %} from
   {{ old.created_at[:16].replace("T", " ") }} UTC
   ({{ old.body|length }} characters, expires
-  {{ old.expires }}): {{ old.preview }}</p>
+  {{ old.expires }}): {{ old.preview }}{{ source_note(old) }}</p>
   {{ draft_expand(old) }}
     <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ d.kind }} version from {{ old.created_at[:16].replace('T', ' ') }} UTC">Restore this version</button>
   {% endfor %}
@@ -234,9 +238,9 @@ to see the latest order from the first page.</p>
   {{ d.created_at[:16].replace("T", " ") }} UTC; it is
   saved privately on the server only for you until you
   post or discard it, and expires {{ d.expires }}.
-  Restoring another version refreshes its expiry.</p>
+  Restoring another version refreshes its expiry.{{ source_note(d) }}</p>
   {% if kind == "reply" and m.closed_at %}
-  <p>{{ d.preview }}</p>
+  <p>{{ d.preview }}{{ source_note(d) }}</p>
   {{ draft_expand(d) }}
   {% endif %}
   <form method="post" action="{{ url_for('pilot.admin_support_draft_discard', message_id=m.id, cursor=cursor, snap=snap) }}">
@@ -267,7 +271,7 @@ to see the latest order from the first page.</p>
   ({{ old.body|length }} characters, expires
   {{ old.expires }}), kept because it differs from the
   version in the form. It will not be sent unless you
-  restore it: {{ old.preview }}</p>
+  restore it: {{ old.preview }}{{ source_note(old) }}</p>
   {{ draft_expand(old) }}
     <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ kind }} version from {{ old.created_at[:16].replace('T', ' ') }} UTC instead">Restore this version instead</button>
   {% endfor %}

@@ -1773,9 +1773,166 @@ async function keyboardRecovery(sessionId) {
     await step("admin-distinct-sync-both-parked",
       bothReady && state.body.includes(tokenA) &&
         state.body.includes(tokenB) &&
-        state.body.includes("nothing you typed was lost"),
+        state.body.includes("nothing you typed was lost") &&
+        state.body.includes(
+          "Rescued from the discarded versions section"),
       "paste A present " + state.body.includes(tokenA) +
-        " paste B present " + state.body.includes(tokenB));
+        " paste B present " + state.body.includes(tokenB) +
+        " provenance label " + state.body.includes(
+          "Rescued from the discarded versions section"));
+
+    // Opposite orientation (track CD): note preserve
+    // fields sit as current_body in the note restore
+    // form and other_body in the reply restore form.
+    // Distinct note pastes in both orientations must
+    // park as note versions with provenance labels,
+    // never cross into reply.
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+    const noteTokenA = "Opposite note paste A " +
+      Date.now() + ".";
+    const noteTokenB = "Opposite note paste B " +
+      Date.now() + ".";
+    await evaluate(sessionId,
+      "document.querySelector(" +
+      "'[data-current-body=\"note\"]').focus(); true");
+    await typeText(sessionId, noteTokenA);
+    await evaluate(sessionId,
+      "(() => { const fields = Array.from(" +
+      "document.querySelectorAll(" +
+      "'[data-other-body=\"note\"]')); const target =" +
+      "fields.find((f) => { const form =" +
+      "f.closest('form'); const kind = form ?" +
+      "form.querySelector('input[name=\"kind\"]') :" +
+      "null; return kind && kind.value === 'reply' &&" +
+      "(form.getAttribute('action') || '')" +
+      ".includes('draft-restore'); });" +
+      "if (target) target.focus(); return !!target; })()");
+    await typeText(sessionId, noteTokenB);
+    state = await evaluate(sessionId, `(() => {
+      const current = document.querySelector(
+        '[data-current-body="note"]');
+      const others = Array.from(document.querySelectorAll(
+        '[data-other-body="note"]'));
+      const other = others.find((f) => {
+        const form = f.closest("form");
+        const kind = form
+          ? form.querySelector('input[name="kind"]')
+          : null;
+        return kind && kind.value === "reply" &&
+          (form.getAttribute("action") || "")
+            .includes("draft-restore");
+      });
+      const kindOf = (field) => {
+        const form = field ? field.closest("form") : null;
+        const kind = form
+          ? form.querySelector('input[name="kind"]')
+          : null;
+        return kind ? kind.value : "";
+      };
+      return {
+        currentValue: current ? current.value : "missing",
+        currentKind: kindOf(current),
+        otherValue: other ? other.value : "missing",
+        otherKind: kindOf(other),
+      };
+    })()`);
+    const oppositeReady =
+      state.currentValue === noteTokenA &&
+      state.currentKind === "note" &&
+      state.otherValue === noteTokenB &&
+      state.otherKind === "reply";
+    await evaluate(sessionId,
+      "(() => { const forms = Array.from(" +
+      "document.querySelectorAll('form')); const form =" +
+      "forms.find((f) => { const kind =" +
+      "f.querySelector('input[name=\"kind\"]');" +
+      "return kind && kind.value === 'note' &&" +
+      "(f.getAttribute('action') || '')" +
+      ".includes('draft-restore'); }); const button =" +
+      "form ? Array.from(form.querySelectorAll('button'))" +
+      ".find((b) => b.textContent.trim() ===" +
+      "'Restore this version instead') : null;" +
+      "if (button) button.focus(); return !!button; })()");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "document.body.textContent.includes(" +
+      "'nothing you typed was lost')");
+    state = await evaluate(sessionId, `(() => ({
+      body: document.body.textContent.replace(/\\s+/g, " "),
+    }))()`);
+    await step("admin-opposite-orientation-rescue",
+      oppositeReady && state.body.includes(noteTokenA) &&
+        state.body.includes(noteTokenB) &&
+        state.body.includes(
+          "Rescued from the older versions section") &&
+        state.body.includes(
+          "Rescued from the keep-text box"),
+      "note paste A present " +
+        state.body.includes(noteTokenA) +
+        " note paste B present " +
+        state.body.includes(noteTokenB));
+
+    // Cross-tab clear (track CD): a storage signal from
+    // another tab clears identical reply preserve text
+    // here, and leaves the same text in a note field
+    // alone. The signal carries only a hash.
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+    const crossTabText = "Cross-tab paste " +
+      Date.now() + ".";
+    await focusReplyCarry(0);
+    await typeText(sessionId, crossTabText);
+    await focusReplyCarry(1);
+    await typeText(sessionId, crossTabText);
+    await evaluate(sessionId,
+      "document.querySelector(" +
+      "'[data-current-body=\"note\"]').focus(); true");
+    await typeText(sessionId, crossTabText);
+    await evaluate(sessionId,
+      "(async () => { const carry = document" +
+      ".querySelector('[data-current-body=\"reply\"]');" +
+      "const host = carry.closest('[data-conversation]');" +
+      "const buf = await crypto.subtle.digest(" +
+      "'SHA-256', new TextEncoder().encode(" +
+      "carry.value.trim())); const hash = Array.from(" +
+      "new Uint8Array(buf)).map((b) =>" +
+      "('0' + b.toString(16)).slice(-2)).join('');" +
+      "window.dispatchEvent(new StorageEvent('storage', {" +
+      "key: 'datawatch-carry-clear'," +
+      "newValue: JSON.stringify({ conversation:" +
+      "host.getAttribute('data-conversation')," +
+      "kind: 'reply', hash: hash, nonce: 'proof', " +
+      "at: Date.now() }) }));" +
+      "return true; })()");
+    await sleep(400);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      const note = document.querySelector(
+        '[data-current-body="note"]');
+      const form = carries[0]
+        ? carries[0].closest("form") : null;
+      const status = form
+        ? form.querySelector("[data-carry-status]")
+        : null;
+      return {
+        values: Array.from(carries).map((c) => c.value),
+        note: note ? note.value : "missing",
+        status: status ? status.textContent : "",
+      };
+    })()`);
+    await step("admin-cross-tab-clear",
+      state.values.length === 2 &&
+        state.values.every((v) => v === "") &&
+        state.note === crossTabText &&
+        state.status.includes("Cleared here too"),
+      "reply carry values " +
+        JSON.stringify(state.values) +
+        " note kept " + (state.note === crossTabText) +
+        " status " + JSON.stringify(state.status));
 
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so
