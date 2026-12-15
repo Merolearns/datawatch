@@ -1532,7 +1532,9 @@ async function keyboardRecovery(sessionId) {
     await typeText(sessionId, "Typed in the note box, unparked.");
     hit = await tabUntil(sessionId,
       'el.tagName === "BUTTON" && el.textContent.trim() === ' +
-      '"Restore this version instead"');
+      '"Restore this version instead" && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.startsWith("Restore reply version")');
     await pressKey(sessionId, "Enter", "Enter", 13);
     await waitFor(sessionId,
       "document.body.textContent.includes(" +
