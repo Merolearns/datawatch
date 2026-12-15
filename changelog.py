@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Visibility: the ops page now shows when "
+            "the daily signing-overlap purge last ran "
+            "and how many expired secrets it removed, "
+            "how long the oldest expired secret has "
+            "been waiting, and a warning when expired "
+            "secrets wait over 36 hours without a "
+            "purge, so a stuck scheduler is visible.",
             "Safety: an expired webhook signing "
             "overlap secret is now removed by a "
             "daily purge instead of waiting for the "
