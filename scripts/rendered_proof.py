@@ -803,6 +803,8 @@ RECOVERY_STEPS = [
     # Track CO: a stale-salt signal clears nothing and
     # shows the reload hint.
     "admin-stale-salt-hint",
+    # Track CQ: second section, own hint.
+    "admin-stale-salt-two-sections",
 ]
 
 

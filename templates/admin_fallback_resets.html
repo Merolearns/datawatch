@@ -11,10 +11,10 @@ submitted code.{% if tz_name %} Times show in UTC with
 {{ tz_name }} beside them.{% else %} Times are UTC; set a
 timezone on your account to see them in your local time
 too.{% endif %}</p>
-{% if resets %}<ul>
+{% if resets %}<p class="muted">Showing resets from {{ resets[0].at }} UTC to {{ resets[-1].at }} UTC.</p><ul>
 {% for reset in resets %}<li>{{ reset.at }} UTC{% if reset.at_local %} ({{ reset.at_local }} {{ reset.tz_name }}){% endif %} by {{ reset.actor }}{% if reset.previous_total is not none %}, clearing a count of {{ reset.previous_total }}{% endif %}</li>
 {% endfor %}</ul>
-<p>{% if paged %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets') }}">Newest resets</a> {% endif %}{% if next_before %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets', before=next_before) }}">Older resets</a>{% endif %}</p>
+<p>{% if next_after %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets', after=next_after) }}">Newer resets</a> {% endif %}{% if paged %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets') }}">Newest resets</a> {% endif %}{% if next_before %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets', before=next_before) }}">Older resets</a>{% endif %}</p>
 {% else %}<p>No fallback counter resets recorded yet.</p>
 {% endif %}
 {% endblock %}

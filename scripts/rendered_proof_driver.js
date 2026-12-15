@@ -2077,6 +2077,56 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(state.values) +
         " status " + JSON.stringify(state.status));
 
+    // Per-section stale hint (track CQ): a second
+    // conversation section on the same page gets its
+    // own hint even after the first section showed one.
+    // The second section is a DOM clone of the seeded
+    // conversation under a different id, harness only.
+    await evaluate(sessionId,
+      "(() => { const carry = document" +
+      ".querySelector('[data-current-body=\"reply\"]');" +
+      "const host = carry.closest('[data-conversation]');" +
+      "const clone = host.cloneNode(true);" +
+      "const cloneId = String(Number(host" +
+      ".getAttribute('data-conversation')) + 777777);" +
+      "clone.setAttribute('data-conversation', cloneId);" +
+      "clone.querySelectorAll('[data-conversation]')" +
+      ".forEach((el) => el.setAttribute(" +
+      "'data-conversation', cloneId));" +
+      "host.parentNode.appendChild(clone);" +
+      "clone.querySelectorAll(" +
+      "'[data-current-body=\"reply\"], " +
+      "[data-other-body=\"reply\"]')" +
+      ".forEach((el) => { el.value = " +
+      "'Clone held reply text.'; });" +
+      "window.dispatchEvent(new StorageEvent('storage', {" +
+      "key: 'datawatch-carry-clear'," +
+      "newValue: JSON.stringify({ conversation: cloneId," +
+      "kind: 'reply', hash: '0'.repeat(64)," +
+      "nonce: 'proof-stale-salt-2'," +
+      "salt_fp: '0000000000000000'," +
+      "at: Date.now() }) }));" +
+      "return true; })()");
+    await sleep(400);
+    state = await evaluate(sessionId, `(() => {
+      const sections = document.querySelectorAll(
+        "[data-conversation]");
+      const hints = [];
+      sections.forEach((section) => {
+        const status = section.querySelector(
+          "[data-carry-status]");
+        if (status && status.textContent.includes(
+            "older sign-in")) {
+          hints.push(section.getAttribute(
+            "data-conversation"));
+        }
+      });
+      return { hints: hints };
+    })()`);
+    await step("admin-stale-salt-two-sections",
+      new Set(state.hints).size >= 2,
+      "hint sections " + JSON.stringify(state.hints));
+
     // Two real tabs (track CH): the synthetic storage
     // event above proves the receiver, not the sender.
     // A second tab on the same origin shares cookies and
