@@ -276,4 +276,4 @@ def test_fresh_database_schema_and_beta_terms_noindex(app_client):
     assert data["support_messages_total"] == 0
     resp = client.get("/beta-terms")
     assert resp.headers.get("X-Robots-Tag") == "noindex, nofollow"
-    assert "version 1" in resp.get_data(as_text=True)
+    assert "version 2" in resp.get_data(as_text=True)
