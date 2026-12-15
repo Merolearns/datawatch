@@ -4,7 +4,7 @@
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
 {% if done == "final" %}<p class="note">Final reply sent and the conversation is closed.</p>{% elif done == "reply" %}<p class="note">Reply sent. The thread
-may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded. You can <a href="#discarded-drafts">undo this below</a> for {{ draft_undo_minutes }} minutes; after that it is deleted for good.</p>{% elif done == "draft_undiscarded" %}<p class="note">Discard undone. That version is back in the form below and is kept for another 7 days unless you post or discard it.</p>{% elif done == "draft_undo_expired" %}<p class="note">The {{ draft_undo_minutes }}-minute undo period ended, so that discarded draft was permanently deleted.</p>{% elif done == "draft_undo_gone" %}<p class="note">That draft version is no longer there to restore; it may already have been restored or posted.</p>{% elif done == "draft_parked" %}<p class="note">Unsent text parked as a private draft for you, restored in the matching form below.</p>{% elif done == "draft_restored" %}<p class="note">Older draft version restored into the form. The version it replaced is kept below as an older version.</p>{% endif %}
+may have moved in the list.</p>{% elif done == "note" %}<p class="note">Internal note added.</p>{% elif done == "handled" %}<p class="note">Marked handled.</p>{% elif done == "reopened" %}<p class="note">Conversation reopened. The user can add follow-ups again.</p>{% elif done == "note_link" %}<p class="note">Correction link updated. The note text itself did not change.</p>{% elif done == "draft_discarded" %}<p class="note">Unsent draft discarded. You can <a href="#discarded-drafts">undo this below</a> for {{ draft_undo_minutes }} minutes; after that it is deleted for good.</p>{% elif done == "draft_undiscarded" %}<p class="note">Discard undone. That version is back in the form below and is kept for another 7 days unless you post or discard it.</p>{% elif done == "draft_undo_expired" %}<p class="note">The {{ draft_undo_minutes }}-minute undo period ended, so that discarded draft was permanently deleted.</p>{% elif done == "draft_undo_gone" %}<p class="note">That draft version is no longer there to restore; it may already have been restored or posted.</p>{% elif done == "draft_parked" %}<p class="note">Unsent text parked as a private draft for you, restored in the matching form below.</p>{% elif done == "draft_restored" %}<p class="note">Older draft version restored into the form. The version it replaced is kept below as an older version.</p>{% elif done == "source_fallback_reset" %}<p class="note">Draft source fallback counter reset. New occurrences will be counted from zero and shown here.</p>{% endif %}
 {% if draft_displaced == "both" %}<p class="note">The text you had typed in the reply box and the note box was saved as other versions below, so nothing you typed was lost. The form now shows the version you picked.</p>{% elif draft_displaced %}<p class="note">The text you had typed in the {{ draft_displaced }} box was saved as another version below, so nothing you typed was lost. The form now shows the version you picked.</p>{% endif %}
 {% if draft_extra %}<p class="note">{{ draft_extra }} different paste{{ "s" if draft_extra != 1 }} from another section {{ "were" if draft_extra != 1 else "was" }} also saved as separate version{{ "s" if draft_extra != 1 }} below.</p>{% endif %}
 {% if draft_kept == "both" %}<p class="note">The text in the reply box and the note box was already kept as existing draft versions below, so nothing you typed was lost.</p>{% elif draft_kept %}<p class="note">The text in the {{ draft_kept }} box was already kept as an existing draft version below, so nothing you typed was lost.</p>{% endif %}
@@ -55,10 +55,20 @@ missing or unknown source code and
 {{ "were" if source_fallback_total != 1 else "was" }} labeled
 as rescued from another part of the page instead of a named
 section{% if source_fallback_last %}, most recently
-{{ source_fallback_last }} UTC{% endif %}. This count only
-ever rises; no action is needed unless it keeps rising.
-Only the count and time are kept, never the text or the
-submitted code.</p>{% endif %}
+{{ source_fallback_last }} UTC{% endif %}. No action is
+needed unless it keeps rising; check again later, and
+if it rises again after a reset, that points at a broken
+form still sending unknown codes.{% if source_fallback_reset_at %}
+Last reset {{ source_fallback_reset_at }} UTC{% if source_fallback_reset_total is not none %},
+clearing a count of {{ source_fallback_reset_total }}{% endif %}.{% endif %}
+Only the count and time
+are kept, never the text or the submitted code. Once you
+have looked into it, reset the count so a fresh rise
+stands out.</p>
+<form method="post" action="{{ url_for('pilot.admin_support_source_fallback_reset') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<p><button type="submit" class="btn">Reset fallback counter</button></p>
+</form>{% endif %}
 {% macro draft_expand(d) %}{% if d.preview_truncated %}
   <details>
     <summary>Show full text ({{ d.body|length }} characters)</summary>

@@ -1979,6 +1979,180 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(state.values) +
         " status " + JSON.stringify(state.status));
 
+    // Two real tabs (track CH): the synthetic storage
+    // event above proves the receiver, not the sender.
+    // A second tab on the same origin shares cookies and
+    // localStorage with this one, so clearing identical
+    // preserve text here must clear it there through the
+    // real storage event, a different paste there must
+    // survive, and Undo there must restore only there.
+    const twoTabText = "Two-tab paste " + Date.now() + ".";
+    const twoTabDistinct = "Two-tab distinct paste " +
+      Date.now() + ".";
+    const { targetId: tabBTarget } = await send(
+      "Target.createTarget", { url: "about:blank" });
+    const { sessionId: tabB } = await send(
+      "Target.attachToTarget",
+      { targetId: tabBTarget, flatten: true });
+    try {
+      await send("Page.enable", {}, tabB);
+      await send("Runtime.enable", {}, tabB);
+      await navigate(tabB, config.base + "/admin/support");
+      await evaluate(tabB,
+        "document.querySelectorAll('details')" +
+        ".forEach((d) => { d.open = true; }); true");
+      const focusTabBCarry = async (index) => {
+        await evaluate(tabB,
+          "document.querySelectorAll(" +
+          "'[data-current-body=\"reply\"]')[" + index +
+          "].focus(); true");
+      };
+      await focusTabBCarry(0);
+      await typeText(tabB, twoTabText);
+      await focusTabBCarry(1);
+      await typeText(tabB, twoTabDistinct);
+      // Focus stays in the distinct field, so the
+      // identical field is not being edited when the
+      // signal arrives and must clear.
+      let tabBState = await evaluate(tabB, `(() => {
+        const carries = document.querySelectorAll(
+          '[data-current-body="reply"]');
+        return {
+          values: Array.from(carries).map((c) => c.value),
+          path: location.pathname,
+        };
+      })()`);
+      const tabBReady = tabBState.path === "/admin/support" &&
+        tabBState.values.length === 2 &&
+        tabBState.values[0] === twoTabText &&
+        tabBState.values[1] === twoTabDistinct;
+      // Record real storage events in the receiving
+      // tab, so the step proves the event crossed tabs
+      // and caused the clear, not a reload or a poll.
+      await evaluate(tabB,
+        "window.__proofCarryClearEvents = 0;" +
+        "window.addEventListener('storage', (e) => {" +
+        "if (e.key === 'datawatch-carry-clear' &&" +
+        "e.newValue) window.__proofCarryClearEvents++;" +
+        "}); true");
+      // Sender tab: put the same text in the first reply
+      // preserve field, then clear it for real. The
+      // input handler broadcasts the hash; no synthetic
+      // event is dispatched anywhere in this scenario.
+      await focusReplyCarry(0);
+      await pressCtrlA(sessionId);
+      await typeText(sessionId, twoTabText);
+      // Both tabs hold the identical text immediately
+      // before the clear, or the step proves nothing.
+      state = await evaluate(sessionId, `(() => {
+        const carries = document.querySelectorAll(
+          '[data-current-body="reply"]');
+        return {
+          values: Array.from(carries).map((c) => c.value),
+        };
+      })()`);
+      const senderReady = state.values[0] === twoTabText;
+      await pressCtrlA(sessionId);
+      await pressKey(sessionId, "Backspace", "Backspace", 8);
+      // Hashing is async and the storage event crosses
+      // tabs, so poll the receiving tab briefly.
+      for (let i = 0; i < 30; i++) {
+        tabBState = await evaluate(tabB, `(() => {
+          const carries = document.querySelectorAll(
+            '[data-current-body="reply"]');
+          const form = carries[0]
+            ? carries[0].closest("form") : null;
+          const status = form
+            ? form.querySelector("[data-carry-status]")
+            : null;
+          return {
+            values: Array.from(carries).map((c) => c.value),
+            status: status ? status.textContent : "",
+            undo: !!(form &&
+              form.querySelector("[data-carry-undo]")),
+            events: window.__proofCarryClearEvents || 0,
+          };
+        })()`);
+        if (tabBState.values[0] === "") break;
+        await sleep(100);
+      }
+      state = await evaluate(sessionId, `(() => {
+        const carries = document.querySelectorAll(
+          '[data-current-body="reply"]');
+        return {
+          values: Array.from(carries).map((c) => c.value),
+        };
+      })()`);
+      await step("admin-two-tab-clear",
+        tabBReady && senderReady &&
+          tabBState.events >= 1 &&
+          state.values[0] === "" &&
+          tabBState.values.length === 2 &&
+          tabBState.values[0] === "" &&
+          tabBState.values[1] === twoTabDistinct &&
+          tabBState.status.includes("Cleared here too") &&
+          tabBState.undo,
+        "sender values " + JSON.stringify(state.values) +
+          " receiver values " +
+          JSON.stringify(tabBState.values) +
+          " storage events " + tabBState.events +
+          " receiver status " +
+          JSON.stringify(tabBState.status));
+      // Bring the receiving tab to front so background
+      // timer throttling cannot eat the Undo window.
+      await send("Target.activateTarget",
+        { targetId: tabBTarget }).catch(() => {});
+      // Undo in the receiving tab restores the text
+      // there only; the sender tab stays cleared.
+      await evaluate(tabB,
+        "(() => { const carry = document.querySelector(" +
+        "'[data-current-body=\"reply\"]'); const form =" +
+        "carry ? carry.closest('form') : null; const btn =" +
+        "form ? form.querySelector('[data-carry-undo]')" +
+        " : null; if (btn) btn.click(); return !!btn; })()");
+      // Wait through a propagation interval so a delayed
+      // rebroadcast into the sender tab cannot pass
+      // unnoticed.
+      await sleep(700);
+      tabBState = await evaluate(tabB, `(() => {
+        const carries = document.querySelectorAll(
+          '[data-current-body="reply"]');
+        const form = carries[0]
+          ? carries[0].closest("form") : null;
+        const status = form
+          ? form.querySelector("[data-carry-status]")
+          : null;
+        return {
+          values: Array.from(carries).map((c) => c.value),
+          status: status ? status.textContent : "",
+          undoLeft: !!(form &&
+            form.querySelector("[data-carry-undo]")),
+        };
+      })()`);
+      state = await evaluate(sessionId, `(() => {
+        const carries = document.querySelectorAll(
+          '[data-current-body="reply"]');
+        return {
+          values: Array.from(carries).map((c) => c.value),
+        };
+      })()`);
+      await step("admin-two-tab-undo",
+        tabBState.values.length === 2 &&
+          tabBState.values[0] === twoTabText &&
+          tabBState.values[1] === twoTabDistinct &&
+          tabBState.status.includes("Clear undone") &&
+          !tabBState.undoLeft &&
+          state.values[0] === "",
+        "sender values " + JSON.stringify(state.values) +
+          " receiver values " +
+          JSON.stringify(tabBState.values) +
+          " receiver status " +
+          JSON.stringify(tabBState.status));
+    } finally {
+      await send("Target.closeTarget",
+        { targetId: tabBTarget }).catch(() => {});
+    }
+
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so
     // the seeded admin page stays within its bound.
