@@ -333,6 +333,11 @@ BETA_TERMS_LEGACY_HASH = (
 # Track DY added a display-only past-deadline note to the
 # acceptance page; substantive terms wording unchanged, so
 # receipts carrying the pre-DY fingerprint are equivalent.
+# Equivalence record (append-only, exact pair, version 2
+# only, never transitive): pre-DY 64d6d859... equals DY
+# c5392b10... because the only diff is the conditional
+# past-deadline display note. A future display edit needs
+# its own recorded pair; do not chain equivalence.
 BETA_TERMS_LEGACY_HASHES = (
     BETA_TERMS_LEGACY_HASH,
     "64d6d8590094fc1c6fe8becc34b8411ce1ee73e46"

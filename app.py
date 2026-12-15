@@ -2952,11 +2952,16 @@ def create_app(db_path=None):
         # this sign-in session; escalation or a new session
         # shows it again. Never permanent before the deadline,
         # and never hides the blocked notice past it.
+        # Scoped to account + deadline + level, derived
+        # server-side: a client cannot pre-dismiss a future
+        # level, and switching accounts cannot suppress the
+        # next account reminder. Logout clears the session.
         state["reminder_dismissed"] = bool(
             state.get("grandfathered")
             and not state.get("past_deadline")
-            and session.get("beta_reminder_dismissed_level")
-            == state.get("reminder_level"))
+            and session.get("beta_reminder_dismissed")
+            == [session["user_id"], state.get("deadline"),
+                state.get("reminder_level")])
         return state
 
     @app.post("/beta-reminder-dismiss")
@@ -2970,8 +2975,9 @@ def create_app(db_path=None):
                 or {}).get("created_at"))
         if state.get("grandfathered") \
                 and not state.get("past_deadline"):
-            session["beta_reminder_dismissed_level"] = \
-                state.get("reminder_level")
+            session["beta_reminder_dismissed"] = [
+                session["user_id"], state.get("deadline"),
+                state.get("reminder_level")]
         return redirect("/")
 
     @app.route("/")
