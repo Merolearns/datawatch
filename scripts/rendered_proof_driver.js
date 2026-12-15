@@ -2674,6 +2674,11 @@ async function keyboardRecovery(sessionId) {
       "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
       "return true; })()");
     const adminTabs = await tabTraversal(sessionId, 400);
+    // Track DI: held-text versions parked by earlier
+    // steps each add a restore and a discard stop
+    // after the restores; count them by name so the
+    // post-restore invariant can account the delta.
+    let heldParkedVersions = 0;
     // Track DD: actual count measured 69 locally;
     // bound is actual plus/minus six so a control
     // explosion or collapse fails, not only a
@@ -2904,6 +2909,9 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(mainReplyBefore) +
         " main-after " +
         JSON.stringify(state.mainReply));
+    heldParkedVersions +=
+      state.secondReplyLabelsAfter.filter((label) =>
+        label.includes("Second held reply text.")).length;
     // Second conversation note restore (track DB):
     // same proof for the note kind. Restoring the
     // older parked note version in the second thread
@@ -3134,6 +3142,9 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(mainNoteBefore) +
         " main-after " +
         JSON.stringify(state.mainNote));
+    heldParkedVersions +=
+      state.secondNoteLabelsAfter.filter((label) =>
+        label.includes("held")).length;
     // The restore reload closed every disclosure;
     // reopen them so the page ends in the same state
     // earlier scenarios left it in, then bound tab
@@ -3150,16 +3161,22 @@ async function keyboardRecovery(sessionId) {
       "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
       "return true; })()");
     const postTabs = await tabTraversal(sessionId, 400);
-    // Track DE: three seeded versions per kind in the
-    // second thread, so a restore swaps which version
-    // is current without changing the older count;
-    // post-restore stops equal pre-restore stops.
+    // Track DE/DI: three seeded versions per kind in
+    // the second thread, so a restore swaps which
+    // version is current without changing the older
+    // count. Each named held-text version parked by
+    // earlier steps adds its restore and discard
+    // stops, so post equals pre plus two per held
+    // version, never an unexplained delta.
     await step("admin-post-restore-tab-stops",
       postTabs.length >= 65 && postTabs.length <= 77 &&
-        postTabs.length === adminTabs.length,
-      postTabs.length +
+        postTabs.length ===
+          adminTabs.length + 2 * heldParkedVersions,
+      "pre " + adminTabs.length +
+        " post " + postTabs.length +
+        " held-parked " + heldParkedVersions +
         " tab stops on admin support after restores" +
-        " (bound 65-77)");
+        " (bound 65-77, post = pre + 2 x held)");
 
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
