@@ -30,11 +30,14 @@ def register(client, username="tester", accept=False):
 def test_new_account_blocked_until_acceptance(app_client):
     client, db = app_client
     register(client)
-    resp = client.post("/datasets/sample")
+    resp = client.post("/datasets/import-contract", data={})
     assert resp.status_code == 302
     assert "/beta-accept" in resp.location
     assert store.list_datasets(
         db, store.get_user(db, "tester")["id"]) == []
+    # Synthetic sample is exempt.
+    assert "/beta-accept" not in (
+        client.post("/datasets/sample").location or "")
     # Unchecked acceptance does not record.
     resp = client.post("/beta-accept", data={})
     assert resp.status_code == 400
@@ -53,9 +56,8 @@ def test_new_account_blocked_until_acceptance(app_client):
     assert row[1]
     assert len(row[2]) == 64
     # Gate open now.
-    resp = client.post("/datasets/sample")
-    assert resp.status_code == 302
-    assert "/beta-accept" not in resp.location
+    resp = client.post("/datasets/import-contract", data={})
+    assert "/beta-accept" not in (resp.location or "")
 
 
 def test_acceptance_at_registration(app_client):
@@ -73,8 +75,28 @@ def test_grandfathered_account_notice_not_blocked(app_client):
     client.get("/")
     uid = store.create_user(
         db, "oldtimer", auth.hash_password("password123"))
-    state = pilot.beta_acceptance_state(db, uid)
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE users SET created_at = ? WHERE id = ?",
+            ("2026-12-01T00:00:00+00:00", uid))
+        conn.commit()
+    state = pilot.beta_acceptance_state(
+        db, uid, "oldtimer",
+        created_at="2026-12-01T00:00:00+00:00")
     assert state["grandfathered"] and not state["blocked"]
+    # Past the deadline, grandfathering ends.
+    import datetime
+    late = pilot.beta_acceptance_state(
+        db, uid, "oldtimer",
+        created_at="2026-12-01T00:00:00+00:00",
+        now=datetime.datetime(
+            2027, 1, 16, tzinfo=datetime.timezone.utc))
+    assert late["blocked"]
+    # Post-cutoff account without marker fails closed.
+    fresh = pilot.beta_acceptance_state(
+        db, uid, "oldtimer",
+        created_at="2026-12-20T00:00:00+00:00")
+    assert fresh["blocked"]
     client.post("/login", data={
         "username": "oldtimer", "password": "password123"})
     dash = client.get("/").get_data(as_text=True)
@@ -94,7 +116,7 @@ def test_version_bump_requires_reaccept(app_client,
         pilot.BETA_TERMS_VERSION + 1)
     state = pilot.beta_acceptance_state(db, uid)
     assert state["blocked"]
-    resp = client.post("/datasets/sample")
+    resp = client.post("/datasets/import-contract", data={})
     assert "/beta-accept" in resp.location
 
 

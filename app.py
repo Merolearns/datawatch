@@ -2755,17 +2755,23 @@ def create_app(db_path=None):
         if request.method != "POST" or not session.get("user_id"):
             return None
         path = request.path
+        # The synthetic sample dataset is exempt: it is the
+        # safe file the pilot terms ask for.
         creating = path in (
-            "/datasets/new", "/datasets/sample",
+            "/datasets/new",
             "/datasets/import-contract",
         ) or (path.startswith("/datasets/")
-              and path.endswith("/clone"))
+              and path.endswith(
+                  ("/clone", "/run", "/fetch-now")))
         if not creating:
             return None
         try:
+            user = store.get_user_by_id(
+                db_path, session["user_id"]) or {}
             state = pilot.beta_acceptance_state(
                 db_path, session["user_id"],
-                session.get("username"))
+                session.get("username"),
+                created_at=user.get("created_at"))
         except Exception:
             return None
         if state["blocked"]:
@@ -2850,7 +2856,10 @@ def create_app(db_path=None):
             import_filename=import_filename,
             beta_state=pilot.beta_acceptance_state(
                 db_path, session["user_id"],
-                session.get("username")),
+                session.get("username"),
+                created_at=(store.get_user_by_id(
+                    db_path, session["user_id"]) or {}
+                ).get("created_at")),
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
@@ -3162,7 +3171,7 @@ def create_app(db_path=None):
                         "accept_limits") == "1"):
                 pilot.record_beta_acceptance(
                     db_path, user_id, pilot._ip_hash(),
-                    username)
+                    username, method="registration")
             session["user_id"] = user_id
             session["username"] = username
             new_user = store.get_user_by_id(db_path, user_id)

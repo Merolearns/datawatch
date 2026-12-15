@@ -421,6 +421,18 @@ def ingest(dataset_id):
     dataset = store.get_dataset(_db(), dataset_id)
     if dataset is None or dataset["user_id"] != key["user_id"]:
         return _json_error("Dataset not found.", 404)
+    # Beta acceptance gate (track DP): machine-readable
+    # refusal, never an HTML redirect an API client could
+    # misread as success.
+    import pilot as _pilot
+    _owner = store.get_user_by_id(_db(), key["user_id"]) or {}
+    if _pilot.beta_acceptance_state(
+            _db(), key["user_id"], _owner.get("username"),
+            created_at=_owner.get("created_at"))["blocked"]:
+        return _json_error(
+            "Beta terms acceptance required before feeding "
+            "a dataset. Sign in and accept at /beta-accept.",
+            403)
 
     request_key = request.headers.get("Idempotency-Key")
     if request_key is not None and not 1 <= len(request_key) <= 200:
