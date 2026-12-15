@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: an expired webhook signing "
+            "overlap secret is now removed by a "
+            "daily purge instead of waiting for the "
+            "dataset's next delivery, and the ops "
+            "page counts active overlaps beside any "
+            "expired ones awaiting that purge.",
             "Safety: webhook deliveries can now be "
             "signed. Generate a per-dataset signing "
             "secret and each delivery carries a "

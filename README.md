@@ -690,6 +690,18 @@ up to three redirects. At most four DNS lookups can be in flight. Pages
 show URL hosts only. Saved source and webhook URLs and file data are
 plaintext at rest. Restrict access to the database and its backups.
 Retention removes live run source fields and does not scrub existing backups.
+The same holds for webhook signing rotation overlaps: an expired
+previous secret stops signing at its scheduled end and the daily
+purge clears it from live records, but a backup taken before
+that removal still holds it, encrypted, until the backup itself
+rotates out (the newest 14 nightly snapshots are kept). Clearing
+a live record is logical removal, not physical erasure of every
+database page. Restoring such a backup does not make an expired
+secret sign again, because signing checks the overlap end time,
+and the next daily purge or signing access clears it; a restore
+can still resurrect the then-current secret and undo a later
+rotation or revocation, so rotate webhook signing secrets after
+any restore.
 Rate limits, concurrency limits, and in-flight idempotency use process-local
 state and assume the single Gunicorn worker.
 
@@ -838,7 +850,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 1794 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 1798 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus

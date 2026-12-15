@@ -1526,6 +1526,30 @@ def _measurement_hooks(app):
                 "tracking began; events pruned before "
                 "then are not counted. The list above "
                 "shows the last ten events.")
+        # Signing overlap counts (track DF): expired
+        # previous secrets stop signing at their
+        # scheduled end; the daily purge removes them
+        # from the live database. Counts only.
+        overlap_counts = store.signing_overlap_counts(
+            app.config["DB_PATH"])
+        lines.append(
+            "Webhook signing rotation overlaps: "
+            + ("counts unavailable; the signing "
+               "table is missing, which needs "
+               "operator attention."
+               if overlap_counts is None else
+               str(overlap_counts["active"])
+               + " active, "
+               + str(overlap_counts["expired_pending"])
+               + " expired awaiting the daily purge. "
+               "Signing with a previous secret stops "
+               "at its scheduled end; the purge only "
+               "clears the stored copy from live "
+               "records afterwards, within about a "
+               "day. No action needed. Backups taken "
+               "before removal still hold them, "
+               "encrypted, until those backups "
+               "rotate out."))
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(

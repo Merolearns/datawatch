@@ -9294,6 +9294,77 @@ def _purge_expired_overlap(conn, dataset_id, moment):
     return cur.rowcount > 0
 
 
+def purge_expired_signing_overlaps(db_path, now=None):
+    """Clear every previous signing secret whose
+    overlap window has ended, audited once each
+    (track DF). Dormant datasets used to keep the
+    encrypted previous secret until their next
+    signing access; the scheduler runs this daily
+    so expiry removes it on schedule. Active
+    overlaps are untouched. Returns the count
+    purged."""
+    moment = _signing_moment(now)
+    purged = 0
+    # Bounded batches, each its own transaction
+    # (track DF review): a large backlog never holds
+    # the write lock against rotations for long, and
+    # one bad row cannot roll back every purge.
+    while True:
+        with _connect(db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not _ensure_signing_columns(conn):
+                return purged
+            dataset_ids = [row["dataset_id"] for row in
+                           conn.execute(
+                "SELECT dataset_id"
+                " FROM webhook_signing_secrets"
+                " WHERE overlap_until IS NOT NULL"
+                " AND overlap_until <= ?"
+                " ORDER BY overlap_until LIMIT 100",
+                (moment.isoformat(),))]
+            if not dataset_ids:
+                return purged
+            for dataset_id in dataset_ids:
+                if _purge_expired_overlap(
+                        conn, dataset_id, moment):
+                    purged += 1
+
+
+def signing_overlap_counts(db_path, now=None):
+    """Active and expired-pending-purge overlap
+    counts for the ops page (track DF), counts
+    only, never fingerprints or secrets. None
+    when the signing table or overlap columns are
+    missing, so the page says unavailable instead
+    of a misleading zero (track DF review)."""
+    moment = _signing_moment(now)
+    with _connect(db_path) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master"
+            " WHERE type = 'table'"
+            " AND name = 'webhook_signing_secrets'"
+        ).fetchone():
+            return None
+        columns = [row["name"] for row in conn.execute(
+            "PRAGMA table_info("
+            "webhook_signing_secrets)")]
+        if "overlap_until" not in columns:
+            return None
+        row = conn.execute(
+            "SELECT"
+            " SUM(CASE WHEN overlap_until > ?"
+            "   THEN 1 ELSE 0 END) AS active,"
+            " SUM(CASE WHEN overlap_until <= ?"
+            "   THEN 1 ELSE 0 END) AS expired"
+            " FROM webhook_signing_secrets"
+            " WHERE previous_secret_enc IS NOT NULL"
+            " AND overlap_until IS NOT NULL",
+            (moment.isoformat(), moment.isoformat()),
+        ).fetchone()
+    return {"active": row["active"] or 0,
+            "expired_pending": row["expired"] or 0}
+
+
 _SIGNING_TABLE_MISSING = object()
 
 

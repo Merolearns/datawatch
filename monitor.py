@@ -2875,6 +2875,22 @@ def purge_support_drafts(db_path):
     return count
 
 
+def purge_expired_signing_overlaps(db_path, now=None):
+    """Daily overlap purge (track DF): previous
+    signing secrets past their overlap window are
+    removed on schedule instead of lingering
+    encrypted on dormant datasets until the next
+    signing access, logging the count only. Each
+    purge is audited once in the store."""
+    count = store.purge_expired_signing_overlaps(
+        db_path, now=now)
+    if count:
+        logger.info(
+            "event=signing_overlap_purge count=%s",
+            count)
+    return count
+
+
 def purge_ops_reauth_failures(db_path, now=None):
     """Hourly limiter housekeeping (tracks CA, CC):
     expired re-auth failure rows are deleted and stale
@@ -3151,6 +3167,13 @@ def start_scheduler(db_path, interval_seconds=60):
                     logger.warning(
                         "event=previous_secret_sighting_"
                         "purge_error error_type=%s",
+                        type(exc).__name__)
+                try:
+                    purge_expired_signing_overlaps(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=signing_overlap_purge_error"
+                        " error_type=%s",
                         type(exc).__name__)
             # Hourly, not daily: a failed delivery retries
             # and a webhook configured mid-day alerts the
