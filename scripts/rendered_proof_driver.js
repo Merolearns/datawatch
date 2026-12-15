@@ -1607,9 +1607,13 @@ async function keyboardRecovery(sessionId) {
       ".forEach((d) => { d.open = true; }); true");
     const focusReplyCarry = async (index) => {
       await evaluate(sessionId,
+        "(() => { const mainId = document" +
+        ".querySelector('[data-conversation]')" +
+        ".getAttribute('data-conversation');" +
         "document.querySelectorAll(" +
-        "'[data-current-body=\"reply\"]')[" + index +
-        "].focus(); true");
+        "'[data-conversation=\"' + mainId + '\"] " +
+        "[data-current-body=\"reply\"]')[" + index +
+        "].focus(); return true; })()");
     };
     await focusReplyCarry(0);
     await typeText(sessionId, "Paste to clear everywhere.");
@@ -1618,8 +1622,12 @@ async function keyboardRecovery(sessionId) {
     // Both fields must be distinct forms holding the
     // paste before the clear, or the step proves nothing.
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       return {
         count: carries.length,
         values: Array.from(carries).map((c) => c.value),
@@ -1639,8 +1647,12 @@ async function keyboardRecovery(sessionId) {
     await pressKey(sessionId, "Backspace", "Backspace", 8);
     await sleep(100);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       return {
         count: carries.length,
         values: Array.from(carries).map((c) => c.value),
@@ -1658,8 +1670,12 @@ async function keyboardRecovery(sessionId) {
     await focusReplyCarry(0);
     await typeText(sessionId, syncToken);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       const reply = document.querySelector(
         'form[action*="/reply"] textarea[name="body"]');
       return {
@@ -1704,8 +1720,12 @@ async function keyboardRecovery(sessionId) {
     await focusReplyCarry(1);
     await typeText(sessionId, "Second distinct paste.");
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       return {
         count: carries.length,
         values: Array.from(carries).map((c) => c.value),
@@ -1719,8 +1739,12 @@ async function keyboardRecovery(sessionId) {
     await pressKey(sessionId, "Backspace", "Backspace", 8);
     await sleep(100);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       const form = carries[0]
         ? carries[0].closest("form") : null;
       const status = form
@@ -1750,8 +1774,12 @@ async function keyboardRecovery(sessionId) {
     await pressCtrlA(sessionId);
     await typeText(sessionId, tokenB);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       return {
         values: Array.from(carries).map((c) => c.value),
         actions: Array.from(carries).map((c) => {
@@ -1921,8 +1949,12 @@ async function keyboardRecovery(sessionId) {
       "return true; })()");
     await sleep(400);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       const note = document.querySelector(
         '[data-current-body="note"]');
       const form = carries[0]
@@ -1957,8 +1989,12 @@ async function keyboardRecovery(sessionId) {
       " : null; if (btn) btn.click(); return !!btn; })()");
     await sleep(200);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       const note = document.querySelector(
         '[data-current-body="note"]');
       const form = carries[0]
@@ -2023,8 +2059,12 @@ async function keyboardRecovery(sessionId) {
       "return true; })()");
     await sleep(400);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       return {
         values: Array.from(carries).map((c) => c.value),
       };
@@ -2055,8 +2095,12 @@ async function keyboardRecovery(sessionId) {
       "return true; })()");
     await sleep(400);
     state = await evaluate(sessionId, `(() => {
+      const mainId = document.querySelector(
+        "[data-conversation]").getAttribute(
+        "data-conversation");
       const carries = document.querySelectorAll(
-        '[data-current-body="reply"]');
+        '[data-conversation="' + mainId +
+        '"] [data-current-body="reply"]');
       const form = carries[0]
         ? carries[0].closest("form") : null;
       const status = form
@@ -2077,31 +2121,29 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(state.values) +
         " status " + JSON.stringify(state.status));
 
-    // Per-section stale hint (track CQ): a second
-    // conversation section on the same page gets its
-    // own hint even after the first section showed one.
-    // The second section is a DOM clone of the seeded
-    // conversation under a different id, harness only.
+    // Per-section stale hint (tracks CQ/CS): a second
+    // real conversation section on the same page gets
+    // its own hint even after the first section showed
+    // one. Track CS seeds that second thread with
+    // parked reply versions of its own, so this proves
+    // two production-rendered sections, not a clone.
     await evaluate(sessionId,
-      "(() => { const carry = document" +
-      ".querySelector('[data-current-body=\"reply\"]');" +
-      "const host = carry.closest('[data-conversation]');" +
-      "const clone = host.cloneNode(true);" +
-      "const cloneId = String(Number(host" +
-      ".getAttribute('data-conversation')) + 777777);" +
-      "clone.setAttribute('data-conversation', cloneId);" +
-      "clone.querySelectorAll('[data-conversation]')" +
-      ".forEach((el) => el.setAttribute(" +
-      "'data-conversation', cloneId));" +
-      "host.parentNode.appendChild(clone);" +
-      "clone.querySelectorAll(" +
+      "(() => { const sections = Array.from(document" +
+      ".querySelectorAll('section[data-conversation]'));" +
+      "const second = sections.find((section) => {" +
+      "const head = section.querySelector('h2');" +
+      "return head && head.textContent.trim() ===" +
+      "'Second proof support thread'; });" +
+      "if (!second) return false;" +
+      "second.querySelectorAll(" +
       "'[data-current-body=\"reply\"], " +
       "[data-other-body=\"reply\"]')" +
       ".forEach((el) => { el.value = " +
-      "'Clone held reply text.'; });" +
+      "'Second held reply text.'; });" +
       "window.dispatchEvent(new StorageEvent('storage', {" +
       "key: 'datawatch-carry-clear'," +
-      "newValue: JSON.stringify({ conversation: cloneId," +
+      "newValue: JSON.stringify({ conversation:" +
+      "second.getAttribute('data-conversation')," +
       "kind: 'reply', hash: '0'.repeat(64)," +
       "nonce: 'proof-stale-salt-2'," +
       "salt_fp: '0000000000000000'," +
@@ -2121,11 +2163,37 @@ async function keyboardRecovery(sessionId) {
             "data-conversation"));
         }
       });
-      return { hints: hints };
+      const second = Array.from(sections).find(
+        (section) => {
+          const head = section.querySelector("h2");
+          return head && head.textContent.trim() ===
+            "Second proof support thread";
+        });
+      const secondCarries = second
+        ? Array.from(second.querySelectorAll(
+            '[data-current-body="reply"]'))
+        : [];
+      return {
+        hints: hints,
+        secondId: second
+          ? second.getAttribute("data-conversation")
+          : "",
+        secondValues: secondCarries.map(
+          (c) => c.value),
+        secondRestore: !!(second && second.querySelector(
+          "button[aria-label^='Restore reply version']")),
+      };
     })()`);
     await step("admin-stale-salt-two-sections",
-      new Set(state.hints).size >= 2,
-      "hint sections " + JSON.stringify(state.hints));
+      new Set(state.hints).size >= 2 &&
+        state.hints.includes(state.secondId) &&
+        state.secondValues.length >= 1 &&
+        state.secondValues.every(
+          (v) => v === "Second held reply text.") &&
+        state.secondRestore,
+      "hint sections " + JSON.stringify(state.hints) +
+        " second values " +
+        JSON.stringify(state.secondValues));
 
     // Two real tabs (track CH): the synthetic storage
     // event above proves the receiver, not the sender.
@@ -2151,9 +2219,13 @@ async function keyboardRecovery(sessionId) {
         ".forEach((d) => { d.open = true; }); true");
       const focusTabBCarry = async (index) => {
         await evaluate(tabB,
+          "(() => { const mainId = document" +
+          ".querySelector('[data-conversation]')" +
+          ".getAttribute('data-conversation');" +
           "document.querySelectorAll(" +
-          "'[data-current-body=\"reply\"]')[" + index +
-          "].focus(); true");
+          "'[data-conversation=\"' + mainId + '\"] " +
+          "[data-current-body=\"reply\"]')[" + index +
+          "].focus(); return true; })()");
       };
       await focusTabBCarry(0);
       await typeText(tabB, twoTabText);
@@ -2163,8 +2235,12 @@ async function keyboardRecovery(sessionId) {
       // identical field is not being edited when the
       // signal arrives and must clear.
       let tabBState = await evaluate(tabB, `(() => {
+        const mainId = document.querySelector(
+          "[data-conversation]").getAttribute(
+          "data-conversation");
         const carries = document.querySelectorAll(
-          '[data-current-body="reply"]');
+          '[data-conversation="' + mainId +
+          '"] [data-current-body="reply"]');
         return {
           values: Array.from(carries).map((c) => c.value),
           path: location.pathname,
@@ -2193,8 +2269,12 @@ async function keyboardRecovery(sessionId) {
       // Both tabs hold the identical text immediately
       // before the clear, or the step proves nothing.
       state = await evaluate(sessionId, `(() => {
+        const mainId = document.querySelector(
+          "[data-conversation]").getAttribute(
+          "data-conversation");
         const carries = document.querySelectorAll(
-          '[data-current-body="reply"]');
+          '[data-conversation="' + mainId +
+          '"] [data-current-body="reply"]');
         return {
           values: Array.from(carries).map((c) => c.value),
         };
@@ -2206,8 +2286,12 @@ async function keyboardRecovery(sessionId) {
       // tabs, so poll the receiving tab briefly.
       for (let i = 0; i < 30; i++) {
         tabBState = await evaluate(tabB, `(() => {
+          const mainId = document.querySelector(
+            "[data-conversation]").getAttribute(
+            "data-conversation");
           const carries = document.querySelectorAll(
-            '[data-current-body="reply"]');
+            '[data-conversation="' + mainId +
+            '"] [data-current-body="reply"]');
           const form = carries[0]
             ? carries[0].closest("form") : null;
           const status = form
@@ -2225,8 +2309,12 @@ async function keyboardRecovery(sessionId) {
         await sleep(100);
       }
       state = await evaluate(sessionId, `(() => {
+        const mainId = document.querySelector(
+          "[data-conversation]").getAttribute(
+          "data-conversation");
         const carries = document.querySelectorAll(
-          '[data-current-body="reply"]');
+          '[data-conversation="' + mainId +
+          '"] [data-current-body="reply"]');
         return {
           values: Array.from(carries).map((c) => c.value),
         };
@@ -2263,8 +2351,12 @@ async function keyboardRecovery(sessionId) {
       // unnoticed.
       await sleep(700);
       tabBState = await evaluate(tabB, `(() => {
+        const mainId = document.querySelector(
+          "[data-conversation]").getAttribute(
+          "data-conversation");
         const carries = document.querySelectorAll(
-          '[data-current-body="reply"]');
+          '[data-conversation="' + mainId +
+          '"] [data-current-body="reply"]');
         const form = carries[0]
           ? carries[0].closest("form") : null;
         const status = form
@@ -2278,8 +2370,12 @@ async function keyboardRecovery(sessionId) {
         };
       })()`);
       state = await evaluate(sessionId, `(() => {
+        const mainId = document.querySelector(
+          "[data-conversation]").getAttribute(
+          "data-conversation");
         const carries = document.querySelectorAll(
-          '[data-current-body="reply"]');
+          '[data-conversation="' + mainId +
+          '"] [data-current-body="reply"]');
         return {
           values: Array.from(carries).map((c) => c.value),
         };
