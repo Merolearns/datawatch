@@ -2875,7 +2875,15 @@ async function keyboardRecovery(sessionId) {
           label.includes("Second held reply text.")) &&
         state.secondReplyLabelsAfter.filter((label) =>
           label.includes(
-            "Second held reply text.")).length <= 1,
+            "Second held reply text.")).length <= 1 &&
+        state.secondReplyLabelsAfter.filter((label) =>
+          label.includes(
+            "Middle second parked reply version."))
+          .length === 1 &&
+        state.secondReplyLabelsAfter.filter((label) =>
+          label.includes(
+            "Newest second parked reply version."))
+          .length === 1,
       "restore-hit " + secondRestoreHit +
         " in-section " + secondRestoreInSection +
         " label-ok " + secondReplyLabelOk +
@@ -3095,7 +3103,15 @@ async function keyboardRecovery(sessionId) {
             "Newest second parked note version.") ||
           label.includes("held")) &&
         state.secondNoteLabelsAfter.filter((label) =>
-          label.includes("held")).length <= 1,
+          label.includes("held")).length <= 1 &&
+        state.secondNoteLabelsAfter.filter((label) =>
+          label.includes(
+            "Middle second parked note version."))
+          .length === 1 &&
+        state.secondNoteLabelsAfter.filter((label) =>
+          label.includes(
+            "Newest second parked note version."))
+          .length === 1,
       "restore-hit " + secondNoteRestoreHit +
         " in-section " + secondNoteRestoreInSection +
         " label-ok " + secondNoteLabelOk +
