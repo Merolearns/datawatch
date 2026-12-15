@@ -201,6 +201,20 @@ def test_confirm_after_grace_still_records_failure(
     failures, _unlock = store.ops_reauth_failures_in_window(
         db, 11, now=NOW + timedelta(seconds=6))
     assert failures == 1
+    # Settle is scoped to reservations created before
+    # the new process started: one started after it
+    # (rolling deploy, old instance still serving)
+    # stays in flight.
+    assert _reserve(
+        db, 12, NOW + timedelta(seconds=10),
+        "198.51.100.4") is not None
+    assert store.settle_interrupted_reservations(
+        db, now=NOW + timedelta(seconds=11),
+        started_before=(NOW + timedelta(
+            seconds=5)).timestamp()) == 0
+    count, _age = store.ops_reauth_inflight(
+        db, now=NOW + timedelta(seconds=11))
+    assert count == 1
 
 
 def test_ops_page_shows_inflight_and_busy_refusal(

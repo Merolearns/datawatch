@@ -1774,18 +1774,28 @@ def purge_ops_reauth_failures(db_path, now=None):
         return _purge_ops_reauth_rows(conn, stamp)
 
 
-def settle_interrupted_reservations(db_path, now=None):
+def settle_interrupted_reservations(db_path, now=None,
+                                    started_before=None):
     """Settle reservations left by a previous process
     (track CE): a deploy or restart mid-check is not
     the admin cycling slots, so reservations that
     predate this process settle free once, consuming
     none of the cycle allowance and converting to no
-    failure. The app runs this on its first request;
-    settled rows are marked so a later restart does
-    not settle them again. A check that somehow still
-    confirms afterwards records its failure as usual.
-    Returns how many settled."""
+    failure. The app runs this on its first request,
+    scoped to reservations created before it started
+    (track CE review), so a rolling deploy cannot
+    settle checks the old instance started after the
+    new one; settled rows are marked so a later
+    restart does not settle them again. A check that
+    somehow still confirms afterwards records its
+    failure as usual. Returns how many settled."""
     stamp = _ops_reauth_moment(now)
+    scope = ""
+    params = [OPS_REAUTH_RESERVATION_LEASE_SECONDS, stamp]
+    if started_before is not None:
+        scope = (" AND (reserved_since = 0 "
+                 "OR reserved_since < ?)")
+        params.append(started_before)
     with _connect(db_path) as conn:
         _ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
@@ -1795,8 +1805,8 @@ def settle_interrupted_reservations(db_path, now=None):
             "admin_only = 1, "
             "failed_at = CASE WHEN reserved_since > 0 "
             "THEN reserved_since + ? ELSE ? END "
-            "WHERE reserved = 1",
-            (OPS_REAUTH_RESERVATION_LEASE_SECONDS, stamp))
+            "WHERE reserved = 1" + scope,
+            params)
         return cursor.rowcount
 
 

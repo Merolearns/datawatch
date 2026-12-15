@@ -1956,7 +1956,11 @@ def _measurement_hooks(app):
                         store.heartbeat_ops_reauth_reservation(
                             db_path, reserved)
                 except Exception:
-                    break
+                    # Transient lock contention is the
+                    # plausible stall (track CE review):
+                    # retry on the next tick instead of
+                    # giving up the lease.
+                    continue
                 if not extended:
                     # Lease bound reached or reservation
                     # settled: nothing left to extend.
@@ -2106,6 +2110,9 @@ def create_app(db_path=None):
         )
     monitor.public_origin()
     app = Flask(__name__)
+    # Process start for deploy-grace scoping (track CE):
+    # only reservations older than this settle free.
+    app.config["_STARTED_AT"] = time.time()
     secret = os.environ.get("DATAWATCH_SECRET")
     if not secret:
         secret = secrets.token_hex(32)
@@ -2325,7 +2332,8 @@ def create_app(db_path=None):
             # settle free once instead of consuming the
             # interrupted-check allowance.
             store.settle_interrupted_reservations(
-                db_path)
+                db_path,
+                started_before=app.config["_STARTED_AT"])
             app.config["_DB_READY"] = True
 
     # Drop the login if the account is gone or its password changed since
