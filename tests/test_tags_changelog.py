@@ -48,7 +48,7 @@ def client(db):
 def authed(client):
     client.post(
         "/register",
-        data={"username": "tag-user", "password": "password123"},
+        data={"username": "tag-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     return client
 
@@ -131,7 +131,7 @@ def test_tags_owner_only(db, authed, client):
     dataset_id = make_dataset(db)
     client.post(
         "/register",
-        data={"username": "other-user", "password": "password123"},
+        data={"username": "other-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     other = uid(db, "other-user")
     assert store.add_dataset_tags(db, dataset_id, other, ["x"]) == (None, None)

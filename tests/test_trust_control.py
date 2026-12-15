@@ -60,7 +60,7 @@ def app(tmp_path, monkeypatch):
 
 
 def register(client, username="alice", password="password123"):
-    resp = client.post("/register", data={"username": username, "password": password})
+    resp = client.post("/register", data={"username": username, "password": password, "accept_beta": "1", "accept_limits": "1"})
     assert resp.status_code == 302
     return client
 

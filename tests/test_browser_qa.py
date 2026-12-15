@@ -126,7 +126,7 @@ def test_checker_csv_and_xlsx_flows(client):
 
 def test_signup_sample_share_logged_out_flow(app, client):
     client.post(
-        "/register", data={"username": "qa_flow", "password": "password123"}
+        "/register", data={"username": "qa_flow", "password": "password123", "accept_beta": "1", "accept_limits": "1"}
     )
     resp = client.post("/datasets/sample")
     assert resp.status_code == 302

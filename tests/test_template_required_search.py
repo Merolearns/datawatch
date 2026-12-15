@@ -55,7 +55,7 @@ def client(db):
 def authed(client):
     client.post(
         "/register",
-        data={"username": "required-user", "password": "password123"},
+        data={"username": "required-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     return client
 
@@ -190,7 +190,7 @@ def test_template_page_save_required_through_registration(client, db):
     assert resp.status_code == 302 and resp.location.endswith("/register")
     resp = client.post(
         "/register",
-        data={"username": "square-user", "password": "password123"},
+        data={"username": "square-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     assert resp.status_code == 302
     datasets = store.list_datasets(db, user_id(db, "square-user"))
