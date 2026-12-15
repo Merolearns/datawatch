@@ -151,4 +151,4 @@ def test_harness_admin_tab_bound_pinned():
         ROOT / "scripts" / "rendered_proof_driver.js").read_text()
     assert '"admin-tab-stops"' in proof
     assert 'step("admin-tab-stops"' in driver
-    assert "adminTabs.length <= 80" in driver
+    assert "adminTabs.length <= 75" in driver
