@@ -2806,6 +2806,10 @@ async function keyboardRecovery(sessionId) {
         mainRestoreCount: main ? main.querySelectorAll(
           "button[aria-label^='Restore']").length : -1,
         secondReply: replyOf(second),
+        secondReplyLabelsAfter: second ? Array.from(
+          second.querySelectorAll(
+            "button[aria-label^='Restore reply version']"))
+          .map((b) => b.getAttribute("aria-label")) : [],
         secondText: second
           ? second.textContent.replace(/\\s+/g, " ")
           : "",
@@ -2820,6 +2824,12 @@ async function keyboardRecovery(sessionId) {
       secondReplyLabels.every((label) =>
         /^Restore reply version #\d+ instead: (Older|Middle) second parked reply version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
           .test(label)) &&
+      secondReplyLabels.some((label) =>
+        label.includes("Older second parked reply") &&
+        /:\d{2}:05 UTC/.test(label)) &&
+      secondReplyLabels.some((label) =>
+        label.includes("Middle second parked reply") &&
+        /:\d{2}:25 UTC/.test(label)) &&
       secondReplyLabels[0].match(
         /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] ===
         secondReplyLabels[1].match(
@@ -2836,7 +2846,14 @@ async function keyboardRecovery(sessionId) {
         state.mainRestoreCount ===
           mainRestoreCountBefore &&
         state.secondText.includes(
-          "Newest second parked reply version."),
+          "Newest second parked reply version.") &&
+        state.secondReplyLabelsAfter.length === 2 &&
+        state.secondReplyLabelsAfter.some((label) =>
+          label.includes(
+            "Middle second parked reply version.")) &&
+        state.secondReplyLabelsAfter.some((label) =>
+          label.includes(
+            "Newest second parked reply version.")),
       "restore-hit " + secondRestoreHit +
         " restore-label " +
         JSON.stringify(secondRestoreLabel) +
@@ -2996,6 +3013,12 @@ async function keyboardRecovery(sessionId) {
       secondNoteLabels.every((label) =>
         /^Restore note version #\d+ instead: (Older|Middle) second parked note version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
           .test(label)) &&
+      secondNoteLabels.some((label) =>
+        label.includes("Older second parked note") &&
+        /:\d{2}:05 UTC/.test(label)) &&
+      secondNoteLabels.some((label) =>
+        label.includes("Middle second parked note") &&
+        /:\d{2}:25 UTC/.test(label)) &&
       secondNoteLabels[0].match(
         /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] ===
         secondNoteLabels[1].match(

@@ -123,7 +123,8 @@ def test_same_minute_restore_labels_distinct(app_client):
 
 def test_restore_label_escapes_preview(app_client):
     app, client, db, mid = setup_admin(app_client)
-    evil = '"><script>alert(1)</script> tail'
+    evil = ('" onmouseover="alert(1) '
+            '"><script>alert(2)</script> tail')
     park(client, mid, evil)
     park(client, mid, "Newest reply version.")
     page = client.get("/admin/support").get_data(
@@ -132,6 +133,7 @@ def test_restore_label_escapes_preview(app_client):
     assert len(labels) == 1
     # The raw markup never reaches the attribute; the
     # escaped form does, and unescaping round-trips.
+    assert 'onmouseover="alert' not in labels[0]
     assert "<script>" not in labels[0]
     assert "&lt;script&gt;" in labels[0]
     assert evil in html.unescape(labels[0])
@@ -156,7 +158,7 @@ def test_harness_same_minute_seed_and_labels():
     # Both restore buttons (in-thread and orphan) carry
     # seconds and the preview snippet.
     assert template.count("old.label_preview") == 2
-    assert template.count("old.created_at[:19]") == 2
+    assert template.count("old.label_time") == 2
 
 
 def test_accessibility_statement_names_preview():
@@ -165,3 +167,24 @@ def test_accessibility_statement_names_preview():
     assert "short preview of its text" in page
     assert "same minute do not share one name" in page
     assert "December 15, 2026" in page
+
+
+def test_label_time_normalizes_and_preview_strips_bidi():
+    # Offset stamps convert to UTC, never mislabeled.
+    assert pilot._draft_label_time(
+        "2026-12-15T07:24:05-08:00") == (
+            "2026-12-15 15:24:05 UTC")
+    assert pilot._draft_label_time(
+        "2026-12-15T07:24:05+00:00") == (
+            "2026-12-15 07:24:05 UTC")
+    assert pilot._draft_label_time(
+        "2026-12-15T07:24:05") == (
+            "2026-12-15 07:24:05 UTC")
+    assert pilot._draft_label_time("garbage") == (
+        "time not recorded")
+    assert pilot._draft_label_time(None) == (
+        "time not recorded")
+    assert pilot._draft_label_preview(
+        "safe \u202eevil\u2066 text") == "safe evil text"
+    assert pilot._draft_label_preview(None) == (
+        "(empty version)")
