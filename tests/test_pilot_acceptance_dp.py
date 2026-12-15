@@ -22,6 +22,10 @@ def register(client, username="tester", accept=False):
     if accept:
         data["accept_beta"] = "1"
         data["accept_limits"] = "1"
+    else:
+        # Opt out of the conftest fixture acceptance: this
+        # suite exercises the gate itself.
+        data["_test_no_beta_accept"] = "1"
     resp = client.post("/register", data=data,
                        follow_redirects=True)
     assert resp.status_code == 200
@@ -73,8 +77,12 @@ def test_grandfathered_account_notice_not_blocked(app_client):
     client, db = app_client
     # Account created outside web registration predates gate.
     client.get("/")
-    uid = store.create_user(
-        db, "oldtimer", auth.hash_password("password123"))
+    store._test_skip_beta_accept = True
+    try:
+        uid = store.create_user(
+            db, "oldtimer", auth.hash_password("password123"))
+    finally:
+        store._test_skip_beta_accept = False
     with sqlite3.connect(db) as conn:
         conn.execute(
             "UPDATE users SET created_at = ? WHERE id = ?",

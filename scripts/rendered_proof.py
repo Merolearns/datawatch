@@ -210,15 +210,15 @@ def seed(db_path, password):
     past = (datetime.datetime.now(datetime.timezone.utc)
             - datetime.timedelta(days=1)).isoformat()
     store.create_share_link(db_path, run_id, expired_token, past)
-    store.create_user(db_path, "proof-empty",
-                      auth.hash_password(password))
+    empty_id = store.create_user(
+        db_path, "proof-empty", auth.hash_password(password))
     task_user = store.create_user(db_path, "proof-task",
                                   auth.hash_password(password))
     # Lockout fixture (track BC): a dedicated account the
     # keyboard script locks on purpose, so the lock cannot
     # disturb the task or recovery accounts.
-    store.create_user(db_path, "proof-lockout",
-                      auth.hash_password(password))
+    lockout_id = store.create_user(
+        db_path, "proof-lockout", auth.hash_password(password))
     # Admin displacement fixture (track BS): an operator with
     # a support thread and two parked reply versions, so the
     # recovery script can type in the reply box, restore the
@@ -232,6 +232,16 @@ def seed(db_path, password):
     pilot._connect(db_path).close()
     admin_id = store.create_user(
         db_path, "proof-admin", auth.hash_password(password))
+    # Beta acceptance gate (track DP): proof accounts accept
+    # so the keyboard task can save its dataset.
+    for proof_id, proof_name in (
+            (user_id, "proof-owner"), (empty_id, "proof-empty"),
+            (task_user, "proof-task"),
+            (lockout_id, "proof-lockout"),
+            (admin_id, "proof-admin")):
+        pilot.record_beta_acceptance(
+            db_path, proof_id, "proof-seed", proof_name,
+            method="seed")
     now = datetime.datetime.now(
         datetime.timezone.utc).isoformat()
     with sqlite3.connect(db_path) as conn:

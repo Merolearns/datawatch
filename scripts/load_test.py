@@ -72,6 +72,7 @@ def seed(db_path, accounts, datasets_per, runs_per):
     workers need."""
     import auth
     import monitor
+    import pilot
     import store
 
     store.init_db(db_path)
@@ -80,6 +81,11 @@ def seed(db_path, accounts, datasets_per, runs_per):
         username = f"pilot{a}"
         password = "load-test-password"
         user_id = store.create_user(db_path, username, auth.hash_password(password))
+        # Beta acceptance gate (track DP): seeded load
+        # accounts accept so ingest is not refused.
+        pilot.record_beta_acceptance(
+            db_path, user_id, "load-seed", username,
+            method="seed")
         raw_key = "dw_live_" + secrets.token_urlsafe(32)
         store.create_api_key(db_path, user_id, "load", raw_key)
         entry = {
