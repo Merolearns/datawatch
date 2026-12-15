@@ -34,11 +34,13 @@ stops all sending. Five consecutive provider failures open a circuit
 breaker for fifteen minutes so a broken key or provider outage is not
 retried by every alert. Alert mail gets at most half the daily cap so
 an alert storm cannot lock out verification and reset mail, and one
-recipient gets at most twenty sends a day. The daily counts persist
-in the app database when DATAWATCH_DB names it, so a restart cannot
-refill the budget; without it they are per process. The circuit
-breaker is per process, sound only with the single gunicorn worker
-production runs.
+recipient gets at most twenty sends a day. The daily counts and
+the circuit breaker persist in the app database (track CI): the
+app registers its database path at startup, so no extra
+environment variable is needed and a restart cannot refill the
+budget or reopen the breaker early. DATAWATCH_DB still names the
+database when the mailer runs without the app; with neither, the
+guards are per process.
 """
 
 import datetime
@@ -70,6 +72,23 @@ _counters_lock = threading.Lock()
 _guard_lock = threading.Lock()
 _guard = {"day": None, "pools": {}, "recipients": {},
           "consecutive_failures": 0, "open_until": 0.0}
+_db_path = None
+
+
+def set_db_path(db_path):
+    """Register the app database path (called by create_app).
+
+    Mail cap and circuit state persist there by default, with no
+    extra environment variable to forget in production.
+    """
+    global _db_path
+    _db_path = str(db_path) if db_path else None
+
+
+def _guard_db_path():
+    if _db_path:
+        return _db_path
+    return os.environ.get("DATAWATCH_DB", "").strip() or None
 
 _EMAIL_RE = re.compile(
     r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
@@ -183,13 +202,13 @@ def _pools(kind):
 
 
 def _persistent_reserve(pools, today):
-    """Reserve in SQLite when DATAWATCH_DB names the app database,
-    so a restart or deploy cannot refill the daily budget. Returns
-    True when reserved, False when capped, None when no database
-    is configured or it cannot be used (caller falls back to the
+    """Reserve in SQLite in the app database, so a restart or
+    deploy cannot refill the daily budget. Returns True when
+    reserved, False when capped, None when no database is
+    configured or it cannot be used (caller falls back to the
     in-process counter, which still stops volume between
     restarts)."""
-    db_path = os.environ.get("DATAWATCH_DB", "").strip()
+    db_path = _guard_db_path()
     if not db_path:
         return None
     try:
@@ -208,7 +227,7 @@ def _persistent_reserve(pools, today):
                     "SELECT attempts FROM mail_send_guard "
                     "WHERE day = ? AND pool = ?",
                     (today.isoformat(), pool)).fetchone()
-                if row and row[0] >= cap:
+                if (row[0] if row else 0) >= cap:
                     conn.rollback()
                     return False
             for pool, _cap in pools:
@@ -231,13 +250,54 @@ def _persistent_reserve(pools, today):
         return None
 
 
+def _circuit_conn():
+    import sqlite3
+
+    db_path = _guard_db_path()
+    if not db_path:
+        return None
+    conn = sqlite3.connect(db_path, timeout=5)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mail_circuit ("
+        "id INTEGER PRIMARY KEY CHECK (id = 1), "
+        "failures INTEGER NOT NULL DEFAULT 0, "
+        "open_until REAL NOT NULL DEFAULT 0)")
+    return conn
+
+
+def _circuit_open_persisted():
+    """True/False from the database, None when unavailable."""
+    try:
+        conn = _circuit_conn()
+        if conn is None:
+            return None
+        try:
+            row = conn.execute(
+                "SELECT open_until FROM mail_circuit "
+                "WHERE id = 1").fetchone()
+            conn.commit()
+            return bool(row and row[0] > time.time())
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def _circuit_blocked():
+    persisted = _circuit_open_persisted()
+    if persisted is not None:
+        return persisted
+    with _guard_lock:
+        return time.monotonic() < _guard["open_until"]
+
+
 def _guard_blocked(kind="mail"):
     """Reason sending is stopped right now, or None. Peek only: the
     attempt is reserved in send_now, so queued mail counts when a
     worker actually sends it."""
+    if _circuit_blocked():
+        return "circuit_open"
     with _guard_lock:
-        if time.monotonic() < _guard["open_until"]:
-            return "circuit_open"
         today = datetime.datetime.now(datetime.timezone.utc).date()
         if _guard["day"] == today:
             for pool, cap in _pools(kind):
@@ -252,9 +312,9 @@ def _reserve_send(to, kind):
 
     recipient = hashlib.sha256(
         (to or "").strip().casefold().encode("utf-8")).hexdigest()[:16]
+    if _circuit_blocked():
+        return "circuit_open"
     with _guard_lock:
-        if time.monotonic() < _guard["open_until"]:
-            return "circuit_open"
         today = datetime.datetime.now(datetime.timezone.utc).date()
         if _guard["day"] != today:
             _guard["day"] = today
@@ -278,26 +338,89 @@ def _reserve_send(to, kind):
 
 
 def _record_outcome(ok):
+    opened = False
+    persisted = False
+    try:
+        conn = _circuit_conn()
+        if conn is not None:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if ok:
+                    conn.execute(
+                        "DELETE FROM mail_circuit WHERE id = 1")
+                else:
+                    row = conn.execute(
+                        "SELECT failures FROM mail_circuit "
+                        "WHERE id = 1").fetchone()
+                    failures = (row[0] if row else 0) + 1
+                    if failures >= CIRCUIT_FAILURES:
+                        conn.execute(
+                            "INSERT INTO mail_circuit "
+                            "(id, failures, open_until) "
+                            "VALUES (1, 0, ?) "
+                            "ON CONFLICT(id) DO UPDATE SET "
+                            "failures = 0, "
+                            "open_until = excluded.open_until",
+                            (time.time() + CIRCUIT_OPEN_SECONDS,))
+                        opened = True
+                    else:
+                        conn.execute(
+                            "INSERT INTO mail_circuit "
+                            "(id, failures, open_until) "
+                            "VALUES (1, ?, 0) "
+                            "ON CONFLICT(id) DO UPDATE SET "
+                            "failures = excluded.failures",
+                            (failures,))
+                conn.commit()
+                persisted = True
+            finally:
+                conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=mail_circuit_persist_failed error_type=%s",
+            type(exc).__name__)
     with _guard_lock:
         if ok:
             _guard["consecutive_failures"] = 0
             _guard["open_until"] = 0.0
-            return
-        _guard["consecutive_failures"] += 1
-        if _guard["consecutive_failures"] >= CIRCUIT_FAILURES:
-            _guard["open_until"] = (
-                time.monotonic() + CIRCUIT_OPEN_SECONDS)
-            _guard["consecutive_failures"] = 0
-            logger.warning(
-                "event=mail_circuit_open seconds=%s",
-                CIRCUIT_OPEN_SECONDS,
-            )
+        elif not persisted:
+            _guard["consecutive_failures"] += 1
+            if _guard["consecutive_failures"] >= CIRCUIT_FAILURES:
+                _guard["open_until"] = (
+                    time.monotonic() + CIRCUIT_OPEN_SECONDS)
+                _guard["consecutive_failures"] = 0
+                opened = True
+    if opened:
+        logger.warning(
+            "event=mail_circuit_open seconds=%s",
+            CIRCUIT_OPEN_SECONDS,
+        )
 
 
 def usage():
-    """(attempts today, daily cap) for the ops page warning."""
+    """(attempts today, daily cap) for the ops page warning.
+
+    Reads the persisted total when the app database is known, so
+    the warning stays truthful across a restart.
+    """
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    db_path = _guard_db_path()
+    if db_path:
+        try:
+            import sqlite3
+
+            conn = sqlite3.connect(db_path, timeout=5)
+            try:
+                row = conn.execute(
+                    "SELECT attempts FROM mail_send_guard "
+                    "WHERE day = ? AND pool = 'total'",
+                    (today.isoformat(),)).fetchone()
+                return (row[0] if row else 0), daily_cap()
+            finally:
+                conn.close()
+        except Exception:
+            pass
     with _guard_lock:
-        today = datetime.datetime.now(datetime.timezone.utc).date()
         attempts = (
             _guard["pools"].get("total", 0)
             if _guard["day"] == today else 0)
@@ -309,6 +432,18 @@ def _reset_send_guards():
     with _guard_lock:
         _guard.update(day=None, pools={}, recipients={},
                       consecutive_failures=0, open_until=0.0)
+    try:
+        conn = _circuit_conn()
+        if conn is not None:
+            try:
+                conn.execute("DELETE FROM mail_circuit")
+                conn.execute(
+                    "DELETE FROM mail_send_guard")
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception:
+        pass
 
 
 def _recipient_domain(address):

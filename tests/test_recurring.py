@@ -965,7 +965,11 @@ def test_malformed_urls_return_safe_errors(client, db):
 def test_webhook_queue_drops_excess_with_two_workers(db, client, monkeypatch, caplog):
     monkeypatch.delenv("DATAWATCH_WEBHOOK_SYNC")
     dataset_id = make_dataset(db)
-    store.upsert_dataset_settings(db, dataset_id, {"webhook_url": "https://hooks.example.com/private"})
+    other_id = make_dataset(db)
+    for ds_id in (dataset_id, other_id):
+        store.upsert_dataset_settings(
+            db, ds_id,
+            {"webhook_url": "https://hooks.example.com/private"})
     release = threading.Event()
     both_running = threading.Event()
     workers = set()
@@ -975,18 +979,26 @@ def test_webhook_queue_drops_excess_with_two_workers(db, client, monkeypatch, ca
         if len(workers) == 2:
             both_running.set()
         release.wait(5)
+        return {"ok": True, "http_status": 200,
+                "error_type": None, "attempts": 1}
 
     monkeypatch.setattr(monitor, "_deliver_webhook", deliver)
     dataset = store.get_dataset(db, dataset_id)
+    other = store.get_dataset(db, other_id)
     alert = {"id": 1, "rule": "r", "message": "m"}
     try:
-        for _ in range(2):
-            monitor.dispatch_webhook(db, dataset, alert)
+        # One in flight per dataset: both workers run only
+        # because two datasets have work.
+        monitor.dispatch_webhook(db, dataset, alert)
+        monitor.dispatch_webhook(db, other, alert)
         assert both_running.wait(5)
+        # One noisy dataset queues at most half the queue.
         for _ in range(101):
             monitor.dispatch_webhook(db, dataset, alert)
-        assert len(workers) == 2 and monitor._webhook_queue.qsize() == 100
-        assert caplog.text.count("event=webhook_queue_full") == 1
+        assert len(workers) == 2
+        assert monitor._webhook_queue.qsize() == \
+            monitor.WEBHOOK_DATASET_QUEUE_CAP
+        assert caplog.text.count("event=webhook_queue_full") >= 1
         assert "private" not in caplog.text
     finally:
         release.set()

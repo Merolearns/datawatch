@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Safety: one noisy dataset can no longer "
+            "fill the shared alert webhook queue or hold "
+            "both delivery workers while another "
+            "dataset waits, and the pauses that stop "
+            "repeated provider failures now survive a "
+            "restart. The daily email cap is kept in "
+            "the app database by default.",
             "Safety: outbound work now stops at hard "
             "caps instead of running up volume. Email "
             "stops at a daily cap, alert webhooks cap "

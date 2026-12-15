@@ -609,6 +609,7 @@ def recurring_settings(dataset_id):
     _owned_dataset(dataset_id)
     form = request.form
     settings = store.get_dataset_settings(_db(), dataset_id)
+    old_webhook_url = settings.get("webhook_url")
 
     # URL fields are write-only: blank keeps the saved value, a new value
     # replaces it, and the clear box removes it.
@@ -747,6 +748,10 @@ def recurring_settings(dataset_id):
         settings["email_alerts"] = 0
 
     store.upsert_dataset_settings(_db(), dataset_id, settings)
+    if settings.get("webhook_url") != old_webhook_url:
+        # A new endpoint does not inherit the old one's
+        # circuit-breaker pause.
+        monitor.reset_webhook_circuit(_db(), dataset_id)
     return redirect(url_for("dataset_detail", dataset_id=dataset_id))
 
 

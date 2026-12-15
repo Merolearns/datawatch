@@ -36,17 +36,114 @@ URL_NDJSON_FILENAME = "url-fetch.ndjson"
 _fetch_slots = threading.BoundedSemaphore(2)
 _fetch_accounts = set()
 _fetch_lock = threading.Lock()
-_webhook_queue = queue.Queue(maxsize=100)
 _webhook_workers = []
 _webhook_lock = threading.Lock()
+
+# Webhook queue fairness (track CI): one noisy dataset must not
+# fill the shared queue or hold both workers while another
+# dataset's alert waits. Deliveries drain round-robin across
+# datasets, one dataset queues at most half the queue, and one
+# dataset delivers at most one at a time.
+WEBHOOK_QUEUE_MAX = 100
+WEBHOOK_DATASET_QUEUE_CAP = 50
+WEBHOOK_DATASET_INFLIGHT_CAP = 1
+
+
+class _FairWebhookQueue:
+    """Bounded queue draining round-robin across datasets.
+
+    Items are (db_path, dataset_id, alert_id, url, payload).
+    put_nowait raises queue.Full at the total bound or the
+    per-dataset queued bound. get blocks until a dataset under
+    its in-flight bound has work; task_done(item) releases the
+    in-flight slot.
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._buckets = {}
+        self._order = collections.deque()
+        self._queued = 0
+        self._inflight = {}
+        self._unfinished = 0
+
+    @staticmethod
+    def _key(item):
+        return (str(item[0]), item[1])
+
+    def put_nowait(self, item):
+        key = self._key(item)
+        with self._cond:
+            bucket = self._buckets.get(key)
+            if self._queued >= WEBHOOK_QUEUE_MAX or (
+                    bucket is not None
+                    and len(bucket) >= WEBHOOK_DATASET_QUEUE_CAP):
+                raise queue.Full
+            if bucket is None:
+                bucket = self._buckets[key] = collections.deque()
+            if not bucket:
+                self._order.append(key)
+            bucket.append(item)
+            self._queued += 1
+            self._unfinished += 1
+            self._cond.notify_all()
+
+    def get(self):
+        with self._cond:
+            while True:
+                for _ in range(len(self._order)):
+                    key = self._order.popleft()
+                    bucket = self._buckets.get(key)
+                    if not bucket:
+                        continue
+                    if self._inflight.get(key, 0) >= \
+                            WEBHOOK_DATASET_INFLIGHT_CAP:
+                        self._order.append(key)
+                        continue
+                    item = bucket.popleft()
+                    self._queued -= 1
+                    self._inflight[key] = \
+                        self._inflight.get(key, 0) + 1
+                    if bucket:
+                        self._order.append(key)
+                    return item
+                self._cond.wait()
+
+    def task_done(self, item=None):
+        with self._cond:
+            if item is not None:
+                key = self._key(item)
+                remaining = self._inflight.get(key, 0) - 1
+                if remaining > 0:
+                    self._inflight[key] = remaining
+                else:
+                    self._inflight.pop(key, None)
+            self._unfinished -= 1
+            self._cond.notify_all()
+
+    def qsize(self):
+        with self._cond:
+            return self._queued
+
+    def join(self):
+        with self._cond:
+            while self._unfinished:
+                self._cond.wait()
+
+
+_webhook_queue = _FairWebhookQueue()
 
 # Hidden-cost guard (track CF): alert webhooks are outbound work a
 # runaway alert loop could multiply. Hard hourly caps stop dispatch
 # per dataset and across the app, and five consecutive failed
 # deliveries open a per-dataset circuit breaker for fifteen minutes
-# so a dead endpoint is not retried by every alert. State is per
-# process, sound only with the single gunicorn worker production
-# runs, and keyed by database path so test databases stay isolated.
+# so a dead endpoint is not retried by every alert. Hourly cap
+# state is per process, sound only with the single gunicorn worker
+# production runs, and keyed by database path so test databases
+# stay isolated. Circuit breaker state persists in the app
+# database (track CI) so a restart cannot reopen a dead endpoint
+# early; the in-process copy is only a fallback when the database
+# cannot be read.
 WEBHOOK_DATASET_HOURLY_CAP = 120
 WEBHOOK_GLOBAL_HOURLY_CAP = 600
 WEBHOOK_HOST_HOURLY_CAP = 120
@@ -58,6 +155,35 @@ _webhook_global_hits = {}
 _webhook_host_hits = {}
 _webhook_failures = {}
 _webhook_open_until = {}
+_webhook_circuit_dbs = set()
+
+
+def _circuit_conn(db_path):
+    import sqlite3
+
+    conn = sqlite3.connect(str(db_path), timeout=5)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS webhook_circuit ("
+        "dataset_id INTEGER PRIMARY KEY, "
+        "failures INTEGER NOT NULL DEFAULT 0, "
+        "open_until REAL NOT NULL DEFAULT 0)")
+    return conn
+
+
+def _circuit_open_persisted(db_path, dataset_id):
+    """True/False from the database, None when unreadable."""
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            row = conn.execute(
+                "SELECT open_until FROM webhook_circuit "
+                "WHERE dataset_id = ?", (dataset_id,)).fetchone()
+            conn.commit()
+            return bool(row and row[0] > time.time())
+        finally:
+            conn.close()
+    except Exception:
+        return None
 
 
 def _webhook_admit(db_path, dataset_id, url=None,
@@ -68,10 +194,16 @@ def _webhook_admit(db_path, dataset_id, url=None,
     now = time.monotonic()
     key = (str(db_path), dataset_id)
     host = (urlsplit(url).hostname or "").lower() if url else ""
-    with _webhook_guard_lock:
-        if not bypass_circuit and now < _webhook_open_until.get(
-                key, 0.0):
+    if not bypass_circuit:
+        persisted = _circuit_open_persisted(db_path, dataset_id)
+        if persisted:
             return "circuit_open"
+        if persisted is None:
+            with _webhook_guard_lock:
+                if now < _webhook_open_until.get(key, 0.0):
+                    return "circuit_open"
+    with _webhook_guard_lock:
+        _webhook_circuit_dbs.add(str(db_path))
         hits = _webhook_hits.setdefault(key, collections.deque())
         global_hits = _webhook_global_hits.setdefault(
             str(db_path), collections.deque())
@@ -97,21 +229,89 @@ def _note_webhook_outcome(db_path, dataset_id, result):
     if not isinstance(result, dict):
         return
     key = (str(db_path), dataset_id)
+    opened = False
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if result.get("ok"):
+                conn.execute(
+                    "DELETE FROM webhook_circuit "
+                    "WHERE dataset_id = ?", (dataset_id,))
+            else:
+                row = conn.execute(
+                    "SELECT failures FROM webhook_circuit "
+                    "WHERE dataset_id = ?",
+                    (dataset_id,)).fetchone()
+                failures = (row[0] if row else 0) + 1
+                if failures >= WEBHOOK_CIRCUIT_FAILURES:
+                    conn.execute(
+                        "INSERT INTO webhook_circuit "
+                        "(dataset_id, failures, open_until) "
+                        "VALUES (?, 0, ?) ON CONFLICT(dataset_id) "
+                        "DO UPDATE SET failures = 0, "
+                        "open_until = excluded.open_until",
+                        (dataset_id,
+                         time.time() + WEBHOOK_CIRCUIT_OPEN_SECONDS))
+                    opened = True
+                else:
+                    conn.execute(
+                        "INSERT INTO webhook_circuit "
+                        "(dataset_id, failures, open_until) "
+                        "VALUES (?, ?, 0) ON CONFLICT(dataset_id) "
+                        "DO UPDATE SET failures = excluded.failures",
+                        (dataset_id, failures))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_circuit_persist_failed error_type=%s",
+            type(exc).__name__)
+        with _webhook_guard_lock:
+            if result.get("ok"):
+                _webhook_failures.pop(key, None)
+                _webhook_open_until.pop(key, None)
+                return
+            failures = _webhook_failures.get(key, 0) + 1
+            if failures >= WEBHOOK_CIRCUIT_FAILURES:
+                _webhook_open_until[key] = (
+                    time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                _webhook_failures.pop(key, None)
+                opened = True
+            else:
+                _webhook_failures[key] = failures
     with _webhook_guard_lock:
+        _webhook_circuit_dbs.add(str(db_path))
         if result.get("ok"):
             _webhook_failures.pop(key, None)
             _webhook_open_until.pop(key, None)
-            return
-        failures = _webhook_failures.get(key, 0) + 1
-        if failures >= WEBHOOK_CIRCUIT_FAILURES:
-            _webhook_open_until[key] = (
-                time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
-            _webhook_failures.pop(key, None)
-            logger.warning(
-                "event=webhook_circuit_open dataset_id=%s seconds=%s",
-                dataset_id, WEBHOOK_CIRCUIT_OPEN_SECONDS)
-        else:
-            _webhook_failures[key] = failures
+    if opened:
+        logger.warning(
+            "event=webhook_circuit_open dataset_id=%s seconds=%s",
+            dataset_id, WEBHOOK_CIRCUIT_OPEN_SECONDS)
+
+
+def reset_webhook_circuit(db_path, dataset_id):
+    """Clear one dataset's breaker, e.g. after its webhook URL
+    changes: a new endpoint must not inherit the old one's
+    pause."""
+    with _webhook_guard_lock:
+        _webhook_failures.pop((str(db_path), dataset_id), None)
+        _webhook_open_until.pop((str(db_path), dataset_id), None)
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            conn.execute(
+                "DELETE FROM webhook_circuit WHERE dataset_id = ?",
+                (dataset_id,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_circuit_reset_failed error_type=%s",
+            type(exc).__name__)
 
 
 def _reset_webhook_guards():
@@ -122,6 +322,18 @@ def _reset_webhook_guards():
         _webhook_host_hits.clear()
         _webhook_failures.clear()
         _webhook_open_until.clear()
+        dbs = list(_webhook_circuit_dbs)
+        _webhook_circuit_dbs.clear()
+    for db_path in dbs:
+        try:
+            conn = _circuit_conn(db_path)
+            try:
+                conn.execute("DELETE FROM webhook_circuit")
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
 
 
 @contextmanager
@@ -829,13 +1041,14 @@ def _record_delivery(db_path, dataset_id, alert_id, is_test, result):
 
 def _webhook_worker():
     while True:
-        db_path, dataset_id, alert_id, url, payload = _webhook_queue.get()
+        item = _webhook_queue.get()
+        db_path, dataset_id, alert_id, url, payload = item
         try:
             result = _deliver_webhook(url, payload)
             _note_webhook_outcome(db_path, dataset_id, result)
             _record_delivery(db_path, dataset_id, alert_id, False, result)
         finally:
-            _webhook_queue.task_done()
+            _webhook_queue.task_done(item)
 
 
 def dispatch_webhook(db_path, dataset, alert, run=None):

@@ -2248,6 +2248,9 @@ def create_app(db_path=None):
             "id, its date, and the override together as "
             "soon as the window ends.")
     app.config["DB_PATH"] = db_path
+    # Mail cap and circuit state persist in the app database by
+    # default (track CI), no extra environment variable needed.
+    mailer.set_db_path(db_path)
     if app.config["SECRET_KEY_PREVIOUS"]:
         # Record the first sighting at startup, not first
         # token use, so a dormant previous secret does not

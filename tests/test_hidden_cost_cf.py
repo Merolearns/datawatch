@@ -278,9 +278,12 @@ def test_mail_cap_persists_across_restart(monkeypatch, tmp_path):
         mailer, "_post_json",
         lambda *a, **k: calls.append(1) or 200)
     assert mailer.send_now("x@y.example", "s", "t") is True
-    # A restart clears in-process state; the persisted count must
-    # still stop the next send.
-    mailer._reset_send_guards()
+    # A restart clears in-process state only; the persisted count
+    # must still stop the next send.
+    with mailer._guard_lock:
+        mailer._guard.update(
+            day=None, pools={}, recipients={},
+            consecutive_failures=0, open_until=0.0)
     assert mailer.send_now("x@y.example", "s", "t") is False
     assert len(calls) == 1
 
