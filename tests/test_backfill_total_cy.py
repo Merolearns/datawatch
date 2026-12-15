@@ -109,9 +109,21 @@ def test_lifetime_total_survives_prune(
     assert note[4] == 12
     page = client.get("/admin/ops").get_data(
         as_text=True)
-    assert "Backfill lifetime total: 12 backfill " \
+    assert "Backfill recorded total: 12 backfill " \
         "events, 12 fallback admissions" in page
     assert "last ten events" in page
+    # Ambiguous-commit retry of the same pending batch
+    # is deduped by fingerprint, never counted twice.
+    import time as _time
+    batch = [(dataset_id, "hooks.example.com",
+              _time.time())]
+    for expected in (13, 13):
+        monitor._webhook_pending_backfill[
+            str(db)] = list(batch)
+        assert monitor.dispatch_webhook(
+            db, dataset, ALERT)["ok"] is True
+        assert monitor.last_webhook_backfill(
+            db)[3] == expected
 
 
 def test_salted_idempotency_key_stable_and_secret_bound(

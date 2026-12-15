@@ -402,6 +402,26 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
         try:
             if pending:
                 conn.execute("BEGIN IMMEDIATE")
+                # Durable dedup (track CY review): if
+                # this exact pending batch already
+                # landed (ambiguous commit, caller saw
+                # failure and restored the rows), do not
+                # write or count it twice.
+                _ensure_backfill_meta(conn)
+                import hashlib as _hashlib
+                fingerprint = _hashlib.sha256(
+                    repr(sorted(
+                        (str(d), h, repr(t))
+                        for d, h, t in pending)
+                    ).encode("utf-8")).hexdigest()
+                row = conn.execute(
+                    "SELECT batch_fingerprint FROM "
+                    "webhook_backfill_meta WHERE id = 1"
+                ).fetchone()
+                if row and row[0] == fingerprint:
+                    conn.commit()
+                    backfilled = True
+                    pending = []
                 written = 0
                 expired = 0
                 for p_dataset, p_host, p_ts in pending:
@@ -453,8 +473,9 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                         "INSERT INTO webhook_backfill_meta "
                         "(id, admissions, backfilled_at, "
                         "expired, total_events, "
-                        "total_admissions) "
-                        "VALUES (1, ?, ?, ?, 1, ?) "
+                        "total_admissions, "
+                        "batch_fingerprint) "
+                        "VALUES (1, ?, ?, ?, 1, ?, ?) "
                         "ON CONFLICT(id) DO UPDATE SET "
                         "admissions = excluded.admissions, "
                         "backfilled_at = "
@@ -466,8 +487,11 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                         "total_admissions = "
                         "webhook_backfill_meta."
                         "total_admissions + "
-                        "excluded.admissions",
-                        (written, now, expired, written))
+                        "excluded.admissions, "
+                        "batch_fingerprint = "
+                        "excluded.batch_fingerprint",
+                        (written, now, expired, written,
+                         fingerprint))
                 conn.commit()
                 # Backfill landed: drop exactly the rows
                 # written, keeping any appended while it
@@ -531,7 +555,8 @@ def _ensure_backfill_meta(conn):
         "backfilled_at REAL NOT NULL, "
         "expired INTEGER NOT NULL DEFAULT 0, "
         "total_events INTEGER NOT NULL DEFAULT 0, "
-        "total_admissions INTEGER NOT NULL DEFAULT 0)")
+        "total_admissions INTEGER NOT NULL DEFAULT 0, "
+        "batch_fingerprint TEXT NOT NULL DEFAULT '')")
     columns = {
         row[1] for row in conn.execute(
             "PRAGMA table_info(webhook_backfill_meta)")}
@@ -544,6 +569,11 @@ def _ensure_backfill_meta(conn):
                 "ADD COLUMN " + column + " INTEGER "
                 "NOT NULL DEFAULT 0")
             added = True
+    if "batch_fingerprint" not in columns:
+        conn.execute(
+            "ALTER TABLE webhook_backfill_meta "
+            "ADD COLUMN batch_fingerprint TEXT "
+            "NOT NULL DEFAULT ''")
     if added:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS "

@@ -148,9 +148,11 @@ X-API-Key: dw_your_key_here</code></pre>
   about who sent the request, so never use it alone for a security
   decision, and do not let the header alone suppress a delivery
   you would otherwise act on. Treat it like the rest of the
-  payload and authenticate the endpoint itself, for example with
-  an unguessable secret in the webhook URL path, kept out of logs
-  and rotated if it ever leaks.
+  payload and protect the endpoint itself, for example with an
+  unguessable secret in the webhook URL path. That is a capability
+  URL, not authentication: it can leak through logs and proxies,
+  so serve it over HTTPS only, keep it out of logs, and rotate it
+  if it ever leaks.
 </p>
 
 <h2>Scheduled fetch</h2>

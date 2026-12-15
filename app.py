@@ -1516,7 +1516,7 @@ def _measurement_hooks(app):
         # history to ten events never loses the count.
         if backfill and len(backfill) > 4:
             lines.append(
-                "Backfill lifetime total: "
+                "Backfill recorded total: "
                 + str(backfill[3]) + " backfill event"
                 + ("" if backfill[3] == 1 else "s")
                 + ", " + str(backfill[4])

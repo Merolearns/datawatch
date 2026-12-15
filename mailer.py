@@ -103,12 +103,23 @@ def _probe_idempotency_key(incident, kind, to, subject,
     secret the content cannot be guessed back from it.
     """
     secret = os.environ.get("DATAWATCH_SECRET", "")
-    key = (secret.encode("utf-8") if secret
-           else _EPHEMERAL_IDEMPOTENCY_SALT)
-    message = "\0".join(
-        ("datawatch/mail-probe-idempotency/v1",
-         incident, kind, to.strip().lower(), subject,
-         text)).encode("utf-8")
+    root = (secret.encode("utf-8") if secret
+            else _EPHEMERAL_IDEMPOTENCY_SALT)
+    # Dedicated subkey, so this purpose never shares
+    # key material with sessions or tokens even though
+    # it derives from the same configured secret.
+    key = hmac.new(
+        root, b"datawatch/mail-probe-idempotency/key/v1",
+        hashlib.sha256).digest()
+    # Length-prefixed fields: no boundary-shift
+    # collision between recipient, subject, and body.
+    fields = ("datawatch/mail-probe-idempotency/v1",
+              incident, kind, to.strip().lower(),
+              subject, text)
+    message = b"".join(
+        str(len(part.encode("utf-8"))).encode("ascii")
+        + b":" + part.encode("utf-8")
+        for part in fields)
     digest = hmac.new(key, message,
                       hashlib.sha256).hexdigest()
     return "datawatch-probe-" + digest[:48]
