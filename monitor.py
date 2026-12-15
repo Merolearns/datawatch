@@ -205,6 +205,10 @@ def _hourly_guard_conn(db_path):
         "CREATE INDEX IF NOT EXISTS "
         "idx_webhook_hourly_guard "
         "ON webhook_hourly_guard (scope, guard_key, ts)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS "
+        "idx_webhook_hourly_guard_ts "
+        "ON webhook_hourly_guard (ts)")
     return conn
 
 
@@ -237,7 +241,7 @@ def _hourly_scopes(dataset_id, host):
     if host:
         scopes.append((
             "host",
-            hashlib.sha256(host.encode("utf-8")).hexdigest()[:16],
+            hashlib.sha256(host.encode("utf-8")).hexdigest()[:32],
             WEBHOOK_HOST_HOURLY_CAP, "host_capped"))
     scopes.append((
         "global", "", WEBHOOK_GLOBAL_HOURLY_CAP,
@@ -250,8 +254,13 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
     app database, so a restart cannot refill the budget.
     Returns None when reserved, the stop reason when
     capped, or False when the database cannot be used
-    (caller falls back to the in-process counters). The
-    transaction is short and never spans network I/O."""
+    (caller falls back to the in-process counters).
+    Admissions made through the fallback during a
+    database outage are not backfilled on recovery, so
+    caps can overshoot by at most the admissions made
+    during the outage; the in-process mirror still
+    bounds volume between restarts. The transaction is
+    short and never spans network I/O."""
     now = time.time()
     scopes = _hourly_scopes(dataset_id, host)
     try:
@@ -294,6 +303,19 @@ def _webhook_admit(db_path, dataset_id, url=None,
     now = time.monotonic()
     key = (str(db_path), dataset_id)
     host = (urlsplit(url).hostname or "").lower() if url else ""
+    # Normalize aliases so one endpoint cannot dodge the
+    # per-host cap with a trailing dot or IDNA spelling.
+    host = host.rstrip(".")
+    if host:
+        try:
+            import ipaddress
+
+            host = str(ipaddress.ip_address(host))
+        except ValueError:
+            try:
+                host = host.encode("idna").decode("ascii")
+            except (UnicodeError, ValueError):
+                pass
     if not bypass_circuit:
         persisted = _circuit_open_persisted(db_path, dataset_id)
         if persisted:

@@ -397,19 +397,33 @@ def reset_circuit(actor_user_id=None):
     mirror so sending can resume once the provider
     problem is fixed, instead of waiting out the pause.
     The daily cap still stops volume, so a reset cannot
-    run up a bill. Audited with the actor and whether
-    the breaker was open, never any address or secret.
-    Returns True when the breaker had been open.
+    run up a bill: failed attempts reserve cap allowance
+    before the network call and are never refunded.
+    Only an open breaker resets; a closed breaker's
+    failure count decays on its own. Audited with the
+    actor, whether the breaker was open, and the prior
+    failure count and resume time, never any address
+    or secret. Returns True when the breaker had been
+    open.
     """
-    was_open = circuit_state()["open"]
-    persisted = False
+    state = circuit_state()
+    was_open = state["open"]
+    persisted = None
     try:
         conn = _circuit_conn()
         if conn is not None:
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                conn.execute(
-                    "DELETE FROM mail_circuit WHERE id = 1")
+                if was_open:
+                    # Only an open breaker resets. Clearing
+                    # a closed breaker's failure count on
+                    # demand would let repeated resets at
+                    # four failures defeat the pause; the
+                    # count decays on its own within the
+                    # hour.
+                    conn.execute(
+                        "DELETE FROM mail_circuit "
+                        "WHERE id = 1")
                 # Same audit_log shape store.py writes;
                 # the mailer owns its guard tables in the
                 # app database, so the audit row lands in
@@ -433,8 +447,12 @@ def reset_circuit(actor_user_id=None):
                     "'Operator reset the mail circuit "
                     "breaker', ?, ?)",
                     (actor_user_id,
-                     json.dumps({"was_open": was_open},
-                                sort_keys=True),
+                     json.dumps(
+                         {"was_open": was_open,
+                          "failures_before":
+                              state["failures"],
+                          "resume_before": state["resume"]},
+                         sort_keys=True),
                      datetime.datetime.now(
                          datetime.timezone.utc).isoformat()))
                 conn.commit()
@@ -442,13 +460,20 @@ def reset_circuit(actor_user_id=None):
             finally:
                 conn.close()
     except Exception as exc:
+        persisted = False
         logger.warning(
             "event=mail_circuit_reset_failed error_type=%s",
             type(exc).__name__)
-    with _guard_lock:
-        _guard["consecutive_failures"] = 0
-        _guard["open_until"] = 0.0
-        _guard["last_failure_at"] = 0.0
+    if was_open and persisted is not False:
+        # Clear the mirror only after the reset and its
+        # audit row commit, or when no database is
+        # configured and the mirror is the only state.
+        # If the transaction failed, the persisted
+        # breaker is authoritative and still blocks.
+        with _guard_lock:
+            _guard["consecutive_failures"] = 0
+            _guard["open_until"] = 0.0
+            _guard["last_failure_at"] = 0.0
     logger.info(
         "event=mail_circuit_reset was_open=%s persisted=%s",
         was_open, persisted)
