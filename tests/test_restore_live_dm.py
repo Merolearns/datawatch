@@ -73,6 +73,8 @@ def test_live_region_js_pins():
     assert "visibilitychange" in js
     assert "restoreInteracted" in js
     assert "120000" in js
+    assert "wheel" in js
+    assert "applyRestore(true)" in js
     # Announcement waits for the tab to be seen.
     assert 'document.visibilityState === "visible"' in js
 
