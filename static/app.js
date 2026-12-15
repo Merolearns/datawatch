@@ -22,8 +22,24 @@
       // takes focus the same way, so keyboard and
       // screen-reader users hear why they landed here
       // instead of tabbing from the top to find it.
+      // A restored draft box takes focus after the
+      // restore reload (track DK), so keyboard and
+      // screen-reader users land in the box that
+      // changed, with the status beside it naming the
+      // version. The marker comes from a one-time
+      // server flash set only by the restore POST, so
+      // ordinary loads never steal focus.
+      var restoreBox = document.querySelector(
+        "[data-restore-focus]");
+      if (restoreBox) {
+        restoreBox.focus();
+        try {
+          var end = restoreBox.value.length;
+          restoreBox.setSelectionRange(end, end);
+        } catch (err) { /* ignore */ }
+      }
       var notice = document.querySelector("[data-notice-focus]");
-      if (notice) {
+      if (notice && !restoreBox) {
         notice.focus();
         // Drop the notice parameter so a refresh does not
         // steal focus back to a notice already read.

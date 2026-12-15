@@ -2823,6 +2823,21 @@ async function keyboardRecovery(sessionId) {
         secondText: second
           ? second.textContent.replace(/\\s+/g, " ")
           : "",
+        // Track DK: focus lands in the restored box
+        // and the status beside it names the version.
+        restoreFocused: (() => {
+          const box = second ? second.querySelector(
+            'form[action*="/reply"] ' +
+            'textarea[name="body"]') : null;
+          return !!box &&
+            document.activeElement === box &&
+            box.hasAttribute("data-restore-focus");
+        })(),
+        restoreAnnouncement: (() => {
+          const el = second ? second.querySelector(
+            '[id^="restore-focus-status-"]') : null;
+          return el ? el.textContent.trim() : "";
+        })(),
       };
     })()`);
     const secondReplyLabelOk =
@@ -2888,8 +2903,14 @@ async function keyboardRecovery(sessionId) {
         state.secondReplyLabelsAfter.filter((label) =>
           label.includes(
             "Newest second parked reply version."))
-          .length === 1,
+          .length === 1 &&
+        state.restoreFocused &&
+        /^Reply version #\d+ restored into this box: Older second parked reply version\.$/
+          .test(state.restoreAnnouncement),
       "restore-hit " + secondRestoreHit +
+        " restore-focused " + state.restoreFocused +
+        " announcement " +
+        JSON.stringify(state.restoreAnnouncement) +
         " in-section " + secondRestoreInSection +
         " label-ok " + secondReplyLabelOk +
         " labels " + JSON.stringify(secondReplyLabels) +
@@ -3055,6 +3076,20 @@ async function keyboardRecovery(sessionId) {
         secondText: second
           ? second.textContent.replace(/\\s+/g, " ")
           : "",
+        restoreFocused: (() => {
+          const form = noteForms(second)[0];
+          const box = form ? form.querySelector(
+            'textarea[name="body"]') : null;
+          return !!box &&
+            document.activeElement === box &&
+            box.hasAttribute("data-restore-focus");
+        })(),
+        restoreAnnouncement: (() => {
+          const el = second ? second.querySelector(
+            '[id$="-note"][id^="restore-focus-status-"]')
+            : null;
+          return el ? el.textContent.trim() : "";
+        })(),
       };
     })()`);
     const secondNoteLabelOk =
@@ -3119,8 +3154,14 @@ async function keyboardRecovery(sessionId) {
         state.secondNoteLabelsAfter.filter((label) =>
           label.includes(
             "Newest second parked note version."))
-          .length === 1,
+          .length === 1 &&
+        state.restoreFocused &&
+        /^Note version #\d+ restored into this box: Older second parked note version\.$/
+          .test(state.restoreAnnouncement),
       "restore-hit " + secondNoteRestoreHit +
+        " restore-focused " + state.restoreFocused +
+        " announcement " +
+        JSON.stringify(state.restoreAnnouncement) +
         " in-section " + secondNoteRestoreInSection +
         " label-ok " + secondNoteLabelOk +
         " labels " + JSON.stringify(secondNoteLabels) +

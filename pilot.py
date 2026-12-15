@@ -1347,6 +1347,41 @@ def _draft_label_time(created_at):
             "%Y-%m-%d %H:%M:%S UTC")
 
 
+def _flash_restore_focus(message_id, kind, draft_id, body):
+    """One-time focus target after a restore (track DK).
+
+    The restore reload used to drop keyboard focus at the
+    page top, far from the box that changed. The flash
+    lives in the signed session and is popped by the next
+    admin page render, so an ordinary load or a crafted
+    link can never steal focus: only the operator own
+    restore POST sets it, and a refresh does not repeat
+    it. The preview names the version for the status
+    announcement beside the restored box.
+    """
+    session["support_restore_focus"] = {
+        "message_id": message_id,
+        "kind": kind,
+        "draft_id": draft_id,
+        "preview": _draft_label_preview(body),
+    }
+
+
+def _pop_restore_focus():
+    flash = session.pop("support_restore_focus", None)
+    if not isinstance(flash, dict):
+        return None
+    if flash.get("kind") not in ("reply", "note"):
+        return None
+    if not isinstance(flash.get("message_id"), int):
+        return None
+    if not isinstance(flash.get("draft_id"), int):
+        return None
+    if not isinstance(flash.get("preview"), str):
+        return None
+    return flash
+
+
 def _annotate_draft(d):
     try:
         parked = datetime.datetime.fromisoformat(
@@ -1736,6 +1771,7 @@ def admin_support():
             source_fallback_reset_total),
         source_fallback_history=source_fallback_history,
         carry_clear_salt=_carry_clear_salt(),
+        restore_focus=_pop_restore_focus(),
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
@@ -2073,10 +2109,20 @@ def admin_support_draft_undiscard(message_id):
         (displaced, already, park_evicted,
          extra_parked) = _park_both_kinds(
             conn, session.get("user_id"), message_id, kind)
+        draft_id = _form_draft_id()
+        row = conn.execute(
+            "SELECT body FROM support_drafts"
+            " WHERE id=? AND operator_user_id=?"
+            " AND message_id=? AND kind=?",
+            (draft_id, session.get("user_id"),
+             message_id, kind)).fetchone()
         restored, evicted, expired = _undiscard_draft(
             conn, session.get("user_id"), message_id, kind,
-            _form_draft_id())
+            draft_id)
         conn.commit()
+        if restored and row is not None:
+            _flash_restore_focus(
+                message_id, kind, draft_id, row["body"])
     if not restored:
         return _admin_back(
             done="draft_undo_expired" if expired
@@ -2111,7 +2157,7 @@ def admin_support_draft_restore(message_id):
     if draft_id is not None:
         with _connect(_db()) as conn:
             live = conn.execute(
-                "SELECT id FROM support_drafts"
+                "SELECT id, body FROM support_drafts"
                 " WHERE id=? AND operator_user_id=?"
                 " AND message_id=? AND kind=?"
                 " AND discarded_at IS NULL",
@@ -2160,6 +2206,8 @@ def admin_support_draft_restore(message_id):
                     conn, session.get("user_id"),
                     message_id, kind)
             conn.commit()
+            _flash_restore_focus(
+                message_id, kind, draft_id, live["body"])
     return _admin_back(
         done="draft_restored",
         draft_evicted=1 if evicted else None,
