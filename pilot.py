@@ -8,6 +8,7 @@ dependency. Nothing here sends anything to anyone.
 import datetime
 import functools
 import hashlib
+import json
 import hmac
 import re
 import sqlite3
@@ -1070,9 +1071,26 @@ def _source_fallback_stats(conn):
         "SELECT total, last_at FROM"
         " support_source_fallback_counter WHERE id=1"
     ).fetchone()
-    if row is None:
-        return 0, ""
-    return row[0], (row[1] or "")[:16].replace("T", " ")
+    total, last = (0, "") if row is None else (
+        row[0], (row[1] or "")[:16].replace("T", " "))
+    # Last reset context (track CH): a fresh count means
+    # little without knowing when the baseline was
+    # cleared and what it held, so the audit entry is
+    # read back for display. Aggregate only, as ever.
+    reset = conn.execute(
+        "SELECT created_at, metadata_json FROM audit_log"
+        " WHERE event_type ="
+        " 'support_source_fallback_reset'"
+        " ORDER BY id DESC LIMIT 1").fetchone()
+    last_reset, last_reset_total = "", None
+    if reset is not None:
+        last_reset = (reset[0] or "")[:16].replace("T", " ")
+        try:
+            last_reset_total = json.loads(
+                reset[1] or "{}").get("previous_total")
+        except ValueError:
+            last_reset_total = None
+    return total, last, last_reset, last_reset_total
 
 
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
@@ -1494,8 +1512,10 @@ def admin_support():
         drafts = _operator_drafts(conn, session.get("user_id"))
         discarded_drafts = _discarded_drafts(
             conn, session.get("user_id"))
-        (source_fallback_total,
-         source_fallback_last) = _source_fallback_stats(conn)
+        (source_fallback_total, source_fallback_last,
+         source_fallback_reset_at,
+         source_fallback_reset_total) = \
+            _source_fallback_stats(conn)
         conn.commit()
     for note_list in notes.values():
         _annotate_notes(note_list)
@@ -1587,6 +1607,9 @@ def admin_support():
         discarded_groups=discarded_groups,
         source_fallback_total=source_fallback_total,
         source_fallback_last=source_fallback_last,
+        source_fallback_reset_at=source_fallback_reset_at,
+        source_fallback_reset_total=(
+            source_fallback_reset_total),
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
@@ -2069,6 +2092,47 @@ def admin_support_handled(message_id):
         )
         conn.commit()
     return _admin_back(done="handled")
+
+
+@bp.route("/admin/support/source-fallback-reset",
+          methods=["POST"])
+@_admin_required
+def admin_support_source_fallback_reset():
+    """Reset the draft source fallback counter (track CH).
+
+    The counter only ever rises, so once the operator has
+    seen it and fixed whatever sent unknown source codes,
+    resetting makes a fresh rise visible again instead of
+    hiding in the old total. The audit entry records who
+    reset it and the count it cleared, never any text or
+    submitted code (none is stored).
+    """
+    with _connect(_db()) as conn:
+        # One immediate transaction: capture, zero, and
+        # audit together, so a concurrent increment or
+        # reset cannot be lost or double-recorded. An
+        # already-zero counter is a no-op with no audit
+        # entry, so repeated posts cannot flood the log.
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT total, last_at FROM"
+            " support_source_fallback_counter WHERE id=1"
+        ).fetchone()
+        total = row[0] if row else 0
+        if total:
+            conn.execute(
+                "UPDATE support_source_fallback_counter"
+                " SET total = 0, last_at = NULL"
+                " WHERE id = 1")
+            store._audit(
+                conn, "support_source_fallback_reset",
+                "Draft source fallback counter reset",
+                actor_user_id=session.get("user_id"),
+                previous_total=total,
+                previous_last_at=row[1],
+            )
+        conn.commit()
+    return _admin_back(done="source_fallback_reset")
 
 
 @bp.route("/beta-terms")

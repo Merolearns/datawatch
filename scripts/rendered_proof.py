@@ -793,6 +793,10 @@ RECOVERY_STEPS = [
     "admin-cross-tab-clear",
     # Track CG: undo puts cross-tab cleared text back.
     "admin-cross-tab-undo",
+    # Track CH: two real tabs, sender clear crosses via
+    # the real storage event, distinct paste survives,
+    # undo in the receiving tab restores only there.
+    "admin-two-tab-clear", "admin-two-tab-undo",
 ]
 
 
