@@ -1661,21 +1661,35 @@ async function keyboardRecovery(sessionId) {
         ? carry.closest("form") : null;
       const status = carryForm ? carryForm.querySelector(
         "[data-carry-status]") : null;
+      // Track CZ: the status line must be visible, not
+      // only present in the DOM: rendered box with
+      // height, not display:none or visibility:hidden.
+      // The preserve disclosure is open in this step,
+      // so a hidden status would mean the operator
+      // never sees why the paste cleared.
+      const rect = status
+        ? status.getBoundingClientRect() : null;
+      const style = status
+        ? getComputedStyle(status) : null;
       return {
         carry: carry ? carry.value : "missing",
         status: status ? status.textContent : "",
+        statusVisible: !!rect && rect.height > 0 &&
+          rect.width > 0 && style.display !== "none" &&
+          style.visibility !== "hidden",
       };
     })()`);
     await step("admin-stale-paste-cleared",
       summaryHit && carryHit && pasteReady &&
-        state.carry === "" &&
+        state.carry === "" && state.statusVisible &&
         state.status.includes(
           "Paste cleared because the reply box was cleared"),
       "summary-hit " + summaryHit +
         " carry-hit " + carryHit +
         " paste-ready " + pasteReady +
         " carry " + JSON.stringify(state.carry) +
-        " status " + JSON.stringify(state.status));
+        " status " + JSON.stringify(state.status) +
+        " status-visible " + state.statusVisible);
 
     // Clear propagation and cross-form sync (track BZ):
     // the seeded discarded version gives this conversation
@@ -2602,6 +2616,117 @@ async function keyboardRecovery(sessionId) {
     await step("admin-tab-stops",
       adminTabs.length >= 15 && adminTabs.length <= 80,
       adminTabs.length + " tab stops on admin support");
+
+    // Second conversation restore (track CZ), after
+    // the tab-stop bound: restoring parks more
+    // versions and reloads the page, which would
+    // change the stop count and close disclosures
+    // the two-tab scenario types into. restoring
+    // the older parked version in the second thread
+    // puts that exact text in the second reply box and
+    // leaves the main reply box untouched. Until now
+    // only the button's presence was proven; a restore
+    // wired to the wrong conversation would pass that.
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const bySubject = (subject) => sections.find(
+        (section) => {
+          const head = section.querySelector("h2");
+          return head && head.textContent.trim() === subject;
+        });
+      const replyOf = (section) => {
+        const box = section ? section.querySelector(
+          'form[action*="/reply"] textarea[name="body"]')
+          : null;
+        return box ? box.value : "missing";
+      };
+      return {
+        mainReply: replyOf(
+          bySubject("Proof support thread")),
+        secondReply: replyOf(
+          bySubject("Second proof support thread")),
+      };
+    })()`);
+    const mainReplyBefore = state.mainReply;
+    const secondReplyBefore = state.secondReply;
+    const inSecondSection =
+      '(() => { const section = ' +
+      'el.closest("section[data-conversation]"); ' +
+      'const head = section ? ' +
+      'section.querySelector("h2") : null; ' +
+      'return !!head && head.textContent.trim() === ' +
+      '"Second proof support thread"; })()';
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === ' +
+      '"Restore this version instead" && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.startsWith("Restore reply version") && ' +
+      inSecondSection);
+    const secondRestoreHit = hit.found;
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "(() => { const sections = Array.from(document" +
+      ".querySelectorAll('section[data-conversation]'));" +
+      "const second = sections.find((section) => {" +
+      "const head = section.querySelector('h2');" +
+      "return head && head.textContent.trim() ===" +
+      "'Second proof support thread'; });" +
+      "const box = second ? second.querySelector(" +
+      "'form[action*=\"/reply\"] textarea[name=\"body\"]')" +
+      " : null;" +
+      "return !!box && box.value ===" +
+      "'Older second parked reply version.'; })()");
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const bySubject = (subject) => sections.find(
+        (section) => {
+          const head = section.querySelector("h2");
+          return head && head.textContent.trim() === subject;
+        });
+      const replyOf = (section) => {
+        const box = section ? section.querySelector(
+          'form[action*="/reply"] textarea[name="body"]')
+          : null;
+        return box ? box.value : "missing";
+      };
+      const second = bySubject(
+        "Second proof support thread");
+      return {
+        mainReply: replyOf(
+          bySubject("Proof support thread")),
+        secondReply: replyOf(second),
+        secondText: second
+          ? second.textContent.replace(/\\s+/g, " ")
+          : "",
+      };
+    })()`);
+    await step("admin-second-restore",
+      secondRestoreHit &&
+        secondReplyBefore ===
+          "Newest second parked reply version." &&
+        state.secondReply ===
+          "Older second parked reply version." &&
+        state.mainReply === mainReplyBefore &&
+        state.secondText.includes(
+          "Newest second parked reply version."),
+      "restore-hit " + secondRestoreHit +
+        " second-before " +
+        JSON.stringify(secondReplyBefore) +
+        " second-after " +
+        JSON.stringify(state.secondReply) +
+        " main-before " +
+        JSON.stringify(mainReplyBefore) +
+        " main-after " +
+        JSON.stringify(state.mainReply));
+    // The restore reload closed every disclosure;
+    // reopen them so the page ends in the same state
+    // earlier scenarios left it in.
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
                  detail: err.message, focus: null });

@@ -303,6 +303,31 @@ def seed(db_path, password):
             (admin_id, message_id,
              "Discarded parked reply version.", now,
              discard_at))
+        # Track CZ: driver steps find conversations by
+        # exact subject heading, so seeded subjects
+        # must be unique. Fail the seed loudly here
+        # instead of letting a step silently act on
+        # the first matching section.
+        duplicates = conn.execute(
+            "SELECT subject, COUNT(*) AS n"
+            " FROM support_messages"
+            " GROUP BY subject HAVING n > 1").fetchall()
+        if duplicates:
+            raise RuntimeError(
+                "seeded support subjects must be unique: "
+                + ", ".join(
+                    f"{subject!r} x{count}"
+                    for subject, count in duplicates))
+        for subject in ("Proof support thread",
+                        "Second proof support thread"):
+            count = conn.execute(
+                "SELECT COUNT(*) FROM support_messages"
+                " WHERE subject = ?",
+                (subject,)).fetchone()[0]
+            if count != 1:
+                raise RuntimeError(
+                    f"seeded subject {subject!r} found "
+                    f"{count} times, expected once")
         conn.commit()
     # Recovery fixture (track AZ): a failed run with a
     # warning-severity violation the keyboard script
@@ -825,6 +850,9 @@ RECOVERY_STEPS = [
     "admin-stale-salt-hint",
     # Track CQ: second section, own hint.
     "admin-stale-salt-two-sections",
+    # Track CZ: restore in the second conversation
+    # lands in its own reply box, main untouched.
+    "admin-second-restore",
 ]
 
 
