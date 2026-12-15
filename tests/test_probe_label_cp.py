@@ -282,3 +282,14 @@ def test_mail_stale_outcome_cannot_steal_probe(
     # Owning probe failure reopens.
     mailer._record_outcome(False, probe_claim=claim)
     assert mailer.circuit_state()["open"] is True
+    # Operator reset during a probe wins: the late
+    # probe failure belongs to a dead generation and
+    # counts as one failure, not a reopened pause.
+    _expire_mail_pause(db)
+    blocked, claim = mailer._circuit_admit()
+    assert blocked is None and claim is not None
+    assert mailer.reset_circuit() is True
+    mailer._record_outcome(False, probe_claim=claim)
+    state = mailer.circuit_state()
+    assert state["open"] is False
+    assert state["failures"] == 1
