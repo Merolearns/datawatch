@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Accessibility</h1>
 <p>Our target is WCAG 2.2 AA. This statement was last checked
-against the product on December 14, 2026, using automated browser
+against the product on December 15, 2026, using automated browser
 checks in CI plus the test suite; it is a statement of what we
 have verified, not a conformance claim.</p>
 <p>DataWatch is built so the core work, checking a file and reading
@@ -36,6 +36,13 @@ what we have not, in plain terms.</p>
   <li><strong>Print.</strong> Run reports, share pages, and summaries
   print on white with dark text, page numbers, and the dataset, run,
   and verification details on the page.</li>
+  <li><strong>Control names.</strong> Repeated actions carry
+  names that tell them apart. Restoring a parked support draft,
+  for example, is named with the version number, the time it was
+  parked to the second, and a short preview of its text, so two
+  versions parked in the same minute do not share one name.
+  Automated checks cover these names; the screen-reader pass
+  below is still owed.</li>
   <li><strong>Charts.</strong> The score trend chart is labeled with
   its latest score and range, and the same scores and dates are in
   the run history table right below it, linked from the chart.</li>

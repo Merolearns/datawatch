@@ -689,6 +689,10 @@ DRAFT_DISCARDED_CAP = 5
 # so five versions cannot make the admin page endless.
 DRAFT_PREVIEW_CHARS = 200
 DRAFT_PREVIEW_LINES = 2
+# Accessible-name preview for restore buttons (track DE):
+# first words only, so the name stays short enough to
+# hear while still telling same-minute versions apart.
+DRAFT_LABEL_PREVIEW_CHARS = 60
 
 
 def _next_draft_stamp(conn, operator_user_id, message_id, kind):
@@ -1288,6 +1292,31 @@ def _draft_preview(body):
     return preview, truncated
 
 
+def _draft_label_preview(body):
+    """First words of a version for its restore name.
+
+    Whitespace collapses to single spaces and the result
+    is capped, so a long or multi-line draft cannot make
+    an endless accessible name (track DE). Escaping is
+    the template's job (Jinja autoescape).
+    """
+    words = (body or "").split()
+    if not words:
+        return "(empty version)"
+    preview = ""
+    for word in words:
+        candidate = word if not preview else (
+            preview + " " + word)
+        if len(candidate) > DRAFT_LABEL_PREVIEW_CHARS:
+            break
+        preview = candidate
+    if not preview:
+        preview = words[0][:DRAFT_LABEL_PREVIEW_CHARS]
+    if preview != " ".join(words):
+        preview += " ..."
+    return preview
+
+
 def _annotate_draft(d):
     try:
         parked = datetime.datetime.fromisoformat(
@@ -1298,6 +1327,7 @@ def _annotate_draft(d):
         d["expires"] = ""
     d["preview"], d["preview_truncated"] = _draft_preview(
         d["body"])
+    d["label_preview"] = _draft_label_preview(d["body"])
     if d.get("source") == "main":
         d["source_label"] = (
             "Parked from the main " + d.get("kind", "")

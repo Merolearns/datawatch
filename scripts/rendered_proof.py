@@ -251,23 +251,31 @@ def seed(db_path, password):
             " 'The second checker rejected my file.', ?)",
             (task_user, now))
         second_message_id = cur.lastrowid
-        # Track DD: older and newest park a minute
-        # apart, so their restore-button labels (minute
-        # precision) differ and the driver can assert
-        # the exact label of the button it presses.
-        # Versions parked within one minute in
-        # production share a label; there the preview
-        # text beside each button is what tells them
-        # apart, and DOM order picks the older first.
+        # Track DE: older, middle, and newest park
+        # inside one minute, seconds apart. Two older
+        # versions then carry restore buttons whose
+        # labels share a minute; the version number,
+        # seconds, and preview snippet in each label
+        # must still tell them apart, and the driver
+        # asserts the exact labels are distinct.
+        minute = (
+            datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=3)).replace(
+                second=0, microsecond=0)
         older_at = (
-            datetime.datetime.now(datetime.timezone.utc)
-            - datetime.timedelta(minutes=3)).isoformat()
+            minute + datetime.timedelta(
+                seconds=5)).isoformat()
+        middle_at = (
+            minute + datetime.timedelta(
+                seconds=25)).isoformat()
         newest_at = (
-            datetime.datetime.now(datetime.timezone.utc)
-            - datetime.timedelta(minutes=2)).isoformat()
+            minute + datetime.timedelta(
+                seconds=45)).isoformat()
         for body, parked_at in (
                 ("Older second parked reply version.",
                  older_at),
+                ("Middle second parked reply version.",
+                 middle_at),
                 ("Newest second parked reply version.",
                  newest_at)):
             conn.execute(
@@ -283,6 +291,8 @@ def seed(db_path, password):
         for body, parked_at in (
                 ("Older second parked note version.",
                  older_at),
+                ("Middle second parked note version.",
+                 middle_at),
                 ("Newest second parked note version.",
                  newest_at)):
             conn.execute(

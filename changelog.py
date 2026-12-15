@@ -17,6 +17,12 @@ ENTRIES = [
             "dataset's next delivery, and the ops "
             "page counts active overlaps beside any "
             "expired ones awaiting that purge.",
+            "Accessibility: restore buttons for parked "
+            "support drafts are now named with the "
+            "version number, the parked time to the "
+            "second, and a short preview of the text, "
+            "so versions parked in the same minute can "
+            "be told apart by name alone.",
             "Safety: webhook deliveries can now be "
             "signed. Generate a per-dataset signing "
             "secret and each delivery carries a "
