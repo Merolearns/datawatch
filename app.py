@@ -1440,7 +1440,16 @@ def _measurement_hooks(app):
         mail_circuit = mailer.circuit_state()
         lines.append(
             "Mail sending: "
-            + ("paused until " + mail_circuit["resume"]
+            + ("recovery test send running after a "
+               "pause; other mail is dropped, not "
+               "queued, until it resolves by "
+               + (mail_circuit["probe_resume"] or "")[:16]
+               .replace("T", " ")
+               + " UTC. If it succeeds, sending "
+               "resumes; if the provider fails again, "
+               "mail pauses for another 15 minutes."
+               if mail_circuit.get("probe")
+               else "paused until " + mail_circuit["resume"]
                + " UTC after repeated provider "
                "failures; mail blocked while paused is "
                "dropped, not queued. Reset it below "
@@ -1456,6 +1465,28 @@ def _measurement_hooks(app):
                   "pauses at "
                   f"{mailer.CIRCUIT_FAILURES})"
                   if mail_circuit["failures"] else "")))
+        # Hourly-cap backfill note (track CP): fallback
+        # admissions written back after a database outage,
+        # count and time only, persisted with the backfill
+        # so this survives a restart.
+        backfill = monitor.last_webhook_backfill(
+            app.config["DB_PATH"])
+        lines.append(
+            "Webhook hourly-cap backfill: "
+            + (str(backfill[0])
+               + " fallback admission"
+               + ("" if backfill[0] == 1 else "s")
+               + " written back at "
+               + backfill[1][:16].replace("T", " ")
+               + " UTC; the persisted hourly caps "
+               "include them, so a dataset already at "
+               "its cap stays stopped until its hour "
+               "passes."
+               if backfill else
+               "none recorded. Admissions granted "
+               "while the database is unreachable are "
+               "written back into the persisted hourly "
+               "caps on recovery and noted here."))
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(

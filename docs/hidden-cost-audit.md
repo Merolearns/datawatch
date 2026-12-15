@@ -52,7 +52,9 @@ Fixed in track CF:
   restart cannot refill the hourly budget; the in-process
   counters are only a fallback when the database cannot be read.
   Fallback admissions during an outage are backfilled into the
-  persisted guard on recovery (track CN); pending fallback rows
+  persisted guard on recovery (track CN), and the ops page
+  notes the last backfill count and time (track CP); pending
+  fallback rows
   live in memory, so a restart during an outage can forget them
   and the cap can overshoot by those admissions. That is the
   stated bound, not a hard guarantee across that compound

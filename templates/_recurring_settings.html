@@ -139,10 +139,11 @@
 {% elif rv.webhook_pause_until %}
 <p class="error" role="alert">Webhook alerts are paused after repeated delivery failures. Sending resumes at {% if rv.webhook_pause_local %}{{ rv.webhook_pause_local }} {{ rv.owner_timezone }} ({{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC){% else %}{{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC (no timezone is set above, so UTC is shown){% endif %}, or sooner if a test webhook succeeds. Alerts raised while paused are dropped, not queued.</p>
 {% endif %}
-{% if rv.webhook_dropped or rv.webhook_attempted_failed %}
+{% if rv.webhook_dropped or rv.webhook_attempted_failed or rv.webhook_probe_delivered or rv.webhook_probe_failed %}
 <p class="muted small">{% if rv.webhook_dropped %}These webhook alerts were dropped in the last 7 UTC days (stopped before sending, not retried):
 {% for reason, count in rv.webhook_dropped|dictsort %}{{ count }} {% if reason == "circuit_open" %}while paused after repeated failures{% elif reason == "circuit_probe" %}while a recovery test delivery was still running{% elif reason == "dataset_capped" %}over this dataset's hourly limit{% elif reason == "host_capped" %}over the hourly limit for the receiving host{% elif reason == "global_capped" %}over the app-wide hourly limit{% elif reason == "queue_full" %}because the delivery queue was full{% else %}{{ reason }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.{% else %}No webhook alerts were dropped in the last 7 UTC days.{% endif %}
 {% if rv.webhook_attempted_failed %} {{ rv.webhook_attempted_failed }}{% if rv.webhook_dropped %} more{% endif %} {{ "alert was" if rv.webhook_attempted_failed == 1 else "alerts were" }} sent in the last 7 UTC days but delivery failed after trying; those are not counted as dropped.{% endif %}
+{% if rv.webhook_probe_delivered or rv.webhook_probe_failed %} Recovery test deliveries in the last 7 UTC days: {{ rv.webhook_probe_delivered }} delivered, {{ rv.webhook_probe_failed }} failed. A recovery test is a real alert sent first after a pause to prove the endpoint again; a failed one is included in the sent-but-failed count above, not added on top.{% endif %}
 Counts are exact daily totals by UTC day, kept for 90 days, so they stay complete even though the delivery log below keeps only the newest 50 attempts.{% if rv.webhook_counting_since %} Exact counting began during {{ rv.webhook_counting_since }} UTC, so that first day is partial and earlier drops and failures are not included.{% endif %}</p>
 {% endif %}
 {% if rv.webhook_deliveries %}
@@ -161,7 +162,7 @@ Counts are exact daily totals by UTC day, kept for 90 days, so they stay complet
     {% for d in rv.webhook_deliveries %}
     <tr>
       <td>{{ d.created_at[:16]|replace('T', ' ') }}</td>
-      <td>{{ "Test" if d.is_test else "Alert" }}</td>
+      <td>{{ "Test" if d.is_test else ("Recovery test (real alert)" if d.is_probe else "Alert") }}</td>
       <td>{{ "Delivered" if d.outcome == "delivered" else "Failed" }}</td>
       <td>
         {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Dropped: delivery queue was full{% elif d.error_type == "circuit_open" %}Dropped: paused after repeated failures{% elif d.error_type == "circuit_probe" %}Dropped: recovery test delivery still running{% elif d.error_type == "dataset_capped" %}Dropped: over this dataset's hourly limit{% elif d.error_type == "host_capped" %}Dropped: over the receiving host's hourly limit{% elif d.error_type == "global_capped" %}Dropped: over the app-wide hourly limit{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
