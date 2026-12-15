@@ -1613,6 +1613,33 @@ async function keyboardRecovery(sessionId) {
       inMainSection);
     const carryHit = hit.found;
     await typeText(sessionId, "Older parked reply version.");
+    // The paste must actually sit in the carry field,
+    // with no status line yet, before the box clear:
+    // an empty carry afterwards is then proof the
+    // stale-paste guard cleared it, not that the paste
+    // never landed.
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const main = sections.find((section) => {
+        const head = section.querySelector("h2");
+        return head && head.textContent.trim() ===
+          "Proof support thread";
+      });
+      const carry = main ? main.querySelector(
+        '[data-current-body="reply"]') : null;
+      const carryForm = carry
+        ? carry.closest("form") : null;
+      const status = carryForm ? carryForm.querySelector(
+        "[data-carry-status]") : null;
+      return {
+        carry: carry ? carry.value : "missing",
+        status: status ? status.textContent : "",
+      };
+    })()`);
+    const pasteReady =
+      state.carry === "Older parked reply version." &&
+      state.status === "";
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
       'el.closest("form").action.includes("/reply") && ' +
@@ -1640,11 +1667,13 @@ async function keyboardRecovery(sessionId) {
       };
     })()`);
     await step("admin-stale-paste-cleared",
-      summaryHit && carryHit && state.carry === "" &&
+      summaryHit && carryHit && pasteReady &&
+        state.carry === "" &&
         state.status.includes(
           "Paste cleared because the reply box was cleared"),
       "summary-hit " + summaryHit +
         " carry-hit " + carryHit +
+        " paste-ready " + pasteReady +
         " carry " + JSON.stringify(state.carry) +
         " status " + JSON.stringify(state.status));
 
