@@ -1359,18 +1359,44 @@ def _flash_restore_focus(message_id, kind, draft_id, body):
     it. The preview names the version for the status
     announcement beside the restored box.
     """
+    nonce = secrets.token_urlsafe(16)
     session["support_restore_focus"] = {
         "message_id": message_id,
         "kind": kind,
         "draft_id": draft_id,
         "preview": _draft_label_preview(body),
+        "nonce": nonce,
+        "at": _now().isoformat(),
     }
+    return nonce
 
 
-def _pop_restore_focus():
-    flash = session.pop("support_restore_focus", None)
+def _pop_restore_focus(nonce, drafts_by_message):
+    """Consume the restore flash only on its own load.
+
+    The redirect carries a single-use nonce, so another
+    tab refreshing the admin page cannot consume the
+    flash or steal focus mid-typing. The flash must be
+    recent and its draft must still be the current
+    version for that conversation and kind; a version
+    since sent, discarded, or replaced earns no false
+    restored announcement (track DK review).
+    """
+    flash = session.get("support_restore_focus")
     if not isinstance(flash, dict):
         return None
+    try:
+        age = (_now() - datetime.datetime.fromisoformat(
+            str(flash.get("at")))).total_seconds()
+    except (TypeError, ValueError):
+        age = None
+    if age is None or age < 0 or age > 120:
+        session.pop("support_restore_focus", None)
+        return None
+    if not nonce or not hmac.compare_digest(
+            str(flash.get("nonce") or ""), nonce):
+        return None
+    session.pop("support_restore_focus", None)
     if flash.get("kind") not in ("reply", "note"):
         return None
     if not isinstance(flash.get("message_id"), int):
@@ -1378,6 +1404,11 @@ def _pop_restore_focus():
     if not isinstance(flash.get("draft_id"), int):
         return None
     if not isinstance(flash.get("preview"), str):
+        return None
+    current = drafts_by_message.get(
+        flash["message_id"], {}).get(flash["kind"])
+    if current is None or \
+            current["id"] != flash["draft_id"]:
         return None
     return flash
 
@@ -1705,6 +1736,9 @@ def admin_support():
             groups_by_key[key] = group
             discarded_groups.append(group)
         group["drafts"].append(d)
+    restore_focus = _pop_restore_focus(
+        request.args.get("focus_nonce", ""),
+        drafts_by_message)
     shown_ids = {m["id"] for m in rows}
     orphan_drafts = []
     for mid, kinds in drafts_by_message.items():
@@ -1771,7 +1805,7 @@ def admin_support():
             source_fallback_reset_total),
         source_fallback_history=source_fallback_history,
         carry_clear_salt=_carry_clear_salt(),
-        restore_focus=_pop_restore_focus(),
+        restore_focus=restore_focus,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
@@ -2120,8 +2154,9 @@ def admin_support_draft_undiscard(message_id):
             conn, session.get("user_id"), message_id, kind,
             draft_id)
         conn.commit()
+        focus_nonce = None
         if restored and row is not None:
-            _flash_restore_focus(
+            focus_nonce = _flash_restore_focus(
                 message_id, kind, draft_id, row["body"])
     if not restored:
         return _admin_back(
@@ -2131,6 +2166,7 @@ def admin_support_draft_undiscard(message_id):
             draft_extra=extra_parked or None)
     return _admin_back(
         done="draft_undiscarded",
+        focus_nonce=focus_nonce,
         draft_evicted=1 if (evicted or park_evicted) else None,
         draft_displaced=displaced, draft_kept=already,
         draft_extra=extra_parked or None)
@@ -2206,10 +2242,11 @@ def admin_support_draft_restore(message_id):
                     conn, session.get("user_id"),
                     message_id, kind)
             conn.commit()
-            _flash_restore_focus(
+            focus_nonce = _flash_restore_focus(
                 message_id, kind, draft_id, live["body"])
     return _admin_back(
         done="draft_restored",
+        focus_nonce=locals().get("focus_nonce"),
         draft_evicted=1 if evicted else None,
         draft_displaced=displaced, draft_kept=already,
         draft_extra=extra_parked or None)

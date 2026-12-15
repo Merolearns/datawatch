@@ -132,3 +132,40 @@ def test_focus_pins_and_harness():
         "parked reply version" in driver
     assert "restored into this box: Older second " \
         "parked note version" in driver
+
+
+def test_flash_bound_to_its_own_load(app_client):
+    app, client, db, mid = setup_admin(app_client)
+    park(client, mid, "Older reply text here.")
+    park(client, mid, "Newer reply text here.")
+    draft_id = older_draft_id(db, mid)
+    resp = client.post(
+        f"/admin/support/{mid}/draft-restore",
+        data={"kind": "reply", "draft_id": draft_id})
+    location = resp.headers["Location"]
+    assert "focus_nonce=" in location
+    # Another tab load without the nonce neither
+    # consumes the flash nor steals focus.
+    other = client.get(
+        "/admin/support").get_data(as_text=True)
+    assert "data-restore-focus" not in other
+    page = client.get(location).get_data(as_text=True)
+    assert page.count('data-restore-focus="1"') == 1
+    # Replay of the same link: nonce is single-use.
+    replay = client.get(location).get_data(as_text=True)
+    assert "data-restore-focus" not in replay
+
+
+def test_replaced_draft_earns_no_focus(app_client):
+    app, client, db, mid = setup_admin(app_client)
+    park(client, mid, "Older reply text here.")
+    park(client, mid, "Newer reply text here.")
+    draft_id = older_draft_id(db, mid)
+    resp = client.post(
+        f"/admin/support/{mid}/draft-restore",
+        data={"kind": "reply", "draft_id": draft_id})
+    location = resp.headers["Location"]
+    park(client, mid, "Replacement reply text.")
+    page = client.get(location).get_data(as_text=True)
+    assert "data-restore-focus" not in page
+    assert "restored into this box" not in page
