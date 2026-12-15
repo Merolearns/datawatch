@@ -15,6 +15,12 @@ ENTRIES = [
             "applied on the live server and verified, "
             "behind the app cap that refuses oversize "
             "uploads before processing.",
+            "Pilot: existing accounts now get "
+            "escalating reminders two weeks, one "
+            "week, and one day before the "
+            "2027-01-15 beta terms acceptance "
+            "deadline, dismissible for the current "
+            "sign-in session only.",
             "Safety: oversize uploads are now "
             "proven refused before application "
             "processing on the "

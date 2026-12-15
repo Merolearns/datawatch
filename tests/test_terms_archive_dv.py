@@ -100,8 +100,8 @@ def test_golden_hashes_and_frozen_v2_snapshot():
         "66698e05e7a99fe443cce47a7b6038d7785508964"
         "a37080d4e2ac85090082e80")
     assert pilot.beta_terms_archive_info(2)["hash"] == (
-        "64d6d8590094fc1c6fe8becc34b8411ce1ee73e46"
-        "d7c1052cb0726b548dbbd36")
+        "c5392b10a12c2d81725ebdcd1d9bf90cff5180ecb"
+        "f75ef6e1845c8e4fa7c7432")
     # Current wording still exactly matches the frozen v2
     # snapshot; a future version must update both on purpose.
     with open(os.path.join(

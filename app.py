@@ -2934,17 +2934,45 @@ def create_app(db_path=None):
             error_link=error_link,
             import_text=import_text,
             import_filename=import_filename,
-            beta_state=pilot.beta_acceptance_state(
-                db_path, session["user_id"],
-                session.get("username"),
-                created_at=(store.get_user_by_id(
-                    db_path, session["user_id"]) or {}
-                ).get("created_at")),
+            beta_state=_beta_state_with_dismiss(db_path),
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
             error=error,
         ), status
+
+    def _beta_state_with_dismiss(db_path):
+        state = pilot.beta_acceptance_state(
+            db_path, session["user_id"],
+            session.get("username"),
+            created_at=(store.get_user_by_id(
+                db_path, session["user_id"]) or {}
+            ).get("created_at"))
+        # Session-only dismiss: hides this reminder level for
+        # this sign-in session; escalation or a new session
+        # shows it again. Never permanent before the deadline,
+        # and never hides the blocked notice past it.
+        state["reminder_dismissed"] = bool(
+            state.get("grandfathered")
+            and not state.get("past_deadline")
+            and session.get("beta_reminder_dismissed_level")
+            == state.get("reminder_level"))
+        return state
+
+    @app.post("/beta-reminder-dismiss")
+    @login_required
+    def beta_reminder_dismiss():
+        state = pilot.beta_acceptance_state(
+            app.config["DB_PATH"], session["user_id"],
+            session.get("username"),
+            created_at=(store.get_user_by_id(
+                app.config["DB_PATH"], session["user_id"])
+                or {}).get("created_at"))
+        if state.get("grandfathered") \
+                and not state.get("past_deadline"):
+            session["beta_reminder_dismissed_level"] = \
+                state.get("reminder_level")
+        return redirect("/")
 
     @app.route("/")
     def dashboard():
