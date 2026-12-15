@@ -1300,7 +1300,16 @@ def _draft_label_preview(body):
     an endless accessible name (track DE). Escaping is
     the template's job (Jinja autoescape).
     """
-    words = (body or "").split()
+    cleaned = "".join(
+        ch for ch in (body or "")
+        if ch.isprintable() or ch.isspace())
+    # Bidi overrides can spoof an accessible name;
+    # drop them and other format controls.
+    cleaned = "".join(
+        ch for ch in cleaned
+        if ch not in "\u202a\u202b\u202c\u202d\u202e"
+        "\u2066\u2067\u2068\u2069\ufeff")
+    words = cleaned.split()
     if not words:
         return "(empty version)"
     preview = ""
@@ -1317,6 +1326,27 @@ def _draft_label_preview(body):
     return preview
 
 
+def _draft_label_time(created_at):
+    """Parked time for a restore name, normalized UTC.
+
+    Stored stamps are UTC ISO, but a legacy or offset
+    stamp must not be silently mislabeled UTC, so parse
+    and convert; unparseable values say so plainly
+    instead of garbling (track DE review).
+    """
+    try:
+        parked = datetime.datetime.fromisoformat(
+            str(created_at))
+    except (TypeError, ValueError):
+        return "time not recorded"
+    if parked.tzinfo is None:
+        parked = parked.replace(
+            tzinfo=datetime.timezone.utc)
+    return parked.astimezone(
+        datetime.timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S UTC")
+
+
 def _annotate_draft(d):
     try:
         parked = datetime.datetime.fromisoformat(
@@ -1328,6 +1358,7 @@ def _annotate_draft(d):
     d["preview"], d["preview_truncated"] = _draft_preview(
         d["body"])
     d["label_preview"] = _draft_label_preview(d["body"])
+    d["label_time"] = _draft_label_time(d["created_at"])
     if d.get("source") == "main":
         d["source_label"] = (
             "Parked from the main " + d.get("kind", "")
