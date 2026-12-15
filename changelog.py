@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Visibility: the ops page now shows the "
+            "lifetime total of hourly-cap backfills "
+            "beside the last ten events, so pruning "
+            "the list never loses the count.",
             "Visibility: recovery test deliveries now "
             "carry a header marking them as the test "
             "that proves an endpoint after a pause, "

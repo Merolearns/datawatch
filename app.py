@@ -1512,6 +1512,20 @@ def _measurement_hooks(app):
                    "back."
                    if len(event) > 2 and event[2]
                    else "."))
+        # Lifetime total (track CY): pruning the
+        # history to ten events never loses the count.
+        if backfill and len(backfill) > 4:
+            lines.append(
+                "Backfill lifetime total: "
+                + str(backfill[3]) + " backfill event"
+                + ("" if backfill[3] == 1 else "s")
+                + ", " + str(backfill[4])
+                + " fallback admission"
+                + ("" if backfill[4] == 1 else "s")
+                + " written back in total since "
+                "tracking began; events pruned before "
+                "then are not counted. The list above "
+                "shows the last ten events.")
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(
