@@ -1850,7 +1850,8 @@ def _measurement_hooks(app):
         # runs, so parallel guesses cannot burst past
         # the limits before failures are recorded.
         reserved = store.record_ops_reauth_failure(
-            db_path, user["id"], ip_key=ip_key)
+            db_path, user["id"], ip_key=ip_key,
+            reserve=True)
         if reserved is None:
             response = Response(
                 "<!doctype html><title>Ops</title><pre>"
@@ -1873,6 +1874,13 @@ def _measurement_hooks(app):
         if not auth.verify_password(
                 request.form.get("password", ""),
                 user["password_hash"]):
+            # The reserved slot becomes a recorded
+            # failure for the full window (track CA);
+            # unconfirmed reservations expire in a
+            # minute, so a crash mid-check is cheap.
+            store.confirm_ops_reauth_failure(
+                db_path, reserved, user_id=user["id"],
+                ip_key=ip_key)
             store.audit_ops_reauth_failure(
                 db_path, user["id"], action)
             failures, _unlock = \
@@ -1903,7 +1911,8 @@ def _measurement_hooks(app):
         store.release_ops_reauth_attempt(
             db_path, reserved)
         store.reset_ops_reauth_failures(
-            db_path, user["id"])
+            db_path, user["id"],
+            before_row_id=reserved)
         return None
 
     @app.route("/admin/ops/snooze", methods=["POST"])

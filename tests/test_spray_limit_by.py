@@ -176,7 +176,8 @@ def test_reservation_counts_before_verification(tmp_path):
     for index in range(store.OPS_REAUTH_GLOBAL_LIMIT):
         row_id = store.record_ops_reauth_failure(
             db, 200 + index % 10, now=NOW,
-            ip_key=_ip_key(f"198.51.100.{index}"))
+            ip_key=_ip_key(f"198.51.100.{index}"),
+            reserve=True)
         assert row_id is not None
         reserved.append(row_id)
     assert store.record_ops_reauth_failure(
