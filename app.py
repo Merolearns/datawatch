@@ -2813,6 +2813,32 @@ def create_app(db_path=None):
                 g.unread_alerts = 0
                 g.guard_notice = False
 
+    @app.before_request
+    def _beta_acceptance_gate():
+        # Track DP: new accounts accept beta terms before
+        # creating a dataset. Grandfathered accounts (no
+        # required row) are never blocked.
+        if request.method != "POST" or not session.get("user_id"):
+            return None
+        path = request.path
+        creating = path in (
+            "/datasets/new", "/datasets/sample",
+            "/datasets/import-contract",
+        ) or (path.startswith("/datasets/")
+              and path.endswith("/clone"))
+        if not creating:
+            return None
+        try:
+            state = pilot.beta_acceptance_state(
+                db_path, session["user_id"],
+                session.get("username"))
+        except Exception:
+            return None
+        if state["blocked"]:
+            return redirect(
+                "/beta-accept?next=/datasets/new")
+        return None
+
     @app.route("/healthz")
     def healthz():
         # App up + SQLite readable. No login: the deploy health check and
@@ -2888,6 +2914,9 @@ def create_app(db_path=None):
             error_link=error_link,
             import_text=import_text,
             import_filename=import_filename,
+            beta_state=pilot.beta_acceptance_state(
+                db_path, session["user_id"],
+                session.get("username")),
             problem_count=health.problem_count(datasets),
             first_dataset=datasets[0] if datasets else None,
             import_token=_issue_create_token(),
@@ -3192,6 +3221,14 @@ def create_app(db_path=None):
             # (track CM): never inherit a salt
             # planted before authentication.
             session.pop("carry_clear_salt", None)
+            pilot.mark_beta_acceptance_required(
+                db_path, user_id, username)
+            if (request.form.get("accept_beta") == "1"
+                    and request.form.get(
+                        "accept_limits") == "1"):
+                pilot.record_beta_acceptance(
+                    db_path, user_id, pilot._ip_hash(),
+                    username)
             session["user_id"] = user_id
             session["username"] = username
             new_user = store.get_user_by_id(db_path, user_id)

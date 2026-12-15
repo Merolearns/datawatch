@@ -17,6 +17,13 @@ ENTRIES = [
             "off-host copy decrypts and restores; the "
             "ops page warns when no off-host copy is "
             "recorded or the last one is stale.",
+            "Pilot: new accounts now accept the beta "
+            "terms and pilot data terms before creating "
+            "their first dataset, with the acceptance "
+            "recorded. Pilot files should be synthetic or "
+            "anonymized until attorney review is done, and "
+            "alerts arrive in the app and by webhook: "
+            "email alerts are not enabled yet.",
             "Accessibility: the restored-draft "
             "announcement now waits until keyboard focus "
             "has settled in the restored box, so screen "

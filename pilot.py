@@ -247,6 +247,31 @@ def _connect(db_path):
                 last_at TEXT
             )
         """)
+    # Beta terms acceptance (track DP): recorded per account
+    # with version, time, and a hashed client address. New
+    # web accounts are marked required; accounts that predate
+    # the gate have no required row and are grandfathered.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS beta_acceptances (
+            user_id INTEGER NOT NULL,
+            username TEXT NOT NULL DEFAULT '',
+            version INTEGER NOT NULL,
+            accepted_at TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            PRIMARY KEY (user_id, version)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS beta_acceptance_required (
+            user_id INTEGER PRIMARY KEY,
+            username TEXT NOT NULL DEFAULT '',
+            required_at TEXT NOT NULL
+        )
+        """
+    )
     return conn
 
 
@@ -262,6 +287,112 @@ def _login_required(view):
         return view(*args, **kwargs)
 
     return wrapped
+
+# Bump when beta terms change materially; accounts marked
+# required must re-accept before creating another dataset.
+BETA_TERMS_VERSION = 2
+
+
+def mark_beta_acceptance_required(db_path, user_id,
+                                  username=""):
+    with _connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO beta_acceptance_required"
+            " (user_id, username, required_at)"
+            " VALUES (?, ?, ?)",
+            (user_id, username, _now().isoformat()),
+        )
+        conn.commit()
+
+
+def record_beta_acceptance(db_path, user_id, ip_hash,
+                           username=""):
+    with _connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO beta_acceptances"
+            " (user_id, username, version, accepted_at,"
+            " ip_hash) VALUES (?, ?, ?, ?, ?)",
+            (user_id, username, BETA_TERMS_VERSION,
+             _now().isoformat(), ip_hash),
+        )
+        conn.commit()
+
+
+def beta_acceptance_state(db_path, user_id,
+                          username=None):
+    """required: gate applies. accepted: current version on
+    record. grandfathered: predates the gate, notice only."""
+    with _connect(db_path) as conn:
+        # Username binding: a deleted account id can be
+        # reused, and the new account must not inherit the
+        # old acceptance or requirement.
+        required = conn.execute(
+            "SELECT 1 FROM beta_acceptance_required"
+            " WHERE user_id = ?"
+            " AND (? IS NULL OR username = ?)",
+            (user_id, username, username),
+        ).fetchone() is not None
+        row = conn.execute(
+            "SELECT MAX(version) FROM beta_acceptances"
+            " WHERE user_id = ?"
+            " AND (? IS NULL OR username = ?)",
+            (user_id, username, username),
+        ).fetchone()
+    accepted = bool(row and row[0] is not None
+                    and row[0] >= BETA_TERMS_VERSION)
+    return {
+        "required": required,
+        "accepted": accepted,
+        "grandfathered": not required and not accepted,
+        "blocked": required and not accepted,
+        "version": BETA_TERMS_VERSION,
+    }
+
+
+def _ip_hash():
+    import edge
+    ip = edge.client_ip() or ""
+    return hashlib.sha256(
+        ("beta-accept:" + ip).encode()).hexdigest()
+
+
+@bp.route("/beta-accept", methods=["GET", "POST"])
+@_login_required
+def beta_accept():
+    state = beta_acceptance_state(
+        _db(), session["user_id"],
+        session.get("username"))
+    next_path = request.values.get("next", "/datasets/new")
+    if next_path not in ("/datasets/new", "/datasets/sample",
+                         "/"):
+        next_path = "/datasets/new"
+    if request.method == "POST":
+        if (request.form.get("accept_beta") != "1"
+                or request.form.get("accept_limits") != "1"):
+            return render_template(
+                "beta_accept.html", state=state,
+                next_path=next_path,
+                error="Tick both boxes to accept the beta terms "
+                      "and pilot data terms, then continue.",
+            ), 400
+        record_beta_acceptance(
+            _db(), session["user_id"], _ip_hash(),
+            session.get("username") or "")
+        return redirect(next_path)
+    return render_template(
+        "beta_accept.html", state=state, next_path=next_path)
+
+
+@bp.route("/pilot-data-terms")
+def pilot_data_terms():
+    from flask import make_response
+    resp = make_response(render_template(
+        "pilot_data_terms.html",
+        canonical_url=checker.public_base()
+        + "/pilot-data-terms",
+    ))
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
 
 
 def _admin_required(view):
