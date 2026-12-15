@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Beta terms (draft){% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ canonical_url }}">{% endblock %}
+{% block content %}
+<h1>Beta terms</h1>
+<p class="note"><strong>Draft, version 2, December 15, 2026.</strong>
+These beta terms are a draft pending owner and attorney
+review. They describe how the beta is run today; they are not
+a final contract and will be announced before any change
+applies to existing accounts.</p>
+<p class="note">This is the current version, in effect since December 15, 2026. Reference code for this exact wording: <code>{{ archive.hash_short }}</code> (this code identifies the exact beta terms, pilot data terms, and acceptance page wording together; it matches the terms reference code on an acceptance receipt for this version). Past versions: <a href="/beta-terms/v1">version 1 (archived)</a> and <a href="/beta-terms/v2">version 2 (this version)</a>.</p>
+
+<h2>What the beta is</h2>
+<p>DataWatch is in a closed beta and is free during the beta.
+Planned pricing shown on the site (Solo $29/mo, Agency $79/mo,
+Ops $199/mo, Custom $499+/mo, metered by active contracts) is
+design intent, not a charge and not a commitment by you or by us.</p>
+
+<h2>Your data</h2>
+<p>Files you upload or send are checked against your contract and
+stored so you can see run history, diffs, and fix lists. Stored
+source files are purged after 90 days, or sooner when retained
+source passes 100 MB per account, oldest first; contracts, run
+summaries, and violation history remain until you delete them.
+You can export your account data as JSON (datasets, contracts
+and versions, run summaries and violations, acknowledgements,
+support messages, and your audit log; stored source files and
+secrets are not included) and delete datasets or your whole
+account at any time from the account page. Deleting your
+account removes your datasets, contracts, runs, alerts, and
+support messages from the active database; rotating backups
+age out on their own schedule and are not edited per account.
+Your files are not used to train models. Do not upload data
+you are not allowed to share with a third-party service; start
+pilots with low-sensitivity or redacted files.</p>
+<p>During a pilot we record operational facts to judge whether
+the pilot is working: delivery counts, whether a fix-list report
+was forwarded, support themes, hand-fixes still needed, and your
+stated price response. We do not publish your name, your firm,
+or your clients' names without your permission.</p>
+
+<h2>Pilot data and alerts</h2>
+<p>Until attorney review is complete, pilot accounts must use
+synthetic or anonymized files only; see the
+<a href="/pilot-data-terms">pilot data terms</a>. New accounts
+accept these beta terms and the pilot data terms before
+creating their first dataset, and that acceptance is recorded
+with the version, time, and a hashed form of
+the network address used to accept.</p>
+<p>Alerts are delivered in the app and by webhook if you set
+one up. Email alerts are not enabled yet, so no email will
+arrive when a delivery fails or is late. Do not rely on email
+until it is turned on and announced in the product.</p>
+
+<h2>Share links</h2>
+<p>A share link shows a run's violation values and row downloads
+to anyone who has the link until it expires or you revoke it.
+Violation values are the actual cell values that broke a rule,
+which can include names, amounts, or account references from
+the file. Preview the run page before sharing, pick the
+shortest expiry that works, and revoke the link when the fix
+is done. Share only with intended recipients.</p>
+
+<h2>If the name changes</h2>
+<p>The product name may change before public launch. If it does,
+your account, contracts, datasets, and run history carry over to
+the new name; a rename does not delete your data or require a new
+account. We will announce the change in the product before it
+happens.</p>
+
+<h2>After the beta</h2>
+<p>When paid plans start, beta accounts will be told the price
+that applies to them before anything is charged, with time to
+export and leave instead. This draft proposes at least 30
+days' notice before any charge could apply, and accounts that
+decline keep export and deletion access during that notice
+period. Nothing converts to a paid plan
+without your explicit agreement. If you leave, export first;
+account deletion is permanent and includes support
+messages you sent.</p>
+
+<h2>No warranty</h2>
+<p>The beta is provided as is. Check results are aids, not
+guarantees that a file is correct, and the service may be
+unavailable at times. Keep your own copies of important files.</p>
+
+<h2>Support</h2>
+<p>Support messages are kept until you delete your account,
+so the beta operator can see what was already raised; deleting
+your account deletes them from the active database. Do not
+paste secrets or client rows into a support message: automatic
+redaction of key-like strings is a safety net, not a
+guarantee.</p>
+<p>Signed-in users can reach support from the Support page.
+There is no promised response time during the beta and no
+reply thread yet; "handled" on your message list means it was
+read and acted on or closed. Include a way to reach you in
+the message if you need an answer back.</p>
+{% endblock %}

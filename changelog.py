@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Pilot: past beta terms versions are now "
+            "kept as archived pages with their version, "
+            "date, and wording fingerprint, and your "
+            "acceptance receipt links to the exact "
+            "archived version you accepted.",
             "Pilot: your account page now shows a "
             "beta terms acceptance receipt (version, "
             "date, and terms fingerprint), the receipt "
