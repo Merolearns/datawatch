@@ -298,6 +298,59 @@ def _release_probe_persisted(db_path, dataset_id,
         pass
 
 
+def _renew_probe_claim(db_path, dataset_id, probe_claim):
+    """Revalidate a queued probe claim at delivery time
+    (track CP review): a probe that sat in the queue
+    past its claim renews only if it still owns the
+    slot; a successor claim means this delivery drops
+    instead of becoming a second probe. Returns the
+    claim to deliver under, or None to drop."""
+    if probe_claim is None:
+        return None
+    key = (str(db_path), dataset_id)
+    if probe_claim[0] == "mirror":
+        with _webhook_guard_lock:
+            current = _webhook_probe_until.get(key, 0.0)
+            if current != probe_claim[1]:
+                return None
+            if current > time.monotonic():
+                return probe_claim
+            _webhook_probe_until[key] = (
+                time.monotonic()
+                + WEBHOOK_CIRCUIT_PROBE_SECONDS)
+            return ("mirror", _webhook_probe_until[key])
+    now = time.time()
+    # Verify ownership in the database even when the
+    # claim looks unexpired: it may have expired in the
+    # queue and a successor may hold the slot now.
+    claim_until = max(
+        probe_claim[1],
+        now + WEBHOOK_CIRCUIT_PROBE_SECONDS)
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            cur = conn.execute(
+                "UPDATE webhook_circuit "
+                "SET probe_until = ? "
+                "WHERE dataset_id = ? "
+                "AND probe_until = ? "
+                "AND open_until > 0 AND open_until <= ?",
+                (claim_until, dataset_id,
+                 probe_claim[1], now))
+            conn.commit()
+            if cur.rowcount != 1:
+                return None
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    with _webhook_guard_lock:
+        _webhook_probe_until[key] = (
+            time.monotonic()
+            + WEBHOOK_CIRCUIT_PROBE_SECONDS)
+    return ("db", claim_until)
+
+
 def _hourly_scopes(dataset_id, host):
     """(scope, key, cap, stop reason) rows one dispatch
     counts against. The host key is hashed: the guard table
@@ -350,8 +403,10 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
             if pending:
                 conn.execute("BEGIN IMMEDIATE")
                 written = 0
+                expired = 0
                 for p_dataset, p_host, p_ts in pending:
                     if p_ts <= now - 3600:
+                        expired += 1
                         continue
                     written += 1
                     for scope, guard_key, _cap, _r in \
@@ -374,16 +429,29 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                         "id INTEGER PRIMARY KEY "
                         "CHECK (id = 1), "
                         "admissions INTEGER NOT NULL, "
-                        "backfilled_at REAL NOT NULL)")
+                        "backfilled_at REAL NOT NULL, "
+                        "expired INTEGER NOT NULL "
+                        "DEFAULT 0)")
+                    columns = {
+                        row[1] for row in conn.execute(
+                            "PRAGMA table_info("
+                            "webhook_backfill_meta)")}
+                    if "expired" not in columns:
+                        conn.execute(
+                            "ALTER TABLE "
+                            "webhook_backfill_meta "
+                            "ADD COLUMN expired INTEGER "
+                            "NOT NULL DEFAULT 0")
                     conn.execute(
                         "INSERT INTO webhook_backfill_meta "
-                        "(id, admissions, backfilled_at) "
-                        "VALUES (1, ?, ?) "
+                        "(id, admissions, backfilled_at, "
+                        "expired) VALUES (1, ?, ?, ?) "
                         "ON CONFLICT(id) DO UPDATE SET "
                         "admissions = excluded.admissions, "
                         "backfilled_at = "
-                        "excluded.backfilled_at",
-                        (written, now))
+                        "excluded.backfilled_at, "
+                        "expired = excluded.expired",
+                        (written, now, expired))
                 conn.commit()
                 # Backfill landed: drop exactly the rows
                 # written, keeping any appended while it
@@ -430,7 +498,8 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
 
 
 def last_webhook_backfill(db_path):
-    """(admissions, ISO UTC time) of the last hourly-cap
+    """(admissions, ISO UTC time, expired excluded) of
+    the last hourly-cap
     backfill, or None when none is recorded (track CP).
     Persisted with the backfill itself, so the ops page
     note survives a restart; count and time only."""
@@ -442,10 +511,21 @@ def last_webhook_backfill(db_path):
                 "webhook_backfill_meta ("
                 "id INTEGER PRIMARY KEY CHECK (id = 1), "
                 "admissions INTEGER NOT NULL, "
-                "backfilled_at REAL NOT NULL)")
+                "backfilled_at REAL NOT NULL, "
+                "expired INTEGER NOT NULL DEFAULT 0)")
+            columns = {
+                row[1] for row in conn.execute(
+                    "PRAGMA table_info("
+                    "webhook_backfill_meta)")}
+            if "expired" not in columns:
+                conn.execute(
+                    "ALTER TABLE webhook_backfill_meta "
+                    "ADD COLUMN expired INTEGER "
+                    "NOT NULL DEFAULT 0")
             row = conn.execute(
-                "SELECT admissions, backfilled_at "
-                "FROM webhook_backfill_meta WHERE id = 1"
+                "SELECT admissions, backfilled_at, "
+                "expired FROM webhook_backfill_meta "
+                "WHERE id = 1"
             ).fetchone()
             conn.commit()
         finally:
@@ -457,7 +537,8 @@ def last_webhook_backfill(db_path):
     import datetime
 
     return (row[0], datetime.datetime.fromtimestamp(
-        row[1], datetime.timezone.utc).isoformat())
+        row[1], datetime.timezone.utc).isoformat(),
+        row[2] or 0)
 
 
 def _webhook_admit(db_path, dataset_id, url=None,
@@ -1682,13 +1763,27 @@ def _webhook_worker():
         (db_path, dataset_id, alert_id, url, payload,
          probe_claim) = item
         try:
-            result = _deliver_webhook(url, payload)
-            _note_webhook_outcome(
-                db_path, dataset_id, result,
-                probe_claim=probe_claim)
-            _record_delivery(
-                db_path, dataset_id, alert_id, False, result,
-                is_probe=probe_claim is not None)
+            if probe_claim is not None:
+                probe_claim = _renew_probe_claim(
+                    db_path, dataset_id, probe_claim)
+            if probe_claim is None and item[5] is not None:
+                # Successor probe owns the breaker: drop
+                # instead of delivering as a second
+                # probe.
+                _record_delivery(
+                    db_path, dataset_id, alert_id, False,
+                    {"ok": False, "http_status": None,
+                     "error_type": "circuit_probe",
+                     "attempts": 0})
+            else:
+                result = _deliver_webhook(url, payload)
+                _note_webhook_outcome(
+                    db_path, dataset_id, result,
+                    probe_claim=probe_claim)
+                _record_delivery(
+                    db_path, dataset_id, alert_id, False,
+                    result,
+                    is_probe=probe_claim is not None)
         finally:
             _webhook_queue.task_done(item)
 
