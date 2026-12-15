@@ -12,24 +12,65 @@
   </div>
 
   {% if beta_state and beta_state.blocked %}
-  <p class="note" role="status">Before creating a dataset,
+  <p class="note" role="status">{% if beta_state.grandfathered and beta_state.past_deadline %}The {{ beta_state.deadline }} acceptance deadline has passed. {% endif %}Before creating a dataset,
   please <a href="/beta-accept">accept the beta terms and
   pilot data terms</a>: start with synthetic or anonymized
   files. Alerts arrive in the app and by webhook; email alerts
   are not enabled yet.</p>
-  {% elif beta_state and beta_state.grandfathered %}
-  <p class="note" role="status">Beta terms updated to
+  {% elif beta_state and beta_state.grandfathered and not beta_state.reminder_dismissed %}
+  <div class="note" role="status">
+  {% if beta_state.reminder_level == "1" %}
+  <p><strong>Tomorrow, {{ beta_state.deadline }}, acceptance
+  becomes required.</strong> Please
+  <a href="/beta-accept">record your acceptance</a> of the
+  beta terms version {{ beta_state.version }} and
+  <a href="/pilot-data-terms">pilot data terms</a> today so
+  creating or feeding datasets is not interrupted. Start with
+  synthetic or anonymized files. Alerts arrive in the app and
+  by webhook; email alerts are not enabled yet.</p>
+  {% elif beta_state.reminder_level == "7" %}
+  <p><strong>One week left:</strong> from
+  {{ beta_state.deadline }} acceptance of the beta terms
+  version {{ beta_state.version }} and
+  <a href="/pilot-data-terms">pilot data terms</a> is
+  required before creating or feeding another dataset. You can
+  <a href="/beta-accept">record your acceptance</a> any time.
+  Start with synthetic or anonymized files. Alerts arrive in
+  the app and by webhook; email alerts are not enabled
+  yet.</p>
+  {% elif beta_state.reminder_level == "14" %}
+  <p><strong>Two weeks left:</strong> from
+  {{ beta_state.deadline }} acceptance of the beta terms
+  version {{ beta_state.version }} and
+  <a href="/pilot-data-terms">pilot data terms</a> is
+  required before creating or feeding another dataset. You can
+  <a href="/beta-accept">record your acceptance</a> any time.
+  Start with synthetic or anonymized files. Alerts arrive in
+  the app and by webhook; email alerts are not enabled
+  yet.</p>
+  {% else %}
+  <p>Beta terms updated to
   version {{ beta_state.version }} with
   <a href="/pilot-data-terms">pilot data terms</a>: start with
   synthetic or anonymized files until attorney review is done.
   Your existing account keeps working under the terms you
-joined with, and the synthetic or anonymized file rule
-applies to new pilot files either way; you can
+  joined with, and the synthetic or anonymized file rule
+  applies to new pilot files either way; you can
   <a href="/beta-accept">record your acceptance</a> any time; from
   {{ beta_state.deadline }} acceptance is required before
   creating or feeding another dataset.
   Alerts arrive in the app and by webhook; email alerts are
   not enabled yet.</p>
+  {% endif %}
+  <p>Your existing datasets stay available either way:
+  viewing, exporting, and deleting them never needs
+  acceptance. The deadline is the start of
+  {{ beta_state.deadline }} UTC.</p>
+  <form method="post" action="/beta-reminder-dismiss">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn">Remind me next sign-in</button>
+  </form>
+  </div>
   {% endif %}
 
   {% if error %}

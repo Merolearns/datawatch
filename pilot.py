@@ -320,8 +320,8 @@ BETA_TERMS_ARCHIVE = {
         "template": "beta_terms_v2.html",
         # Acceptance fingerprint for this version (beta
         # terms, pilot data terms, acceptance page).
-        "hash": "64d6d8590094fc1c6fe8becc34b8411ce1ee73e46"
-                "d7c1052cb0726b548dbbd36"},
+        "hash": "c5392b10a12c2d81725ebdcd1d9bf90cff5180ecb"
+                "f75ef6e1845c8e4fa7c7432"},
 }
 # Acceptance fingerprint recorded before track DV added the
 # archive links and reference-code note to the current terms
@@ -330,6 +330,14 @@ BETA_TERMS_ARCHIVE = {
 BETA_TERMS_LEGACY_HASH = (
     "81180be8e9eddd629246ac4a76a7c11d95de73a7831604029e"
     "769a7499977401")
+# Track DY added a display-only past-deadline note to the
+# acceptance page; substantive terms wording unchanged, so
+# receipts carrying the pre-DY fingerprint are equivalent.
+BETA_TERMS_LEGACY_HASHES = (
+    BETA_TERMS_LEGACY_HASH,
+    "64d6d8590094fc1c6fe8becc34b8411ce1ee73e46"
+    "d7c1052cb0726b548dbbd36",
+)
 
 
 def mark_beta_acceptance_required(db_path, user_id,
@@ -444,6 +452,24 @@ def beta_acceptance_state(db_path, user_id,
     today = (now or _now()).date().isoformat() \
         if hasattr(now or _now(), "date") else str(now)[:10]
     past_deadline = today >= GRANDFATHER_DEADLINE
+    from datetime import date as _date
+    try:
+        days_until = (_date.fromisoformat(GRANDFATHER_DEADLINE)
+                      - _date.fromisoformat(today)).days
+    except ValueError:
+        days_until = None
+    # Reminder escalation for grandfathered accounts: plain
+    # notice, then firmer wording at 14, 7, and 1 days out.
+    if past_deadline:
+        reminder_level = "past"
+    elif days_until is not None and days_until <= 1:
+        reminder_level = "1"
+    elif days_until is not None and days_until <= 7:
+        reminder_level = "7"
+    elif days_until is not None and days_until <= 14:
+        reminder_level = "14"
+    else:
+        reminder_level = "notice"
     grandfathered = not required and not post_cutoff \
         and not accepted
     blocked = (required or post_cutoff
@@ -456,6 +482,9 @@ def beta_acceptance_state(db_path, user_id,
         "blocked": blocked,
         "version": BETA_TERMS_VERSION,
         "deadline": GRANDFATHER_DEADLINE,
+        "past_deadline": past_deadline,
+        "days_until_deadline": days_until,
+        "reminder_level": reminder_level,
         # Materiality: an older acceptance on record means
         # the terms changed since this account accepted.
         "previous_version": accepted_version,
@@ -497,7 +526,7 @@ def beta_acceptance_receipt(db_path, user_id, username=None):
         "terms_changed": bool(
             row[0] < BETA_TERMS_VERSION
             or (row[3] and row[3] != _terms_hash()
-                and row[3] != BETA_TERMS_LEGACY_HASH)),
+                and row[3] not in BETA_TERMS_LEGACY_HASHES)),
     }
 
 

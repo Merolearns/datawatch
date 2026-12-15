@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Pilot: existing accounts now get "
+            "escalating reminders two weeks, one "
+            "week, and one day before the "
+            "2027-01-15 beta terms acceptance "
+            "deadline, dismissible for the current "
+            "sign-in session only.",
             "Safety: oversize uploads are now "
             "proven refused before application "
             "processing on the "

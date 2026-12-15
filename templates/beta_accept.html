@@ -2,6 +2,13 @@
 {% block title %}Accept beta terms{% endblock %}
 {% block content %}
 <h1>Before your first dataset</h1>
+{% if state.grandfathered and state.past_deadline %}
+<p class="note" role="status">The {{ state.deadline }}
+acceptance deadline for existing accounts has passed, so
+acceptance is now required before creating or feeding a
+dataset. Your existing datasets and runs are unchanged, and
+viewing, exporting, or deleting them stays available.</p>
+{% endif %}
 <p>DataWatch is in a closed beta. Before creating a dataset,
 please read and accept the
 <a href="/beta-terms">beta terms (version {{ state.version }})</a>
