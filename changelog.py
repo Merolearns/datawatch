@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Safety: outbound work now stops at hard "
+            "caps instead of running up volume. Email "
+            "stops at a daily cap, alert webhooks cap "
+            "per dataset and across the app, manual "
+            "fetches cap per account, and repeated "
+            "provider failures pause sending for "
+            "fifteen minutes. The score trend chart "
+            "now links to its data table.",
             "Operator safety: password checks still "
             "running or hung now cap separately from "
             "failed checks, so a hung check makes the "

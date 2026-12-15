@@ -26,14 +26,29 @@ queues onto a bounded worker pool (like webhook delivery in monitor.py);
 DATAWATCH_MAIL_SYNC=1 delivers inline, which tests use. Queued mail is
 lost on restart. Failures are counted and logged by kind and status or
 error type only.
+
+Hidden-cost guard (track CF): a hard daily send cap stops mail before
+it can run up a provider bill. The default matches the Resend free
+tier daily allowance; DATAWATCH_MAIL_DAILY_CAP overrides it and 0
+stops all sending. Five consecutive provider failures open a circuit
+breaker for fifteen minutes so a broken key or provider outage is not
+retried by every alert. Alert mail gets at most half the daily cap so
+an alert storm cannot lock out verification and reset mail, and one
+recipient gets at most twenty sends a day. The daily counts persist
+in the app database when DATAWATCH_DB names it, so a restart cannot
+refill the budget; without it they are per process. The circuit
+breaker is per process, sound only with the single gunicorn worker
+production runs.
 """
 
+import datetime
 import json
 import logging
 import os
 import queue
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -42,12 +57,19 @@ logger = logging.getLogger(__name__)
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
 SEND_TIMEOUT_SECONDS = 10
+DEFAULT_DAILY_CAP = 100
+CIRCUIT_FAILURES = 5
+CIRCUIT_OPEN_SECONDS = 900
 
 _queue = queue.Queue(maxsize=100)
 _workers = []
 _workers_lock = threading.Lock()
-_counters = {"sent": 0, "failed": 0, "dropped": 0}
+_counters = {"sent": 0, "failed": 0, "dropped": 0, "capped": 0,
+             "circuit_open": 0}
 _counters_lock = threading.Lock()
+_guard_lock = threading.Lock()
+_guard = {"day": None, "pools": {}, "recipients": {},
+          "consecutive_failures": 0, "open_until": 0.0}
 
 _EMAIL_RE = re.compile(
     r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
@@ -129,6 +151,156 @@ def _count(name):
         return _counters[name]
 
 
+def daily_cap():
+    """Hard daily send cap. Invalid values fall back to the free-tier
+    default rather than to unlimited, so a typo cannot remove the
+    spend stop."""
+    raw = os.environ.get("DATAWATCH_MAIL_DAILY_CAP", "").strip()
+    if not raw:
+        return DEFAULT_DAILY_CAP
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_DAILY_CAP
+    return max(0, min(value, 100000))
+
+
+RECIPIENT_DAILY_CAP = 20
+
+
+def _pools(kind):
+    """(pool, pool cap) pairs one send counts against.
+
+    Alert mail gets at most half the daily cap so an alert storm
+    cannot lock out verification and reset mail. Every send also
+    counts against the total cap.
+    """
+    cap = daily_cap()
+    pools = [("total", cap)]
+    if kind == "alert" and cap:
+        pools.append(("alert", max(1, cap // 2)))
+    return pools
+
+
+def _persistent_reserve(pools, today):
+    """Reserve in SQLite when DATAWATCH_DB names the app database,
+    so a restart or deploy cannot refill the daily budget. Returns
+    True when reserved, False when capped, None when no database
+    is configured or it cannot be used (caller falls back to the
+    in-process counter, which still stops volume between
+    restarts)."""
+    db_path = os.environ.get("DATAWATCH_DB", "").strip()
+    if not db_path:
+        return None
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect(db_path, timeout=5)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS mail_send_guard ("
+                "day TEXT NOT NULL, pool TEXT NOT NULL, "
+                "attempts INTEGER NOT NULL, "
+                "PRIMARY KEY (day, pool))")
+            for pool, cap in pools:
+                row = conn.execute(
+                    "SELECT attempts FROM mail_send_guard "
+                    "WHERE day = ? AND pool = ?",
+                    (today.isoformat(), pool)).fetchone()
+                if row and row[0] >= cap:
+                    conn.rollback()
+                    return False
+            for pool, _cap in pools:
+                conn.execute(
+                    "INSERT INTO mail_send_guard (day, pool, attempts) "
+                    "VALUES (?, ?, 1) ON CONFLICT(day, pool) "
+                    "DO UPDATE SET attempts = attempts + 1",
+                    (today.isoformat(), pool))
+            conn.execute(
+                "DELETE FROM mail_send_guard WHERE day < ?",
+                ((today - datetime.timedelta(days=7)).isoformat(),))
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=mail_guard_persist_failed error_type=%s",
+            type(exc).__name__)
+        return None
+
+
+def _guard_blocked(kind="mail"):
+    """Reason sending is stopped right now, or None. Peek only: the
+    attempt is reserved in send_now, so queued mail counts when a
+    worker actually sends it."""
+    with _guard_lock:
+        if time.monotonic() < _guard["open_until"]:
+            return "circuit_open"
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        if _guard["day"] == today:
+            for pool, cap in _pools(kind):
+                if _guard["pools"].get(pool, 0) >= cap:
+                    return "capped"
+    return None
+
+
+def _reserve_send(to, kind):
+    """Atomically reserve one send against the daily caps."""
+    import hashlib
+
+    recipient = hashlib.sha256(
+        (to or "").strip().casefold().encode("utf-8")).hexdigest()[:16]
+    with _guard_lock:
+        if time.monotonic() < _guard["open_until"]:
+            return "circuit_open"
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        if _guard["day"] != today:
+            _guard["day"] = today
+            _guard["pools"] = {}
+            _guard["recipients"] = {}
+        if _guard["recipients"].get(recipient, 0) >= RECIPIENT_DAILY_CAP:
+            return "capped"
+        pools = _pools(kind)
+        persisted = _persistent_reserve(pools, today)
+        if persisted is False:
+            return "capped"
+        if persisted is None:
+            for pool, cap in pools:
+                if _guard["pools"].get(pool, 0) >= cap:
+                    return "capped"
+        for pool, _cap in pools:
+            _guard["pools"][pool] = _guard["pools"].get(pool, 0) + 1
+        _guard["recipients"][recipient] = (
+            _guard["recipients"].get(recipient, 0) + 1)
+        return None
+
+
+def _record_outcome(ok):
+    with _guard_lock:
+        if ok:
+            _guard["consecutive_failures"] = 0
+            _guard["open_until"] = 0.0
+            return
+        _guard["consecutive_failures"] += 1
+        if _guard["consecutive_failures"] >= CIRCUIT_FAILURES:
+            _guard["open_until"] = (
+                time.monotonic() + CIRCUIT_OPEN_SECONDS)
+            _guard["consecutive_failures"] = 0
+            logger.warning(
+                "event=mail_circuit_open seconds=%s",
+                CIRCUIT_OPEN_SECONDS,
+            )
+
+
+def _reset_send_guards():
+    """Test hook: clear cap and circuit state between cases."""
+    with _guard_lock:
+        _guard.update(day=None, pools={}, recipients={},
+                      consecutive_failures=0, open_until=0.0)
+
+
 def _recipient_domain(address):
     domain = (address or "").rpartition("@")[2].strip().lower()
     return domain if _EMAIL_RE.fullmatch("x@" + domain) else "invalid"
@@ -178,6 +350,12 @@ def send_now(to, subject, text, *, kind="mail"):
                 total,
             )
             return False
+        blocked = _reserve_send(to, kind)
+        if blocked:
+            total = _count(blocked)
+            logger.warning(
+                "event=mail_%s kind=%s total=%s", blocked, kind, total)
+            return False
         # Subjects can carry user text (dataset names); a newline must
         # never reach a mail header, even through a JSON API.
         subject = " ".join(subject.splitlines())[:200]
@@ -188,6 +366,7 @@ def send_now(to, subject, text, *, kind="mail"):
             timeout=SEND_TIMEOUT_SECONDS,
         )
         if 200 <= status < 300:
+            _record_outcome(True)
             _count("sent")
             logger.info(
                 "event=mail_sent kind=%s recipient_domain=%s status=%s",
@@ -196,6 +375,7 @@ def send_now(to, subject, text, *, kind="mail"):
                 status,
             )
             return True
+        _record_outcome(False)
         total = _count("failed")
         logger.warning(
             "event=mail_failed kind=%s status=%s failures_total=%s",
@@ -205,6 +385,7 @@ def send_now(to, subject, text, *, kind="mail"):
         )
         return False
     except Exception as exc:  # mail must never break a user action
+        _record_outcome(False)
         total = _count("failed")
         logger.warning(
             "event=mail_failed kind=%s error_type=%s failures_total=%s",
@@ -234,6 +415,14 @@ def dispatch(to, subject, text, *, kind="mail"):
     try:
         if os.environ.get("DATAWATCH_MAIL_SYNC") == "1":
             return send_now(to, subject, text, kind=kind)
+        if transport_name() == "resend":
+            blocked = _guard_blocked(kind)
+            if blocked:
+                total = _count(blocked)
+                logger.warning(
+                    "event=mail_%s kind=%s total=%s",
+                    blocked, kind, total)
+                return False
         with _workers_lock:
             while len(_workers) < 2:
                 worker = threading.Thread(target=_worker, daemon=True)

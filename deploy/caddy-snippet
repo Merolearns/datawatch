@@ -24,5 +24,13 @@
 # 5001 (the 5002 mapping is host-side only).
 
 datawatch.40.160.149.104.nip.io {
+	# Hidden-cost guard (track CF): cap request bodies at the edge.
+	# The app itself refuses bodies over 5 MB; 8 MB leaves room for
+	# multipart framing around a maximum-size upload. Standard Caddy
+	# has no rate-limit directive (that needs a plugin build), so
+	# per-address and per-path rate caps live in the app (edge.py).
+	request_body {
+		max_size 8MB
+	}
 	reverse_proxy datawatch:5001
 }

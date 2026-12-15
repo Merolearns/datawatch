@@ -4,6 +4,7 @@ The manual route and the scheduler both run checks through execute_run, so a
 re-check behaves exactly like a manual run.
 """
 
+import collections
 import datetime
 import ipaddress
 import logging
@@ -38,6 +39,89 @@ _fetch_lock = threading.Lock()
 _webhook_queue = queue.Queue(maxsize=100)
 _webhook_workers = []
 _webhook_lock = threading.Lock()
+
+# Hidden-cost guard (track CF): alert webhooks are outbound work a
+# runaway alert loop could multiply. Hard hourly caps stop dispatch
+# per dataset and across the app, and five consecutive failed
+# deliveries open a per-dataset circuit breaker for fifteen minutes
+# so a dead endpoint is not retried by every alert. State is per
+# process, sound only with the single gunicorn worker production
+# runs, and keyed by database path so test databases stay isolated.
+WEBHOOK_DATASET_HOURLY_CAP = 120
+WEBHOOK_GLOBAL_HOURLY_CAP = 600
+WEBHOOK_HOST_HOURLY_CAP = 120
+WEBHOOK_CIRCUIT_FAILURES = 5
+WEBHOOK_CIRCUIT_OPEN_SECONDS = 900
+_webhook_guard_lock = threading.Lock()
+_webhook_hits = {}
+_webhook_global_hits = {}
+_webhook_host_hits = {}
+_webhook_failures = {}
+_webhook_open_until = {}
+
+
+def _webhook_admit(db_path, dataset_id, url=None,
+                   bypass_circuit=False):
+    """Reserve one dispatch, or return the stop reason. Caps count
+    logical deliveries; each delivery makes at most two attempts
+    inside one five-second deadline."""
+    now = time.monotonic()
+    key = (str(db_path), dataset_id)
+    host = (urlsplit(url).hostname or "").lower() if url else ""
+    with _webhook_guard_lock:
+        if not bypass_circuit and now < _webhook_open_until.get(
+                key, 0.0):
+            return "circuit_open"
+        hits = _webhook_hits.setdefault(key, collections.deque())
+        global_hits = _webhook_global_hits.setdefault(
+            str(db_path), collections.deque())
+        host_hits = _webhook_host_hits.setdefault(
+            (str(db_path), host), collections.deque())
+        for deque_ in (hits, global_hits, host_hits):
+            while deque_ and deque_[0] <= now - 3600:
+                deque_.popleft()
+        if len(hits) >= WEBHOOK_DATASET_HOURLY_CAP:
+            return "dataset_capped"
+        if host and len(host_hits) >= WEBHOOK_HOST_HOURLY_CAP:
+            return "host_capped"
+        if len(global_hits) >= WEBHOOK_GLOBAL_HOURLY_CAP:
+            return "global_capped"
+        hits.append(now)
+        global_hits.append(now)
+        if host:
+            host_hits.append(now)
+        return None
+
+
+def _note_webhook_outcome(db_path, dataset_id, result):
+    if not isinstance(result, dict):
+        return
+    key = (str(db_path), dataset_id)
+    with _webhook_guard_lock:
+        if result.get("ok"):
+            _webhook_failures.pop(key, None)
+            _webhook_open_until.pop(key, None)
+            return
+        failures = _webhook_failures.get(key, 0) + 1
+        if failures >= WEBHOOK_CIRCUIT_FAILURES:
+            _webhook_open_until[key] = (
+                time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+            _webhook_failures.pop(key, None)
+            logger.warning(
+                "event=webhook_circuit_open dataset_id=%s seconds=%s",
+                dataset_id, WEBHOOK_CIRCUIT_OPEN_SECONDS)
+        else:
+            _webhook_failures[key] = failures
+
+
+def _reset_webhook_guards():
+    """Test hook: clear cap and circuit state between cases."""
+    with _webhook_guard_lock:
+        _webhook_hits.clear()
+        _webhook_global_hits.clear()
+        _webhook_host_hits.clear()
+        _webhook_failures.clear()
+        _webhook_open_until.clear()
 
 
 @contextmanager
@@ -697,6 +781,10 @@ def _deliver_webhook(url, payload):
     deadline = time.monotonic() + 5
     result = {"ok": False, "http_status": None, "error_type": None, "attempts": 0}
     for attempt in (1, 2):
+        if attempt == 2:
+            # Bounded backoff between the only two attempts, inside
+            # the same five-second delivery deadline.
+            time.sleep(0.25)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -744,6 +832,7 @@ def _webhook_worker():
         db_path, dataset_id, alert_id, url, payload = _webhook_queue.get()
         try:
             result = _deliver_webhook(url, payload)
+            _note_webhook_outcome(db_path, dataset_id, result)
             _record_delivery(db_path, dataset_id, alert_id, False, result)
         finally:
             _webhook_queue.task_done()
@@ -759,9 +848,19 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
         url = store.get_dataset_settings(db_path, dataset["id"])["webhook_url"]
         if not url:
             return None
+        blocked = _webhook_admit(db_path, dataset["id"], url)
+        if blocked:
+            logger.warning(
+                "event=webhook_%s dataset_id=%s", blocked, dataset["id"])
+            result = {"ok": False, "http_status": None,
+                      "error_type": blocked, "attempts": 0}
+            _record_delivery(
+                db_path, dataset["id"], alert["id"], False, result)
+            return result
         payload = webhook_payload(dataset, alert, run)
         if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
             result = _deliver_webhook(url, payload)
+            _note_webhook_outcome(db_path, dataset["id"], result)
             _record_delivery(db_path, dataset["id"], alert["id"], False, result)
             return result
         with _webhook_lock:
@@ -815,7 +914,19 @@ def send_test_webhook(db_path, dataset):
     url = store.get_dataset_settings(db_path, dataset["id"])["webhook_url"]
     if not url:
         return None
+    # A test send bypasses the circuit breaker so the owner can prove
+    # a fixed endpoint works again; it still counts against the
+    # hourly caps, updates the breaker, and the route caps test
+    # sends per dataset per hour.
+    blocked = _webhook_admit(
+        db_path, dataset["id"], url, bypass_circuit=True)
+    if blocked:
+        result = {"ok": False, "http_status": None,
+                  "error_type": blocked, "attempts": 0}
+        _record_delivery(db_path, dataset["id"], None, True, result)
+        return result
     result = _deliver_webhook(url, webhook_test_payload(dataset))
+    _note_webhook_outcome(db_path, dataset["id"], result)
     _record_delivery(db_path, dataset["id"], None, True, result)
     return result
 

@@ -541,6 +541,8 @@
 <h2>Score trend</h2>
 {% if trend_svg %}
 {{ trend_svg | safe }}
+<p class="muted">The same scores and dates are listed in the
+<a href="#run-history">run history table</a> below.</p>
 {% else %}
 <div class="empty-state">
   <p><strong>No runs yet.</strong></p>
@@ -548,9 +550,11 @@
 </div>
 {% endif %}
 
-<h2>Run history</h2>
+<h2 id="run-history">Run history</h2>
 {% if runs %}
 <table class="table">
+  <caption class="muted">Every run behind the score trend chart,
+  newest first, with its score, error count, and date.</caption>
   <thead>
     <tr>
       <th scope="col">File</th>
