@@ -9304,8 +9304,8 @@ def export_account(db_path, user_id, since=None, until=None,
             webhook_deliveries = [
                 dict(row)
                 for row in conn.execute(
-                    "SELECT alert_id, is_test, outcome, http_status,"
-                    " error_type, attempts, created_at"
+                    "SELECT alert_id, is_test, is_probe, outcome,"
+                    " http_status, error_type, attempts, created_at"
                     " FROM webhook_deliveries WHERE dataset_id = ?"
                     + w_clause
                     + " ORDER BY id DESC LIMIT ? OFFSET ?",
@@ -10255,6 +10255,12 @@ WEBHOOK_LOG_MAX_AGE_DAYS = 90
 # while the counting start is inside the shown window.
 WEBHOOK_COUNTER_RETENTION_DAYS = 90
 WEBHOOK_ATTEMPTED_FAILED = "attempted_failed"
+# Recovery test (half-open probe) outcomes (track CP):
+# counted beside attempted_failed, never instead of it,
+# so a failed probe is in both totals and the page
+# wording says so.
+WEBHOOK_PROBE_DELIVERED = "probe_delivered"
+WEBHOOK_PROBE_FAILED = "probe_failed"
 
 # Stop reasons recorded with zero attempts: the alert was
 # dropped before any network send, not attempted and failed.
@@ -10283,6 +10289,7 @@ def _init_webhook_log(conn):
             dataset_id INTEGER NOT NULL,
             alert_id INTEGER,
             is_test INTEGER NOT NULL DEFAULT 0,
+            is_probe INTEGER NOT NULL DEFAULT 0,
             outcome TEXT NOT NULL,
             http_status INTEGER,
             error_type TEXT,
@@ -10304,6 +10311,11 @@ def _init_webhook_log(conn):
         );
         """
     )
+    # Pre-probe-label table (track CP): existing rows
+    # were not marked, so they read as plain alerts.
+    _add_column_if_missing(
+        conn, "webhook_deliveries", "is_probe",
+        "INTEGER NOT NULL DEFAULT 0")
     conn.execute(
         "INSERT OR IGNORE INTO webhook_counter_meta"
         " (id, counting_since) VALUES (1, ?)",
@@ -10367,20 +10379,35 @@ def format_timestamp_in_timezone(iso_utc, name):
         "%Y-%m-%d %H:%M")
 
 
-def _counter_kind(is_test, outcome, error_type, attempts):
-    """Counter kind for one logged outcome, or None to not count."""
-    if is_test or outcome != "failed":
-        return None
+def _counter_kinds(is_test, outcome, error_type, attempts,
+                   is_probe=False):
+    """Counter kinds for one logged outcome (possibly none).
+
+    A failed recovery test counts as probe_failed and as
+    attempted_failed: it was sent and failed, and it was
+    the probe. Test sends never count.
+    """
+    if is_test:
+        return []
+    kinds = []
+    if is_probe and attempts and attempts > 0:
+        kinds.append(
+            WEBHOOK_PROBE_DELIVERED
+            if outcome == "delivered"
+            else WEBHOOK_PROBE_FAILED)
+    if outcome != "failed":
+        return kinds
     if attempts and attempts > 0:
-        return WEBHOOK_ATTEMPTED_FAILED
-    if error_type in WEBHOOK_DROP_REASONS:
-        return error_type
-    return None
+        kinds.append(WEBHOOK_ATTEMPTED_FAILED)
+    elif error_type in WEBHOOK_DROP_REASONS:
+        kinds.append(error_type)
+    return kinds
 
 
 def record_webhook_delivery(
     db_path, dataset_id, alert_id, is_test, outcome,
     http_status=None, error_type=None, attempts=0,
+    is_probe=False,
 ):
     """Append one delivery outcome and prune the log. Never raises into
     the alert path: callers treat logging as best-effort."""
@@ -10391,12 +10418,14 @@ def record_webhook_delivery(
     with _connect(db_path) as conn:
         conn.execute(
             "INSERT INTO webhook_deliveries (dataset_id, alert_id, is_test,"
-            " outcome, http_status, error_type, attempts, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " is_probe, outcome, http_status, error_type, attempts,"
+            " created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 dataset_id,
                 alert_id,
                 1 if is_test else 0,
+                1 if is_probe else 0,
                 outcome,
                 http_status,
                 error_type,
@@ -10418,8 +10447,9 @@ def record_webhook_delivery(
         # Exact counter, same transaction as the log row, so a
         # drop or attempted failure is counted even after its
         # log row is pruned past the newest 50 (track CK).
-        kind = _counter_kind(is_test, outcome, error_type, attempts)
-        if kind is not None:
+        for kind in _counter_kinds(
+                is_test, outcome, error_type, attempts,
+                is_probe=is_probe):
             conn.execute(
                 "INSERT INTO webhook_delivery_counters"
                 " (dataset_id, day, kind, count) VALUES (?, ?, ?, 1)"
@@ -10438,7 +10468,8 @@ def list_webhook_deliveries(db_path, dataset_id, limit=10):
     """Newest first delivery outcomes for the dataset page."""
     with _connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, alert_id, is_test, outcome, http_status, error_type,"
+            "SELECT id, alert_id, is_test, is_probe, outcome,"
+            " http_status, error_type,"
             " attempts, created_at FROM webhook_deliveries"
             " WHERE dataset_id = ? ORDER BY id DESC LIMIT ?",
             (dataset_id, limit),
@@ -10476,14 +10507,22 @@ def webhook_delivery_summary(db_path, dataset_id, days=7):
         ).fetchone()
     dropped = {}
     attempted_failed = 0
+    probe_delivered = 0
+    probe_failed = 0
     for row in rows:
         if row["kind"] == WEBHOOK_ATTEMPTED_FAILED:
             attempted_failed = row["n"]
+        elif row["kind"] == WEBHOOK_PROBE_DELIVERED:
+            probe_delivered = row["n"]
+        elif row["kind"] == WEBHOOK_PROBE_FAILED:
+            probe_failed = row["n"]
         elif row["kind"] in WEBHOOK_DROP_REASONS:
             dropped[row["kind"]] = row["n"]
     return {
         "dropped": dropped,
         "attempted_failed": attempted_failed,
+        "probe_delivered": probe_delivered,
+        "probe_failed": probe_failed,
         "window_start": window_start.isoformat(),
         "counting_since": meta["counting_since"] if meta else None,
     }

@@ -137,6 +137,8 @@ def _webhook_counts_view(dataset_id, owner):
     return {
         "webhook_dropped": summary["dropped"],
         "webhook_attempted_failed": summary["attempted_failed"],
+        "webhook_probe_delivered": summary["probe_delivered"],
+        "webhook_probe_failed": summary["probe_failed"],
         "webhook_window_start": summary["window_start"],
         # Only disclose while exact counting began inside the
         # shown window; after that the counts cover it fully.

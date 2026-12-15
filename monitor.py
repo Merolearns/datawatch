@@ -349,9 +349,11 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
         try:
             if pending:
                 conn.execute("BEGIN IMMEDIATE")
+                written = 0
                 for p_dataset, p_host, p_ts in pending:
                     if p_ts <= now - 3600:
                         continue
+                    written += 1
                     for scope, guard_key, _cap, _r in \
                             _hourly_scopes(
                                 p_dataset, p_host):
@@ -361,6 +363,27 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                             "(scope, guard_key, ts) "
                             "VALUES (?, ?, ?)",
                             (scope, guard_key, p_ts))
+                if written:
+                    # Last backfill note for the ops page
+                    # (track CP), same transaction so the
+                    # note never claims a backfill that
+                    # did not land. Count and time only.
+                    conn.execute(
+                        "CREATE TABLE IF NOT EXISTS "
+                        "webhook_backfill_meta ("
+                        "id INTEGER PRIMARY KEY "
+                        "CHECK (id = 1), "
+                        "admissions INTEGER NOT NULL, "
+                        "backfilled_at REAL NOT NULL)")
+                    conn.execute(
+                        "INSERT INTO webhook_backfill_meta "
+                        "(id, admissions, backfilled_at) "
+                        "VALUES (1, ?, ?) "
+                        "ON CONFLICT(id) DO UPDATE SET "
+                        "admissions = excluded.admissions, "
+                        "backfilled_at = "
+                        "excluded.backfilled_at",
+                        (written, now))
                 conn.commit()
                 # Backfill landed: drop exactly the rows
                 # written, keeping any appended while it
@@ -368,7 +391,7 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                 backfilled = True
                 logger.warning(
                     "event=webhook_hourly_backfill "
-                    "admissions=%s", len(pending))
+                    "admissions=%s", written)
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "DELETE FROM webhook_hourly_guard "
@@ -404,6 +427,37 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
             "event=webhook_hourly_persist_failed "
             "error_type=%s", type(exc).__name__)
         return False
+
+
+def last_webhook_backfill(db_path):
+    """(admissions, ISO UTC time) of the last hourly-cap
+    backfill, or None when none is recorded (track CP).
+    Persisted with the backfill itself, so the ops page
+    note survives a restart; count and time only."""
+    try:
+        conn = _hourly_guard_conn(db_path)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS "
+                "webhook_backfill_meta ("
+                "id INTEGER PRIMARY KEY CHECK (id = 1), "
+                "admissions INTEGER NOT NULL, "
+                "backfilled_at REAL NOT NULL)")
+            row = conn.execute(
+                "SELECT admissions, backfilled_at "
+                "FROM webhook_backfill_meta WHERE id = 1"
+            ).fetchone()
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    if not row:
+        return None
+    import datetime
+
+    return (row[0], datetime.datetime.fromtimestamp(
+        row[1], datetime.timezone.utc).isoformat())
 
 
 def _webhook_admit(db_path, dataset_id, url=None,
@@ -1595,8 +1649,15 @@ def _deliver_webhook(url, payload):
     return result
 
 
-def _record_delivery(db_path, dataset_id, alert_id, is_test, result):
-    """Best-effort delivery log write; never breaks the alert path."""
+def _record_delivery(db_path, dataset_id, alert_id, is_test,
+                     result, is_probe=False):
+    """Best-effort delivery log write; never breaks the alert path.
+
+    A half-open probe delivery is a real alert admitted
+    to prove the endpoint again; the log labels it a
+    recovery test so its outcome is not mistaken for a
+    normal alert (track CP).
+    """
     try:
         store.record_webhook_delivery(
             db_path,
@@ -1607,6 +1668,7 @@ def _record_delivery(db_path, dataset_id, alert_id, is_test, result):
             http_status=result["http_status"],
             error_type=result["error_type"],
             attempts=result["attempts"],
+            is_probe=is_probe,
         )
     except Exception as exc:
         logger.warning(
@@ -1624,7 +1686,9 @@ def _webhook_worker():
             _note_webhook_outcome(
                 db_path, dataset_id, result,
                 probe_claim=probe_claim)
-            _record_delivery(db_path, dataset_id, alert_id, False, result)
+            _record_delivery(
+                db_path, dataset_id, alert_id, False, result,
+                is_probe=probe_claim is not None)
         finally:
             _webhook_queue.task_done(item)
 
@@ -1655,7 +1719,9 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             _note_webhook_outcome(
                 db_path, dataset["id"], result,
                 probe_claim=probe_claim)
-            _record_delivery(db_path, dataset["id"], alert["id"], False, result)
+            _record_delivery(
+                db_path, dataset["id"], alert["id"], False,
+                result, is_probe=probe_claim is not None)
             return result
         with _webhook_lock:
             while len(_webhook_workers) < 2:

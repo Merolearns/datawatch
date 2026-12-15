@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Visibility: the recovery test delivery "
+            "sent first after a webhook pause is now "
+            "labeled in the delivery log and counted "
+            "separately, and email sending proves the "
+            "provider with one test send after a pause "
+            "instead of resuming all mail at once.",
             "Safety: when a webhook pause after "
             "repeated delivery failures ends, one "
             "test delivery proves the endpoint first; "
