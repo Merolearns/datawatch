@@ -251,24 +251,46 @@ def seed(db_path, password):
             " 'The second checker rejected my file.', ?)",
             (task_user, now))
         second_message_id = cur.lastrowid
-        for body in ("Older second parked reply version.",
-                     "Newest second parked reply version."):
+        # Track DD: older and newest park a minute
+        # apart, so their restore-button labels (minute
+        # precision) differ and the driver can assert
+        # the exact label of the button it presses.
+        # Versions parked within one minute in
+        # production share a label; there the preview
+        # text beside each button is what tells them
+        # apart, and DOM order picks the older first.
+        older_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=3)).isoformat()
+        newest_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=2)).isoformat()
+        for body, parked_at in (
+                ("Older second parked reply version.",
+                 older_at),
+                ("Newest second parked reply version.",
+                 newest_at)):
             conn.execute(
                 "INSERT INTO support_drafts"
                 " (operator_user_id, message_id, kind, body,"
                 " created_at) VALUES (?, ?, 'reply', ?, ?)",
-                (admin_id, second_message_id, body, now))
+                (admin_id, second_message_id, body,
+                 parked_at))
         # Track DB: parked note versions in the second
         # conversation too, so note restore there is
         # proven to land in its own note box, not only
         # reply restore (track CZ).
-        for body in ("Older second parked note version.",
-                     "Newest second parked note version."):
+        for body, parked_at in (
+                ("Older second parked note version.",
+                 older_at),
+                ("Newest second parked note version.",
+                 newest_at)):
             conn.execute(
                 "INSERT INTO support_drafts"
                 " (operator_user_id, message_id, kind, body,"
                 " created_at) VALUES (?, ?, 'note', ?, ?)",
-                (admin_id, second_message_id, body, now))
+                (admin_id, second_message_id, body,
+                 parked_at))
         cur = conn.execute(
             "INSERT INTO support_messages"
             " (user_id, subject, body, created_at)"
