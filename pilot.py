@@ -11,6 +11,7 @@ import hashlib
 import json
 import hmac
 import re
+import secrets
 import sqlite3
 
 from flask import (
@@ -1073,24 +1074,59 @@ def _source_fallback_stats(conn):
     ).fetchone()
     total, last = (0, "") if row is None else (
         row[0], (row[1] or "")[:16].replace("T", " "))
-    # Last reset context (track CH): a fresh count means
+    # Reset history (tracks CH/CM): a fresh count means
     # little without knowing when the baseline was
-    # cleared and what it held, so the audit entry is
-    # read back for display. Aggregate only, as ever.
-    reset = conn.execute(
-        "SELECT created_at, metadata_json FROM audit_log"
-        " WHERE event_type ="
-        " 'support_source_fallback_reset'"
-        " ORDER BY id DESC LIMIT 1").fetchone()
-    last_reset, last_reset_total = "", None
-    if reset is not None:
-        last_reset = (reset[0] or "")[:16].replace("T", " ")
+    # cleared and what it held, so recent audit entries
+    # are read back for display, newest first. The
+    # history shows even at a zero count, or a reset
+    # would erase its own context. Aggregate only: time,
+    # cleared count, and who reset it, never any text or
+    # submitted code (none is stored).
+    history = []
+    for created_at, metadata_json, username in conn.execute(
+            "SELECT a.created_at, a.metadata_json,"
+            " u.username FROM audit_log a"
+            " LEFT JOIN users u ON u.id = a.actor_user_id"
+            " WHERE a.event_type ="
+            " 'support_source_fallback_reset'"
+            " ORDER BY a.id DESC LIMIT 5"):
         try:
-            last_reset_total = json.loads(
-                reset[1] or "{}").get("previous_total")
+            previous_total = json.loads(
+                metadata_json or "{}").get("previous_total")
         except ValueError:
-            last_reset_total = None
-    return total, last, last_reset, last_reset_total
+            previous_total = None
+        if not isinstance(previous_total, int) or \
+                isinstance(previous_total, bool):
+            previous_total = None
+        history.append({
+            "at": (created_at or "")[:16].replace("T", " "),
+            "previous_total": previous_total,
+            "actor": username or "a former admin",
+        })
+    last_reset = history[0]["at"] if history else ""
+    last_reset_total = (
+        history[0]["previous_total"] if history else None)
+    return total, last, last_reset, last_reset_total, history
+
+
+def _carry_clear_salt():
+    """Per-session salt for cross-tab clear hashes (CM).
+
+    The storage signal carries only a hash of the
+    cleared text; unsalted, a short paste could be
+    guessed back from that hash by anyone who read it
+    inside its brief lifetime. The salt lives in the
+    signed session and is rendered only on the admin
+    support page, so every tab of this session hashes
+    alike while the signal alone reveals nothing
+    guessable. A new sign-in mints a fresh salt.
+    """
+    salt = session.get("carry_clear_salt")
+    if not isinstance(salt, str) or \
+            not re.fullmatch(r"[0-9a-f]{32}", salt):
+        salt = secrets.token_hex(16)
+        session["carry_clear_salt"] = salt
+    return salt
 
 
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
@@ -1514,7 +1550,8 @@ def admin_support():
             conn, session.get("user_id"))
         (source_fallback_total, source_fallback_last,
          source_fallback_reset_at,
-         source_fallback_reset_total) = \
+         source_fallback_reset_total,
+         source_fallback_history) = \
             _source_fallback_stats(conn)
         conn.commit()
     for note_list in notes.values():
@@ -1610,6 +1647,8 @@ def admin_support():
         source_fallback_reset_at=source_fallback_reset_at,
         source_fallback_reset_total=(
             source_fallback_reset_total),
+        source_fallback_history=source_fallback_history,
+        carry_clear_salt=_carry_clear_salt(),
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),

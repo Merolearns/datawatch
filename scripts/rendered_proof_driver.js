@@ -1901,9 +1901,13 @@ async function keyboardRecovery(sessionId) {
       "(async () => { const carry = document" +
       ".querySelector('[data-current-body=\"reply\"]');" +
       "const host = carry.closest('[data-conversation]');" +
+      "const salt = document.querySelector(" +
+      "'meta[name=\"carry-clear-salt\"]')" +
+      ".getAttribute('content');" +
       "const buf = await crypto.subtle.digest(" +
       "'SHA-256', new TextEncoder().encode(" +
-      "carry.value.trim())); const hash = Array.from(" +
+      "salt + '\\0' + carry.value.trim()));" +
+      "const hash = Array.from(" +
       "new Uint8Array(buf)).map((b) =>" +
       "('0' + b.toString(16)).slice(-2)).join('');" +
       "window.dispatchEvent(new StorageEvent('storage', {" +
@@ -1978,6 +1982,55 @@ async function keyboardRecovery(sessionId) {
       "reply carry values " +
         JSON.stringify(state.values) +
         " status " + JSON.stringify(state.status));
+
+    // Second-conversation isolation (track CM): the
+    // same salted hash addressed to a different
+    // conversation must clear nothing here, so a clear
+    // in one thread can never reach another thread
+    // holding identical text.
+    const isolationText = "Isolation paste " +
+      Date.now() + ".";
+    await focusReplyCarry(0);
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, isolationText);
+    await focusReplyCarry(1);
+    await pressCtrlA(sessionId);
+    await typeText(sessionId, isolationText);
+    await evaluate(sessionId,
+      "(async () => { const carry = document" +
+      ".querySelector('[data-current-body=\"reply\"]');" +
+      "const host = carry.closest('[data-conversation]');" +
+      "const salt = document.querySelector(" +
+      "'meta[name=\"carry-clear-salt\"]')" +
+      ".getAttribute('content');" +
+      "const buf = await crypto.subtle.digest(" +
+      "'SHA-256', new TextEncoder().encode(" +
+      "salt + '\\0' + carry.value.trim()));" +
+      "const hash = Array.from(" +
+      "new Uint8Array(buf)).map((b) =>" +
+      "('0' + b.toString(16)).slice(-2)).join('');" +
+      "window.dispatchEvent(new StorageEvent('storage', {" +
+      "key: 'datawatch-carry-clear'," +
+      "newValue: JSON.stringify({ conversation:" +
+      "String(Number(host.getAttribute(" +
+      "'data-conversation')) + 999999)," +
+      "kind: 'reply', hash: hash, nonce: 'proof-iso', " +
+      "at: Date.now() }) }));" +
+      "return true; })()");
+    await sleep(400);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      return {
+        values: Array.from(carries).map((c) => c.value),
+      };
+    })()`);
+    await step("admin-cross-tab-isolation",
+      state.values.length === 2 &&
+        state.values.every(
+          (v) => v === isolationText),
+      "reply carry values " +
+        JSON.stringify(state.values));
 
     // Two real tabs (track CH): the synthetic storage
     // event above proves the receiver, not the sender.

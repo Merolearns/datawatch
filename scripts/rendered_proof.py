@@ -797,6 +797,9 @@ RECOVERY_STEPS = [
     # the real storage event, distinct paste survives,
     # undo in the receiving tab restores only there.
     "admin-two-tab-clear", "admin-two-tab-undo",
+    # Track CM: a clear addressed to another
+    # conversation clears nothing here.
+    "admin-cross-tab-isolation",
 ]
 
 

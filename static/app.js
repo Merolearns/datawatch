@@ -87,11 +87,23 @@
   // Cross-tab clear (track CD): clearing a preserve
   // field in one tab clears identical text in other
   // tabs, so a stale tab cannot resurrect cleared text
-  // on submit. Only a hash of the cleared text crosses
-  // tabs, never the text itself, and the signal removes
-  // itself moments later. Different text is untouched,
-  // matching the identical-only rule within a page.
+  // on submit. Only a salted hash of the cleared text
+  // crosses tabs, never the text itself, and the signal
+  // removes itself moments later. Different text is
+  // untouched, matching the identical-only rule within
+  // a page. The per-session salt (track CM) is rendered
+  // only on the admin support page and never stored
+  // with the signal, so a short paste cannot be guessed
+  // back from the hash alone. Without a salt there is
+  // no sync and no plaintext fallback.
   var CARRY_CLEAR_KEY = "datawatch-carry-clear";
+  var carryClearSaltMeta = document.querySelector(
+    'meta[name="carry-clear-salt"]');
+  var carryClearSalt = carryClearSaltMeta
+    ? carryClearSaltMeta.getAttribute("content") : "";
+  if (!/^[0-9a-f]{32}$/.test(carryClearSalt || "")) {
+    carryClearSalt = "";
+  }
   // A signal left behind by a tab that closed before
   // its cleanup timer ran is stale: drop it on load.
   try {
@@ -100,12 +112,14 @@
     }
   } catch (err) { /* ignore */ }
   function carryTextHash(text) {
-    if (!window.crypto || !window.crypto.subtle) {
+    if (!carryClearSalt || !window.crypto ||
+        !window.crypto.subtle) {
       return Promise.resolve(null);
     }
     return window.crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode(text.trim())
+      new TextEncoder().encode(
+        carryClearSalt + "\0" + text.trim())
     ).then(function (buf) {
       return Array.prototype.map.call(
         new Uint8Array(buf), function (b) {

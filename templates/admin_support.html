@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Support messages{% endblock %}
+{% block meta_description %}<meta name="carry-clear-salt" content="{{ carry_clear_salt }}">{% endblock %}
 {% block content %}
 <h1>Support messages</h1>
 {% if not messages %}<p>No support messages yet.</p>{% endif %}
@@ -69,6 +70,15 @@ stands out.</p>
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <p><button type="submit" class="btn">Reset fallback counter</button></p>
 </form>{% endif %}
+{% if source_fallback_history %}<div class="muted">
+<p>{% if not source_fallback_total %}Draft source fallback
+counter is at zero, so no reset is needed. {% endif %}Latest
+fallback counter resets (up to five, newest first; each
+count is what that reset cleared, not the current count):</p>
+<ul>
+{% for reset in source_fallback_history %}<li>{{ reset.at }} UTC by {{ reset.actor }}{% if reset.previous_total is not none %}, clearing a count of {{ reset.previous_total }}{% endif %}</li>
+{% endfor %}</ul>
+</div>{% endif %}
 {% macro draft_expand(d) %}{% if d.preview_truncated %}
   <details>
     <summary>Show full text ({{ d.body|length }} characters)</summary>
