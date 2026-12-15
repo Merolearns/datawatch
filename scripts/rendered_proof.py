@@ -30,7 +30,13 @@ restore, a different user on the same browser not being
 offered the draft, the 48-hour draft boundary on both
 sides, stale-CSRF form recovery, and the login lockout
 message with its recovery paths; reverse traversal also
-covers login and dataset. A second
+covers login and dataset. Track DT seeds an unaccepted
+account and walks the beta-accept gate keyboard-only:
+sign-in lands on the gate, a partial acceptance shows the
+error state with its own traversal bound, ticking both
+boxes lands on the dashboard; beta-accept and
+pilot-data-terms join the page inventory with tab bounds
+and accessibility-tree label checks. A second
 step renders the run and share pages through WeasyPrint (when its
 venv is present) and asserts the print identity block, margin-box
 furniture, and share expiry survive into extracted PDF text.
@@ -101,7 +107,8 @@ BLIND_SPOT_ALLOWLIST = [
 
 # Accessibility-tree pages (track AW): primary controls must
 # carry a role and a non-empty, page-unique accessible name.
-AX_PAGES = ["landing", "builder", "dataset", "run", "share"]
+AX_PAGES = ["landing", "builder", "dataset", "run", "share",
+            "beta-accept", "pilot-data-terms"]
 # Duplicate-name allowlist: exact page + role + name + count
 # with a reason a reviewer can judge, so an allowlisted
 # duplicate cannot silently proliferate. Empty is healthy.
@@ -119,6 +126,7 @@ TAB_STOP_BOUNDS = {
     "dashboard": 32, "builder": 160, "dataset": 58,
     "run": 22, "digest": 18, "not-found": 16, "login": 24,
     "expired-share": 4, "empty-dashboard": 27,
+    "beta-accept": 26, "pilot-data-terms": 16,
 }
 # Pages where Shift+Tab reverse traversal is asserted.
 REVERSE_PAGES = ["builder", "run", "login", "dataset"]
@@ -128,6 +136,8 @@ REVERSE_PAGES = ["builder", "run", "login", "dataset"]
 CRISIS_BOUNDS = {
     "expired-form": (15, 24), "lockout": (16, 25),
     "draft-banner": (100, 128),
+    # Track DT: partial beta acceptance error state.
+    "beta-partial-error": (17, 23),
 }
 # Recovery controls that must stay keyboard-reachable in each
 # crisis state; a bound alone rewards removing them.
@@ -135,6 +145,8 @@ CRISIS_REQUIRED = {
     "expired-form": ["Return to your datasets"],
     "lockout": ["Forgot your password?"],
     "draft-banner": ["Restore draft", "Discard draft"],
+    "beta-partial-error": ["Accept and continue",
+                           "beta terms (version"],
 }
 
 CONTRACT = {
@@ -232,6 +244,17 @@ def seed(db_path, password):
     pilot._connect(db_path).close()
     admin_id = store.create_user(
         db_path, "proof-admin", auth.hash_password(password))
+    # Unaccepted fixture (track DT): marked acceptance-
+    # required and deliberately never accepted in the
+    # seed, so sign-in lands on the beta-accept gate and
+    # the recovery script walks it keyboard-only. The
+    # walk accepts at the end, which is fine: the seed
+    # database is throwaway per run.
+    unaccepted_id = store.create_user(
+        db_path, "proof-unaccepted",
+        auth.hash_password(password))
+    pilot.mark_beta_acceptance_required(
+        db_path, unaccepted_id, "proof-unaccepted")
     # Beta acceptance gate (track DP): proof accounts accept
     # so the keyboard task can save its dataset.
     for proof_id, proof_name in (
@@ -435,6 +458,16 @@ def page_inventory(dataset_id, run_id, token, expired_token="x"):
          "viewports": STATE_VIEWPORTS},
         {"name": "empty-dashboard", "path": "/", "auth2": True,
          "viewports": STATE_VIEWPORTS},
+        # Track DT: the acceptance gate and the pilot
+        # data terms it links to. Beta-accept renders
+        # for the accepted audit account too; the
+        # unaccepted walk itself is in the recovery
+        # script. Pilot terms are public.
+        {"name": "beta-accept", "path": "/beta-accept",
+         "auth": True, "viewports": STATE_VIEWPORTS},
+        {"name": "pilot-data-terms",
+         "path": "/pilot-data-terms",
+         "viewports": STATE_VIEWPORTS},
     ]
 
 
@@ -562,6 +595,8 @@ def classify(result):
         "not-found": "Error 404",
         "expired-share": "This report is not available",
         "empty-dashboard": "Try the sample bookkeeping file",
+        "beta-accept": "Before your first dataset",
+        "pilot-data-terms": "synthetic or anonymized files only",
     }.get(result["page"])
     if identity and identity not in audit.get("bodyText", ""):
         defects.append(
@@ -910,6 +945,10 @@ RECOVERY_STEPS = [
     # conversation, then tab bound on expanded DOM.
     "admin-second-note-restore",
     "admin-post-restore-tab-stops",
+    # Track DT: unaccepted account walks the gate.
+    "beta-accept-lands", "beta-partial-error",
+    "beta-error-traversal", "beta-accept-both",
+    "beta-accept-dashboard",
 ]
 
 
@@ -1147,6 +1186,7 @@ def run_browser(browser, base, pages, out_dir, password):
             "taskUsername": "proof-task",
             "lockoutUsername": "proof-lockout",
             "adminUsername": "proof-admin",
+            "unacceptedUsername": "proof-unaccepted",
             "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
             "recoveryDatasetId": RECOVERY[0],
             "recoveryRunId": RECOVERY[1],
@@ -1265,8 +1305,9 @@ def write_report(path, browser_name, results, defects, weasy,
         "- Pages: landing, login, checker, share (logged out), dashboard,",
         "  builder, dataset, run, digest (logged in) at desktop",
         "  1280px, phone 375px, small 320px, landscape 812x375,",
-        "  and 200% zoom (640 CSS px); 404, expired share, and",
-        "  empty dashboard states at desktop and 320px.",
+        "  and 200% zoom (640 CSS px); 404, expired share,",
+        "  empty dashboard, beta-accept, and pilot-data-terms",
+        "  states at desktop and 320px.",
         "- Horizontal overflow: document scroll width and every",
         "  element extending past the viewport outside a scrollable",
         "  ancestor.",
@@ -1309,8 +1350,9 @@ def write_report(path, browser_name, results, defects, weasy,
         "- Print media: navigation hidden, identity block visible on",
         "  run and share; Chromium print-to-PDF produced for both.",
         "- Accessibility tree: primary controls on landing,",
-        "  builder, dataset, run, and share announce a role and",
-        "  a page-unique name in Chromium's tree.",
+        "  builder, dataset, run, share, beta-accept, and",
+        "  pilot-data-terms announce a role and a page-unique",
+        "  name in Chromium's tree.",
         "- Shift+Tab reverse traversal on builder, run, login,",
         "  and dataset must walk the forward stops in exact",
         "  reverse, and every",
@@ -1322,7 +1364,10 @@ def write_report(path, browser_name, results, defects, weasy,
         "- Crisis states (track BD): expired-form, lockout, and",
         "  draft-banner states walk forward and Shift+Tab",
         "  backwards in exact reverse within recorded tab-stop",
-        "  bounds.",
+        "  bounds. Track DT adds the partial beta acceptance",
+        "  error state, and the unaccepted-account walk: sign-in",
+        "  lands on the gate, one box ticked shows the error,",
+        "  both boxes ticked lands on the dashboard.",
         "- True expiry and lockout (track BC): password changed",
         "  in a second session invalidates this browser session",
         "  server-side (cookie intact) and the draft restores",
@@ -1345,9 +1390,8 @@ def write_report(path, browser_name, results, defects, weasy,
         "",
         "## Results",
         "",
-        f"{len(results)} page-viewport combinations run: nine",
-        "pages at all five viewports plus three error/empty",
-        "states at desktop and 320px. Zero defects below means",
+        f"{len(results)} page-viewport combinations run.",
+        "Zero defects below means",
         "zero defects found by these checks in the combinations",
         "run, not a claim that the pages are defect-free.",
         "",
