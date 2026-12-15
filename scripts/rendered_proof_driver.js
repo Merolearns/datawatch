@@ -2842,6 +2842,22 @@ async function keyboardRecovery(sessionId) {
             '[data-restore-live]') : null;
           return el ? el.textContent.trim() : "";
         })(),
+        // Track DO: announcement lands after focus
+        // settles, measured by the timestamps app.js
+        // stamps on the box and the live region.
+        restoreOrder: (() => {
+          const box = second ? second.querySelector(
+            '[data-restore-focused-at]') : null;
+          const live = second ? second.querySelector(
+            '[data-restore-announced-at]') : null;
+          if (!box || !live) { return "missing"; }
+          const focused = parseFloat(box.getAttribute(
+            "data-restore-focused-at"));
+          const announced = parseFloat(live.getAttribute(
+            "data-restore-announced-at"));
+          return announced > focused
+            ? "focus-first" : "announce-first";
+        })(),
       };
     })()`);
     const secondReplyLabelOk =
@@ -2909,10 +2925,12 @@ async function keyboardRecovery(sessionId) {
             "Newest second parked reply version."))
           .length === 1 &&
         state.restoreFocused &&
+        state.restoreOrder === "focus-first" &&
         /^Reply version #\d+ restored into this box: Older second parked reply version\.$/
           .test(state.restoreAnnouncement),
       "restore-hit " + secondRestoreHit +
         " restore-focused " + state.restoreFocused +
+        " restore-order " + state.restoreOrder +
         " announcement " +
         JSON.stringify(state.restoreAnnouncement) +
         " in-section " + secondRestoreInSection +
@@ -3098,6 +3116,19 @@ async function keyboardRecovery(sessionId) {
             : null;
           return el ? el.textContent.trim() : "";
         })(),
+        restoreOrder: (() => {
+          const box = second ? second.querySelector(
+            '[data-restore-focused-at]') : null;
+          const live = second ? second.querySelector(
+            '[data-restore-announced-at]') : null;
+          if (!box || !live) { return "missing"; }
+          const focused = parseFloat(box.getAttribute(
+            "data-restore-focused-at"));
+          const announced = parseFloat(live.getAttribute(
+            "data-restore-announced-at"));
+          return announced > focused
+            ? "focus-first" : "announce-first";
+        })(),
       };
     })()`);
     const secondNoteLabelOk =
@@ -3164,10 +3195,12 @@ async function keyboardRecovery(sessionId) {
             "Newest second parked note version."))
           .length === 1 &&
         state.restoreFocused &&
+        state.restoreOrder === "focus-first" &&
         /^Note version #\d+ restored into this box: Older second parked note version\.$/
           .test(state.restoreAnnouncement),
       "restore-hit " + secondNoteRestoreHit +
         " restore-focused " + state.restoreFocused +
+        " restore-order " + state.restoreOrder +
         " announcement " +
         JSON.stringify(state.restoreAnnouncement) +
         " in-section " + secondNoteRestoreInSection +

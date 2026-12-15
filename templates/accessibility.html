@@ -50,6 +50,12 @@ what we have not, in plain terms.</p>
 
 <h2>Known limits</h2>
 <ul>
+  <li>Restoring a parked support draft moves keyboard focus to
+  the restored box and then announces the restored version in a
+  live region after focus settles. Browsing with a screen-reader
+  virtual cursor cannot be detected by the page, so that
+  announcement can still arrive out of context; the same status
+  stays visible beside the box to read at your own pace.</li>
   <li>We have not yet completed a screen-reader pass (such as NVDA,
   JAWS, or VoiceOver) or a real-phone pass. The checks above run in
   an emulated browser. Semantic HTML, labels, and heading order are

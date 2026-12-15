@@ -47,11 +47,19 @@
       var applyRestore = function (deferred) {
         if (restoreApplied) { return; }
         restoreApplied = true;
+        var restoreFocused = false;
         if (restoreBox && !restoreInteracted &&
             Date.now() - restoreLoadedAt <= 120000 &&
             (!document.activeElement ||
              document.activeElement === document.body)) {
           restoreBox.focus();
+          restoreFocused =
+            document.activeElement === restoreBox;
+          if (restoreFocused && window.performance) {
+            restoreBox.setAttribute(
+              "data-restore-focused-at",
+              String(window.performance.now()));
+          }
           try {
             var end = restoreBox.value.length;
             restoreBox.setSelectionRange(end, end);
@@ -65,9 +73,27 @@
           var source = document.getElementById(sourceId);
           var text = source ?
             source.textContent.trim() : "";
-          window.setTimeout(function () {
-            restoreLive.textContent = text;
-          }, 100);
+          // Track DO: announce only after focus has
+          // settled (two animation frames, then a short
+          // delay), so the live-region change is not
+          // coalesced with the focus move and lost.
+          var announce = function () {
+            window.setTimeout(function () {
+              restoreLive.textContent = text;
+              if (window.performance) {
+                restoreLive.setAttribute(
+                  "data-restore-announced-at",
+                  String(window.performance.now()));
+              }
+            }, 100);
+          };
+          if (window.requestAnimationFrame) {
+            window.requestAnimationFrame(function () {
+              window.requestAnimationFrame(announce);
+            });
+          } else {
+            announce();
+          }
         }
       };
       if (restoreBox || restoreLive) {
