@@ -130,7 +130,7 @@ def test_dismiss_never_hides_blocked(app_client):
         follow_redirects=True)
     client.post("/beta-reminder-dismiss")
     with client.session_transaction() as sess:
-        assert "beta_reminder_dismissed_level" not in sess
+        assert "beta_reminder_dismissed" not in sess
     resp = client.get("/")
     assert "accept the beta terms" in \
         resp.get_data(as_text=True)
