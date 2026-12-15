@@ -54,3 +54,30 @@ is part of enabling the job.
 
 Until step 1 is approved, backups exist on this host only and
 the ops page warning is the honest state.
+
+## Operator details
+
+- Cron runs as the operator user who owns `/srv/datawatch/`,
+  in UTC, with an absolute script path (no PATH assumptions).
+  Wrap the cron command in `flock -n /srv/datawatch/backup.lock`
+  so a manual run and the nightly run never overlap.
+- The status JSON must be writable by the backup user and
+  readable by the app; keep the directory owned by the operator
+  user and the file mode 644 (times and results only).
+- Manual-run success means: exit 0, a non-zero snapshot in
+  `/srv/datawatch/backups/`, the encrypted copy present at the
+  destination, and the ops page last-run time updated with
+  result ok and no backup warning. The ops page also warns
+  when the last run is over 36 hours old, so a dead cron does
+  not look healthy.
+- Retention: the newest 14 local snapshots are kept; rotation
+  runs only after the off-host step succeeds. Destination
+  retention follows the destination versioning or lifecycle
+  rule chosen at enable time.
+- Webhook URL and destination credentials live only in
+  `backup.env` (mode 600); never paste them into the ops page,
+  tickets, or logs. The alert webhook must be HTTPS.
+- Restore drills restore into an isolated scratch database,
+  verify integrity and a sample read, and never restore over
+  production; record the drill date and result with the
+  closeout evidence.
