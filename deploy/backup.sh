@@ -70,7 +70,7 @@ PYEOF
 
 alert_failure() {
   if [ -n "${DATAWATCH_BACKUP_ALERT_WEBHOOK_URL:-}" ]; then
-    curl -fsS --max-time 15 -X POST \
+    curl -fsS --proto '=https' --max-redirs 0 --connect-timeout 5 --max-time 15 -X POST \
       -H 'Content-Type: application/json' \
       --data "{\"job\":\"datawatch-backup\",\"result\":\"failed\",\"stage\":\"$STAGE\",\"at\":\"$(date -u +%FT%TZ)\"}" \
       "$DATAWATCH_BACKUP_ALERT_WEBHOOK_URL" >/dev/null 2>&1 || \
@@ -80,11 +80,13 @@ alert_failure() {
 
 on_exit() {
   code=$?
+  trap - EXIT
   if [ "$code" -ne 0 ]; then
     log "ERROR: backup failed at stage $STAGE (exit $code)"
     write_status failed
     alert_failure
   fi
+  exit "$code"
 }
 trap on_exit EXIT
 
@@ -117,14 +119,16 @@ docker exec datawatch rm -f /tmp/dw-backup.db
 # verifies integrity and foreign keys before rotation or off-host copy.
 STAGE="finalize"
 python3 "$BACKUP_PY" finalize --snapshot "$SNAPSHOT"
-STAGE="rotate"
-python3 "$BACKUP_PY" rotate --dir "$BACKUP_DIR" --keep "$KEEP"
 log "backup ok: $SNAPSHOT"
 
 # Off-host copy last: a hook failure must not lose the local snapshot,
 # but it must fail the run so the gap is visible in the log.
 STAGE="offhost"
 python3 "$BACKUP_PY" offhost --snapshot "$SNAPSHOT"
+# Rotate only after the off-host step succeeds, so a failed
+# push never prunes the previous verified local backups.
+STAGE="rotate"
+python3 "$BACKUP_PY" rotate --dir "$BACKUP_DIR" --keep "$KEEP"
 STAGE="done"
 write_status ok
 log "backup job ok"

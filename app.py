@@ -1825,6 +1825,13 @@ def _measurement_hooks(app):
                    ("ok", "failed") else "not recorded")
                 + ".")
             lines.append(run_line)
+            run_age = _backup_age_hours(last_run)
+            if run_age is not None and run_age > 36:
+                lines.append(
+                    "Warning: the last backup job run "
+                    "is over 36 hours old. The nightly "
+                    "job may have stopped; check cron "
+                    "and the backup log.")
             if last_result == "failed":
                 stage = backup_status.get(
                     "last_error_stage", "")

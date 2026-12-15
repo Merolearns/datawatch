@@ -23,6 +23,9 @@ def test_backup_script_status_and_alert_hook():
     assert "write_status ok" in text
     assert "DATAWATCH_BACKUP_ALERT_WEBHOOK_URL" in text
     assert "last_error_stage" in text
+    assert 'exit "$code"' in text
+    assert "--proto '=https'" in text
+    assert text.index("offhost --snapshot") < text.index("rotate --dir")
     # Alert payload carries no passphrase or snapshot path.
     alert = text.split("alert_failure()")[1].split("}")[0]
     assert "PASSPHRASE" not in alert
@@ -76,3 +79,5 @@ def test_ops_backup_job_run_state(tmp_path, monkeypatch):
     body = client.get("/admin/ops").get_data(as_text=True)
     assert "result ok" in body
     assert "at stage" not in body
+    assert "last backup job run" in body
+    assert "over 36 hours old" in body
