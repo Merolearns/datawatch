@@ -675,6 +675,22 @@ def _reserve_send(to, kind):
 
     recipient = hashlib.sha256(
         (to or "").strip().casefold().encode("utf-8")).hexdigest()[:16]
+    # Cap peek before claiming the probe (track CP
+    # review): a send already over the daily cap must
+    # not claim and hand back the probe on every
+    # attempt. The reserve below stays authoritative.
+    with _guard_lock:
+        today_peek = datetime.datetime.now(
+            datetime.timezone.utc).date()
+        if _guard["day"] == today_peek:
+            if _guard["recipients"].get(
+                    recipient, 0) >= RECIPIENT_DAILY_CAP:
+                return ("capped", None)
+            for pool, cap in _pools(kind):
+                if _guard["pools"].get(pool, 0) >= cap:
+                    return ("capped", None)
+        elif any(cap <= 0 for _pool, cap in _pools(kind)):
+            return ("capped", None)
     blocked, probe_claim = _circuit_admit()
     if blocked:
         return (blocked, None)
@@ -1058,12 +1074,14 @@ def send_now(to, subject, text, *, kind="mail"):
                 status,
             )
             return True
-        # 429 and 5xx are provider trouble and count toward
-        # the breaker; other 4xx are permanent request or
+        # 401/403 (key or account), 429, and 5xx are
+        # provider trouble and count toward the
+        # breaker; other 4xx are permanent request or
         # recipient errors and must not pause all mail.
         _record_outcome(
             False,
-            count_failure=status == 429 or status >= 500,
+            count_failure=status in (401, 403, 429)
+            or status >= 500,
             probe_claim=probe_claim)
         total = _count("failed")
         logger.warning(

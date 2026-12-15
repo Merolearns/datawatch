@@ -293,3 +293,76 @@ def test_mail_stale_outcome_cannot_steal_probe(
     state = mailer.circuit_state()
     assert state["open"] is False
     assert state["failures"] == 1
+
+
+def test_queued_probe_expired_successor_drops(
+        client, db, monkeypatch):
+    dataset = _dataset(db)
+    _open_webhook_breaker(db, dataset, monkeypatch)
+    claim = monitor._claim_probe_persisted(db, dataset["id"])
+    assert claim is not None
+    # Claim expires in queue and a successor takes it:
+    # renewing the stale claim fails, so the worker
+    # drops instead of delivering a second probe.
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE webhook_circuit SET probe_until = ? "
+            "WHERE dataset_id = ?",
+            (time.time() - 1, dataset["id"]))
+    successor = monitor._claim_probe_persisted(
+        db, dataset["id"])
+    assert successor is not None
+    assert monitor._renew_probe_claim(
+        db, dataset["id"], ("db", claim)) is None
+    # Still-owned expired claim renews.
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE webhook_circuit SET probe_until = ? "
+            "WHERE dataset_id = ?",
+            (successor - 120, dataset["id"]))
+    renewed = monitor._renew_probe_claim(
+        db, dataset["id"], ("db", successor - 120))
+    assert renewed is not None
+    assert renewed[1] > time.time()
+
+
+def test_mail_auth_error_probe_reopens(
+        client, db, monkeypatch):
+    _mail_env(monkeypatch)
+    _open_mail_breaker(monkeypatch)
+    _expire_mail_pause(db)
+    # 401 is a provider/account failure, not a
+    # recipient error: the probe reopens the pause.
+    monkeypatch.setattr(
+        mailer, "_post_json", lambda *a, **k: 401)
+    assert mailer.send_now("x@y.example", "s", "t") is False
+    assert mailer.circuit_state()["open"] is True
+
+
+def test_backfill_expired_excluded_noted(
+        client, db, monkeypatch):
+    dataset = _dataset(db)
+    posts = []
+    monkeypatch.setattr(
+        netguard, "post_https_json",
+        lambda *a, **k: posts.append(1) or 200)
+    real_conn = monitor._hourly_guard_conn
+
+    def down(db_path):
+        raise sqlite3.OperationalError("down")
+
+    monkeypatch.setattr(monitor, "_hourly_guard_conn", down)
+    assert monitor.dispatch_webhook(
+        db, dataset, ALERT)["ok"] is True
+    # Age the pending admission past the hour and add a
+    # fresh one: backfill writes one, notes one expired.
+    pending = monitor._webhook_pending_backfill[db]
+    pending[0] = (pending[0][0], pending[0][1],
+                  time.time() - 7200)
+    pending.append((dataset["id"], "hooks.example.com",
+                    time.time()))
+    monkeypatch.setattr(monitor, "_hourly_guard_conn", real_conn)
+    assert monitor.dispatch_webhook(
+        db, dataset, ALERT)["ok"] is True
+    note = monitor.last_webhook_backfill(db)
+    assert note[0] == 1 and note[2] == 1

@@ -1482,6 +1482,13 @@ def _measurement_hooks(app):
                "include them, so a dataset already at "
                "its cap stays stopped until its hour "
                "passes."
+               + (f" {backfill[2]} older fallback "
+                  "admission"
+                  + ("" if backfill[2] == 1 else "s")
+                  + " had already aged out of the "
+                  "hour and were not written back."
+                  if len(backfill) > 2 and backfill[2]
+                  else "")
                if backfill else
                "none recorded. Admissions granted "
                "while the database is unreachable are "
