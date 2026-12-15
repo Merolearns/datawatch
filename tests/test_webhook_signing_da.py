@@ -192,7 +192,8 @@ def test_generate_shows_once_then_rotate_and_revoke(
         f"/datasets/{dataset['id']}").get_data(as_text=True)
     assert raw not in again
     client.post(
-        f"/datasets/{dataset['id']}/webhook-signing/revoke")
+        f"/datasets/{dataset['id']}/webhook-signing/revoke",
+        data={"password": "password123"})
     assert store.get_webhook_signing_secret(
         db, dataset["id"]) is None
 

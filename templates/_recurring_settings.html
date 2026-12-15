@@ -129,22 +129,47 @@
 {% if rv.webhook_signing_secret %}
 <p role="status"><strong>Copy your signing secret now.</strong> It is shown only once and cannot be shown again. Store it in your receiver's secret store, then verify each delivery as the <a href="/api-docs">API docs</a> describe.</p>
 <p><input type="text" id="new-webhook-signing-secret" value="{{ rv.webhook_signing_secret }}" readonly aria-label="New webhook signing secret"></p>
+{% if rv.webhook_overlap_unusable %}<p class="error" role="alert">No overlap started: the previous secret could not be read, so only this new secret signs. Update your receiver to it now.</p>{% endif %}
 {% endif %}
 <p class="muted small">
-  {% if rv.webhook_signing and rv.webhook_signing.usable %}Signing is on (secret fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>, last changed {{ rv.webhook_signing.updated_at[:10] }}). Each delivery, including test and recovery test deliveries, carries <code>X-DataWatch-Timestamp</code> and <code>X-DataWatch-Signature</code> headers so your receiver can prove the alert came from DataWatch and is not a replay. Rotating replaces the secret at once: the old secret stops verifying immediately, so update your receiver first or accept a brief gap.
-  {% elif rv.webhook_signing %}A signing secret exists (fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>) but cannot be read under the current server secret, so deliveries are paused rather than sent unsigned. Rotate to restore signing.
+  {% if rv.webhook_signing and rv.webhook_signing.usable %}Signing is on (secret fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>, last changed {{ rv.webhook_signing.updated_at[:10] }}). Each delivery, including test and recovery test deliveries, carries <code>X-DataWatch-Timestamp</code> and <code>X-DataWatch-Signature</code> headers so your receiver can prove the alert came from DataWatch and is not a replay.{% if rv.webhook_signing.overlap_active %} A rotation overlap is running: the previous secret (fingerprint <code>{{ rv.webhook_signing.previous_fingerprint }}</code>) also signs every delivery until {% if rv.webhook_overlap_local %}{{ rv.webhook_overlap_local }} {{ rv.owner_timezone }} ({{ rv.webhook_signing.overlap_until[:16]|replace('T', ' ') }} UTC){% else %}{{ rv.webhook_signing.overlap_until[:16]|replace('T', ' ') }} UTC{% endif %}, so a receiver holding either secret verifies. Switch your receiver to the new secret before then, or end the overlap early below once it is switched. Rotating again during the overlap drops the oldest secret at once and keeps only the newest two signing.{% else %} Rotating can keep the old secret signing beside the new one for an overlap window you choose, so your receiver can switch without a gap; with no overlap the old secret stops verifying at once.{% endif %}
+  {% elif rv.webhook_signing %}A signing secret exists (fingerprint <code>{{ rv.webhook_signing.fingerprint }}</code>) but cannot be read under the current server secret, so deliveries are paused rather than sent unsigned. Rotate to restore signing.{% if rv.webhook_signing.overlap_active %} Ending the overlap below also restores signing with the current secret alone when only the previous secret is unreadable.{% endif %}
   {% else %}Signing is off. Generate a secret and deliveries will carry <code>X-DataWatch-Timestamp</code> and <code>X-DataWatch-Signature</code> headers so your receiver can prove the alert came from DataWatch and is not a replay.{% endif %}
   The secret is shown once, stored encrypted on the server, and never included in exports or the delivery log.
 </p>
 <form method="post" action="/datasets/{{ dataset.id }}/webhook-signing">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if rv.webhook_signing %}
+  <p><label>Keep the old secret signing for
+    <select name="overlap_seconds">
+      <option value="0"{% if rv.webhook_overlap_choice == 0 %} selected{% endif %}>no overlap (previous secret stops immediately)</option>
+      <option value="3600"{% if rv.webhook_overlap_choice == 3600 %} selected{% endif %}>1 hour</option>
+      <option value="86400"{% if rv.webhook_overlap_choice == 86400 %} selected{% endif %}>24 hours</option>
+      <option value="604800"{% if rv.webhook_overlap_choice == 604800 %} selected{% endif %}>7 days</option>
+    </select></label>
+    <span class="muted">During the overlap each delivery carries both signatures, comma-separated, and a receiver holding either secret verifies. First update your receiver to accept comma-separated signatures from either secret: a receiver expecting a single signature will reject deliveries during the overlap. If this secret may have leaked, choose no overlap, because during an overlap the previous secret can still sign deliveries. If you lose the new secret after rotating, rotate again; rotating during an overlap drops the oldest secret at once.</span></p>
+  <p><label>Your account password
+    <input type="password" name="password" autocomplete="current-password" required></label>
+    <span class="muted">Rotating asks for your password so a borrowed session cannot break receiver trust. Too many wrong passwords lock signing changes, including revoke and ending an overlap, for up to 15 minutes.</span></p>
+  {% endif %}
   <p><button type="submit" class="btn">{{ "Rotate signing secret" if rv.webhook_signing else "Generate signing secret" }}</button></p>
 </form>
+{% if rv.webhook_signing and rv.webhook_signing.overlap_active %}
+<form method="post" action="/datasets/{{ dataset.id }}/webhook-signing/end-overlap">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p><label>Your account password
+    <input type="password" name="password" autocomplete="current-password" required></label>
+  <button type="submit" class="btn">End overlap now</button>
+  <span class="muted">The previous secret stops signing at once; only the current secret verifies after this.</span></p>
+</form>
+{% endif %}
 {% if rv.webhook_signing %}
 <form method="post" action="/datasets/{{ dataset.id }}/webhook-signing/revoke">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <p><button type="submit" class="btn">Revoke signing secret</button>
-  <span class="muted">Deliveries go unsigned again at once.</span></p>
+  <p><label>Your account password
+    <input type="password" name="password" autocomplete="current-password" required></label>
+  <button type="submit" class="btn">Revoke signing secret</button>
+  <span class="muted">Deliveries go unsigned again at once{% if rv.webhook_signing.overlap_active %}, and the overlap ends with it{% endif %}; a receiver expecting signatures may reject them. You can generate a new secret afterwards.</span></p>
 </form>
 {% endif %}
 {% if rv.webhook_test == "ok" %}

@@ -15,8 +15,13 @@ ENTRIES = [
             "signed. Generate a per-dataset signing "
             "secret and each delivery carries a "
             "timestamp and HMAC signature your "
-            "receiver can verify, with rotation and "
-            "revoke taking effect at once.",
+            "receiver can verify. Rotating asks for "
+            "your password and can keep the old "
+            "secret signing beside the new one for "
+            "an overlap window you choose, so your "
+            "receiver can switch without a gap; "
+            "revoking also asks for your password "
+            "and takes effect at once.",
             "Visibility: the ops page now shows the "
             "lifetime total of hourly-cap backfills "
             "beside the last ten events, so pruning "

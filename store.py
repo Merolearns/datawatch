@@ -1067,6 +1067,15 @@ def _ensure_sighting_tables(conn):
             "ALTER TABLE ops_reauth_failures "
             "ADD COLUMN reserved_since REAL NOT NULL "
             "DEFAULT 0")
+    # Track DC: step-up checks for webhook signing
+    # changes share this limiter machinery but not
+    # the ops pool, so signing failures cannot lock
+    # admin ops actions and the reverse.
+    if "pool" not in reauth_columns:
+        conn.execute(
+            "ALTER TABLE ops_reauth_failures "
+            "ADD COLUMN pool TEXT NOT NULL "
+            "DEFAULT 'ops'")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS "
         "ops_reauth_failures_ip_time "
@@ -1499,7 +1508,7 @@ def _purge_ops_reauth_rows(conn, stamp):
     stay as cycle history until they leave the window.
     Returns rows deleted plus expiries settled."""
     expired = conn.execute(
-        "SELECT rowid, user_id, failed_at "
+        "SELECT rowid, user_id, failed_at, pool "
         "FROM ops_reauth_failures "
         "WHERE reserved = 1 AND failed_at <= ? "
         "AND failed_at > ? "
@@ -1510,9 +1519,9 @@ def _purge_ops_reauth_rows(conn, stamp):
     for row in expired:
         prior = conn.execute(
             "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ? AND cycle = 1 "
-            "AND failed_at > ?",
-            (row[1],
+            "WHERE user_id = ? AND pool = ? "
+            "AND cycle = 1 AND failed_at > ?",
+            (row[1], row[3],
              stamp - OPS_REAUTH_WINDOW_SECONDS)
         ).fetchone()[0]
         expiry = row[2] + OPS_REAUTH_RESERVATION_LEASE_SECONDS
@@ -1542,7 +1551,8 @@ def _ops_reauth_moment(now):
     return moment.timestamp()
 
 
-def ops_reauth_locked(db_path, user_id, now=None):
+def ops_reauth_locked(db_path, user_id, now=None,
+                      pool="ops"):
     """True when this admin has five failed step-up
     checks inside fifteen minutes (track BX). Stored
     in the database, so the limit survives a restart;
@@ -1554,14 +1564,14 @@ def ops_reauth_locked(db_path, user_id, now=None):
         _purge_ops_reauth_rows(conn, stamp)
         row = conn.execute(
             "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ? AND admin_cleared = 0 "
-            "AND reserved = 0",
-            (user_id,)).fetchone()
+            "WHERE user_id = ? AND pool = ? "
+            "AND admin_cleared = 0 AND reserved = 0",
+            (user_id, pool)).fetchone()
     return bool(row and row[0] >= OPS_REAUTH_LIMIT)
 
 
 def ops_reauth_failures_in_window(db_path, user_id,
-                                   now=None):
+                                   now=None, pool="ops"):
     """Failed step-up checks inside the window, and
     when the oldest leaves it (track BX review: the
     operator sees attempts left and the unlock time
@@ -1573,10 +1583,10 @@ def ops_reauth_failures_in_window(db_path, user_id,
         _purge_ops_reauth_rows(conn, stamp)
         rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE user_id = ? AND admin_cleared = 0 "
-            "AND reserved = 0 "
+            "WHERE user_id = ? AND pool = ? "
+            "AND admin_cleared = 0 AND reserved = 0 "
             "ORDER BY failed_at",
-            (user_id,)).fetchall()
+            (user_id, pool)).fetchall()
     unlock = ""
     if rows:
         unlock = datetime.fromtimestamp(
@@ -1585,7 +1595,9 @@ def ops_reauth_failures_in_window(db_path, user_id,
     return len(rows), unlock
 
 
-def ops_reauth_spray_locked(db_path, ip_key, now=None):
+def ops_reauth_spray_locked(db_path, ip_key, now=None,
+                            pool="ops",
+                            global_cap=True):
     """Spray caps across admins (track BY): one client
     address failing against many admins, or failures
     from everywhere at once, lock step-up checks even
@@ -1600,18 +1612,20 @@ def ops_reauth_spray_locked(db_path, ip_key, now=None):
         _purge_ops_reauth_rows(conn, stamp)
         ip_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE ip_key = ? AND admin_only = 0 "
-            "AND reserved = 0 "
+            "WHERE ip_key = ? AND pool = ? "
+            "AND admin_only = 0 AND reserved = 0 "
             "ORDER BY failed_at",
-            (ip_key or "",)).fetchall() if ip_key else []
+            (ip_key or "", pool)).fetchall() if ip_key else []
         all_rows = conn.execute(
             "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE admin_only = 0 AND reserved = 0 "
-            "ORDER BY failed_at").fetchall()
-    for scope, rows, limit in (
-            ("ip", ip_rows, OPS_REAUTH_IP_LIMIT),
-            ("global", all_rows,
-             OPS_REAUTH_GLOBAL_LIMIT)):
+            "WHERE pool = ? AND admin_only = 0 "
+            "AND reserved = 0 "
+            "ORDER BY failed_at", (pool,)).fetchall()
+    caps = [("ip", ip_rows, OPS_REAUTH_IP_LIMIT)]
+    if global_cap:
+        caps.append(("global", all_rows,
+                     OPS_REAUTH_GLOBAL_LIMIT))
+    for scope, rows, limit in caps:
         if len(rows) >= limit:
             unlock = datetime.fromtimestamp(
                 rows[0][0] + OPS_REAUTH_WINDOW_SECONDS,
@@ -1622,7 +1636,8 @@ def ops_reauth_spray_locked(db_path, ip_key, now=None):
 
 def record_ops_reauth_failure(db_path, user_id,
                               now=None, ip_key="",
-                              reserve=False):
+                              reserve=False, pool="ops",
+                              global_cap=True):
     """Record one failed step-up check (track BX), or
     reserve an attempt slot before verification when
     reserve is set (tracks BY, CA). Reservations count
@@ -1651,9 +1666,9 @@ def record_ops_reauth_failure(db_path, user_id,
             "SUM(user_id = ? AND reserved = 1), "
             "SUM(ip_key = ? AND reserved = 1), "
             "SUM(reserved = 1) "
-            "FROM ops_reauth_failures",
+            "FROM ops_reauth_failures WHERE pool = ?",
             (user_id, ip_key or "",
-             user_id, ip_key or "")).fetchone()
+             user_id, ip_key or "", pool)).fetchone()
         (user_count, ip_count, total, user_inflight,
          ip_inflight, total_inflight) = (
             counts[0] or 0, counts[1] or 0,
@@ -1663,7 +1678,8 @@ def record_ops_reauth_failure(db_path, user_id,
             user_count < OPS_REAUTH_LIMIT
             and (not ip_key
                  or ip_count < OPS_REAUTH_IP_LIMIT)
-            and total < OPS_REAUTH_GLOBAL_LIMIT)
+            and (not global_cap
+                 or total < OPS_REAUTH_GLOBAL_LIMIT))
         inflight_ok = (
             user_inflight
             < OPS_REAUTH_INFLIGHT_ADMIN_LIMIT
@@ -1677,11 +1693,11 @@ def record_ops_reauth_failure(db_path, user_id,
             cursor = conn.execute(
                 "INSERT INTO ops_reauth_failures "
                 "(user_id, failed_at, ip_key, reserved, "
-                "reserved_since) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "reserved_since, pool) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (user_id, stamp, ip_key or "",
                  1 if reserve else 0,
-                 stamp if reserve else 0))
+                 stamp if reserve else 0, pool))
             return cursor.lastrowid
     return None
 
@@ -1734,7 +1750,7 @@ def release_ops_reauth_attempt(db_path, row_id):
 
 def confirm_ops_reauth_failure(db_path, row_id,
                                user_id=None, ip_key="",
-                               now=None):
+                               now=None, pool="ops"):
     """Convert a reserved attempt slot into a recorded
     failure after the password check fails (track CA):
     the row then counts for the full window instead of
@@ -1758,9 +1774,9 @@ def confirm_ops_reauth_failure(db_path, row_id,
                 and user_id is not None:
             conn.execute(
                 "INSERT INTO ops_reauth_failures "
-                "(user_id, failed_at, ip_key, reserved) "
-                "VALUES (?, ?, ?, 0)",
-                (user_id, stamp, ip_key or ""))
+                "(user_id, failed_at, ip_key, reserved, "
+                "pool) VALUES (?, ?, ?, 0, ?)",
+                (user_id, stamp, ip_key or "", pool))
 
 
 def purge_ops_reauth_failures(db_path, now=None):
@@ -1813,7 +1829,7 @@ def settle_interrupted_reservations(db_path, now=None,
         return cursor.rowcount
 
 
-def ops_reauth_inflight(db_path, now=None):
+def ops_reauth_inflight(db_path, now=None, pool="ops"):
     """Live in-flight password checks and the oldest
     one's age in seconds (track CE), for the ops
     page. Count and age only, never whose checks they
@@ -1829,7 +1845,8 @@ def ops_reauth_inflight(db_path, now=None):
             "MIN(CASE WHEN reserved_since > 0 "
             "THEN reserved_since ELSE failed_at END) "
             "FROM ops_reauth_failures "
-            "WHERE reserved = 1").fetchone()
+            "WHERE reserved = 1 AND pool = ?",
+            (pool,)).fetchone()
     count = row[0] or 0
     if not count or row[1] is None:
         return 0, None
@@ -1837,7 +1854,8 @@ def ops_reauth_inflight(db_path, now=None):
 
 
 def ops_reauth_inflight_scope(db_path, user_id,
-                              ip_key="", now=None):
+                              ip_key="", now=None,
+                              pool="ops"):
     """Which in-flight cap is full (track CE review):
     "admin", "ip", "global", or "" when none is, so
     the busy refusal can name the scope instead of
@@ -1852,8 +1870,8 @@ def ops_reauth_inflight_scope(db_path, user_id,
             "SUM(user_id = ? AND reserved = 1), "
             "SUM(ip_key = ? AND reserved = 1), "
             "SUM(reserved = 1) "
-            "FROM ops_reauth_failures",
-            (user_id, ip_key or "")).fetchone()
+            "FROM ops_reauth_failures WHERE pool = ?",
+            (user_id, ip_key or "", pool)).fetchone()
     if (counts[0] or 0) >= OPS_REAUTH_INFLIGHT_ADMIN_LIMIT:
         return "admin"
     if ip_key and (counts[1] or 0) >= \
@@ -1866,7 +1884,8 @@ def ops_reauth_inflight_scope(db_path, user_id,
 
 
 def reset_ops_reauth_failures(db_path, user_id,
-                              before_row_id=None):
+                              before_row_id=None,
+                              pool="ops"):
     """Clear this admin's step-up failures after a
     successful check (tracks BX, CA). Only the admin
     scope clears: the rows stay counted toward the
@@ -1888,34 +1907,48 @@ def reset_ops_reauth_failures(db_path, user_id,
         # it. Guesses confirmed alongside carry later
         # row ids and still count.
         bound = " AND rowid <= ?" if before_row_id else ""
-        params = ((user_id, before_row_id)
-                  if before_row_id else (user_id,))
+        params = ((user_id, pool, before_row_id)
+                  if before_row_id else (user_id, pool))
         conn.execute(
             "UPDATE ops_reauth_failures "
             "SET admin_cleared = 1, cycle = 0 "
-            "WHERE user_id = ? AND reserved = 0" + bound,
+            "WHERE user_id = ? AND pool = ? "
+            "AND reserved = 0" + bound,
             params)
         conn.execute(
             "DELETE FROM ops_reauth_failures "
-            "WHERE user_id = ? AND reserved = 2" + bound,
+            "WHERE user_id = ? AND pool = ? "
+            "AND reserved = 2" + bound,
             params)
 
 
 def audit_ops_reauth_failure(db_path, actor_user_id,
-                             action):
-    """Audit a failed step-up password check on an admin
-    ops action (track BV). Action name only, never the
-    password or any secret value."""
+                             action, pool="ops",
+                             dataset_id=None):
+    """Audit a failed step-up password check (track
+    BV; signing pool track DC). Action name only,
+    never the password or any secret value."""
     with _connect(db_path) as conn:
         _ensure_audit_table(conn)
-        _audit(
-            conn, "previous_secret_ops_reauth_failed",
-            "Admin ops step-up password check failed",
-            actor_user_id=actor_user_id, action=action)
+        if pool == "ops":
+            _audit(
+                conn,
+                "previous_secret_ops_reauth_failed",
+                "Admin ops step-up password check failed",
+                actor_user_id=actor_user_id, action=action)
+        else:
+            _audit(
+                conn, "webhook_signing_step_up_failed",
+                "Webhook signing step-up password "
+                "check failed",
+                actor_user_id=actor_user_id,
+                dataset_id=dataset_id, action=action)
 
 
 def audit_ops_reauth_spray_lock(db_path, actor_user_id,
-                                action, scope):
+                                action, scope,
+                                pool="ops",
+                                dataset_id=None):
     """Audit a spray-cap refusal (track BY). Scope and
     action names only, never the address or password."""
     with _connect(db_path) as conn:
@@ -1923,43 +1956,58 @@ def audit_ops_reauth_spray_lock(db_path, actor_user_id,
         # One audit per scope per window (track BY
         # review): locked refusals are cheap to trigger
         # and must not flood the audit log.
+        event = (
+            "previous_secret_ops_reauth_spray_locked"
+            if pool == "ops" else
+            "webhook_signing_step_up_spray_locked")
         recent = conn.execute(
-            "SELECT 1 FROM audit_log WHERE event_type = "
-            "'previous_secret_ops_reauth_spray_locked' "
+            "SELECT 1 FROM audit_log WHERE event_type = ? "
             "AND metadata_json LIKE ? "
             "AND created_at >= datetime('now', "
             "'-15 minutes') LIMIT 1",
-            ('%"scope": "' + scope + '"%',)).fetchone()
+            (event,
+             '%"scope": "' + scope + '"%')).fetchone()
         if recent:
             return
         _audit(
-            conn, "previous_secret_ops_reauth_spray_locked",
-            "Admin ops step-up locked by spray limit",
+            conn, event,
+            "Admin ops step-up locked by spray limit"
+            if pool == "ops" else
+            "Webhook signing step-up locked by "
+            "spray limit",
             actor_user_id=actor_user_id, action=action,
-            scope=scope)
+            dataset_id=dataset_id, scope=scope)
 
 
 def audit_ops_reauth_inflight_refusal(db_path,
                                       actor_user_id,
-                                      action):
+                                      action, pool="ops",
+                                      dataset_id=None):
     """Audit an in-flight saturation refusal (track
     CE). Action name only, never the address or
     password; one audit per window so cheap refusals
     cannot flood the log."""
     with _connect(db_path) as conn:
         _ensure_audit_table(conn)
+        event = (
+            "previous_secret_ops_reauth_inflight_refused"
+            if pool == "ops" else
+            "webhook_signing_step_up_inflight_refused")
         recent = conn.execute(
-            "SELECT 1 FROM audit_log WHERE event_type = "
-            "'previous_secret_ops_reauth_inflight_refused' "
+            "SELECT 1 FROM audit_log WHERE event_type = ? "
             "AND created_at >= datetime('now', "
-            "'-15 minutes') LIMIT 1").fetchone()
+            "'-15 minutes') LIMIT 1",
+            (event,)).fetchone()
         if recent:
             return
         _audit(
-            conn,
-            "previous_secret_ops_reauth_inflight_refused",
-            "Admin ops step-up refused, checks in flight",
-            actor_user_id=actor_user_id, action=action)
+            conn, event,
+            "Admin ops step-up refused, checks in flight"
+            if pool == "ops" else
+            "Webhook signing step-up refused, "
+            "checks in flight",
+            actor_user_id=actor_user_id, action=action,
+            dataset_id=dataset_id)
 
 
 def recent_overdue_previous_secrets(db_path, now=None,
@@ -8830,7 +8878,10 @@ def _init_recurring(conn):
             secret_enc TEXT NOT NULL,
             fingerprint TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            previous_secret_enc TEXT,
+            previous_fingerprint TEXT,
+            overlap_until TEXT
         );
 
         CREATE TABLE IF NOT EXISTS dataset_settings (
@@ -8850,6 +8901,13 @@ def _init_recurring(conn):
     _add_column_if_missing(
         conn, "dataset_settings", "expected_interval_days", "INTEGER"
     )
+    # Track DC: rotation overlap keeps the previous
+    # secret, encrypted the same way, until a stated
+    # expiry so receivers can switch without a gap.
+    for _col in ("previous_secret_enc",
+                 "previous_fingerprint", "overlap_until"):
+        _add_column_if_missing(
+            conn, "webhook_signing_secrets", _col, "TEXT")
     _add_column_if_missing(conn, "alerts", "dedupe_key", "TEXT")
     _add_column_if_missing(conn, "runs", "source_csv_text", "TEXT")
     _add_column_if_missing(conn, "runs", "violation_metadata_json", "TEXT")
@@ -9044,7 +9102,10 @@ def revoke_api_key(db_path, key_id, user_id) -> bool:
 # logged again. Without DATAWATCH_SECRET the encryption
 # key is per-process, matching the ephemeral session
 # secret, so a restart makes stored secrets undecryptable
-# and deliveries go unsigned until rotation.
+# and deliveries pause until rotation. Track DC adds
+# rotation overlap: the previous secret, encrypted the
+# same way, keeps signing beside the new one until an
+# owner-chosen window ends or the owner ends it early.
 
 _EPHEMERAL_SIGNING_SALT = secrets.token_bytes(32)
 
@@ -9076,17 +9137,21 @@ def _signing_keystream(key, nonce, length):
     return out[:length]
 
 
-def _encrypt_signing_secret(raw, dataset_id):
+def _encrypt_signing_secret(raw, dataset_id,
+                            slot="current"):
     enc_key, mac_key = _signing_keys()
     nonce = secrets.token_bytes(16)
     plain = raw.encode("utf-8")
     stream = _signing_keystream(enc_key, nonce, len(plain))
     cipher = bytes(a ^ b for a, b in zip(plain, stream))
-    # AAD binds the ciphertext to its dataset, so a row
-    # transplanted to another dataset cannot decrypt.
+    # AAD binds the ciphertext to its dataset and slot
+    # (track DC review), so a row transplanted to
+    # another dataset, or a previous secret swapped
+    # into the current slot, cannot decrypt.
     mac = hmac.new(
         mac_key,
         b"mac" + str(dataset_id).encode("ascii")
+        + b"." + slot.encode("ascii")
         + b"." + nonce + cipher,
         hashlib.sha256).digest()
     encode = lambda part: base64.urlsafe_b64encode(
@@ -9095,7 +9160,8 @@ def _encrypt_signing_secret(raw, dataset_id):
         ("v1", encode(nonce), encode(cipher), encode(mac)))
 
 
-def _decrypt_signing_secret(stored, dataset_id):
+def _decrypt_signing_secret(stored, dataset_id,
+                            slot="current"):
     try:
         version, nonce_s, cipher_s, mac_s = stored.split(".")
         if version != "v1":
@@ -9107,12 +9173,23 @@ def _decrypt_signing_secret(stored, dataset_id):
     except (ValueError, AttributeError):
         return None
     enc_key, mac_key = _signing_keys()
-    expected = hmac.new(
-        mac_key,
+    candidates = [
         b"mac" + str(dataset_id).encode("ascii")
-        + b"." + nonce + cipher,
-        hashlib.sha256).digest()
-    if not hmac.compare_digest(mac, expected):
+        + b"." + slot.encode("ascii")
+        + b"." + nonce + cipher]
+    if slot == "current":
+        # Secrets stored before slot binding (track
+        # DA) carry dataset-only AAD; they still
+        # decrypt as current and gain slot binding
+        # at the next rotation.
+        candidates.append(
+            b"mac" + str(dataset_id).encode("ascii")
+            + b"." + nonce + cipher)
+    if not any(hmac.compare_digest(
+            mac,
+            hmac.new(mac_key, material,
+                     hashlib.sha256).digest())
+            for material in candidates):
         return None
     stream = _signing_keystream(enc_key, nonce, len(cipher))
     try:
@@ -9128,30 +9205,205 @@ def signing_secret_fingerprint(raw):
         raw.encode("utf-8")).hexdigest()[:12]
 
 
-def set_webhook_signing_secret(db_path, dataset_id, raw,
-                               actor_user_id=None):
-    """Store a generated secret encrypted; rotation replaces
-    the old secret at once. Returns the fingerprint."""
-    fingerprint = signing_secret_fingerprint(raw)
-    now = _utc_now()
+SIGNING_OVERLAP_CHOICES = (0, 3600, 86400, 604800)
+
+
+class SigningStateChanged(Exception):
+    """The signing state changed under a transition
+    (track DC review): a concurrent rotate, revoke,
+    or end-overlap won, so this attempt must refuse
+    plainly instead of overwriting the winner."""
+
+
+_SIGNING_ANY = object()
+
+
+def _signing_moment(now):
+    if now is None:
+        return datetime.now(timezone.utc)
+    if isinstance(now, str):
+        parsed = datetime.fromisoformat(now)
+    else:
+        parsed = now
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _ensure_signing_columns(conn):
+    # Databases created before track DC gain the
+    # overlap columns on first signing access, so a
+    # deploy never waits on a separate migration.
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'webhook_signing_secrets'"
+    ).fetchone():
+        return False
+    columns = [row["name"] for row in conn.execute(
+        "PRAGMA table_info(webhook_signing_secrets)")]
+    for column in ("previous_secret_enc",
+                   "previous_fingerprint",
+                   "overlap_until"):
+        if column not in columns:
+            try:
+                conn.execute(
+                    "ALTER TABLE webhook_signing_secrets"
+                    f" ADD COLUMN {column} TEXT")
+            except sqlite3.OperationalError:
+                # A concurrent first access added it;
+                # migration is idempotent, proceed
+                # (track DC review).
+                columns = [row["name"] for row in
+                           conn.execute(
+                               "PRAGMA table_info("
+                               "webhook_signing_secrets)")]
+                if column not in columns:
+                    raise
+    return True
+
+
+def _purge_expired_overlap(conn, dataset_id, moment):
+    """Clear a previous secret whose overlap window
+    has ended, audited once. The conditional update
+    is the claim, so concurrent readers cannot audit
+    the same expiry twice (track DC)."""
+    row = conn.execute(
+        "SELECT previous_fingerprint, overlap_until"
+        " FROM webhook_signing_secrets"
+        " WHERE dataset_id = ?", (dataset_id,),
+    ).fetchone()
+    if (row is None or not row["overlap_until"]
+            or row["overlap_until"] > moment.isoformat()):
+        return False
+    cur = conn.execute(
+        "UPDATE webhook_signing_secrets SET"
+        " previous_secret_enc = NULL,"
+        " previous_fingerprint = NULL,"
+        " overlap_until = NULL"
+        " WHERE dataset_id = ? AND overlap_until = ?",
+        (dataset_id, row["overlap_until"]))
+    if cur.rowcount:
+        _audit(
+            conn, "webhook_signing_overlap_expired",
+            "Webhook signing overlap ended at its "
+            "scheduled time",
+            dataset_id=dataset_id,
+            previous_fingerprint=(
+                row["previous_fingerprint"]),
+            overlap_until=row["overlap_until"])
+    return cur.rowcount > 0
+
+
+_SIGNING_TABLE_MISSING = object()
+
+
+def _signing_row(db_path, dataset_id, moment):
+    """The signing row as a dict, None when no secret
+    is set, or _SIGNING_TABLE_MISSING on a database
+    that predates signing. Reads first; only an
+    expired overlap takes the write lock to clear
+    and audit itself, so normal deliveries never
+    serialize on it (track DC review)."""
+    with _connect(db_path) as conn:
+        if not _ensure_signing_columns(conn):
+            return _SIGNING_TABLE_MISSING
+        row = conn.execute(
+            "SELECT secret_enc, fingerprint, created_at,"
+            " updated_at, previous_secret_enc,"
+            " previous_fingerprint, overlap_until"
+            " FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+        if (row is None or not row["overlap_until"]
+                or row["overlap_until"]
+                > moment.isoformat()):
+            return dict(row) if row else None
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        _purge_expired_overlap(conn, dataset_id, moment)
+        row = conn.execute(
+            "SELECT secret_enc, fingerprint, created_at,"
+            " updated_at, previous_secret_enc,"
+            " previous_fingerprint, overlap_until"
+            " FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def set_webhook_signing_secret(db_path, dataset_id, raw,
+                               actor_user_id=None,
+                               overlap_seconds=0,
+                               now=None,
+                               expected_fingerprint=
+                               _SIGNING_ANY):
+    """Store a generated secret encrypted. Rotation
+    with an overlap window keeps the previous secret
+    signing beside the new one until the window ends
+    (track DC); without one, rotation replaces the
+    old secret at once. A previous secret that cannot
+    be decrypted under the current server secret is
+    never carried into overlap, because it could not
+    sign. Returns the new fingerprint."""
+    if overlap_seconds not in SIGNING_OVERLAP_CHOICES:
+        raise ValueError("unsupported overlap window")
+    fingerprint = signing_secret_fingerprint(raw)
+    moment = _signing_moment(now)
+    stamp = moment.isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_signing_columns(conn)
         prior = conn.execute(
-            "SELECT fingerprint FROM webhook_signing_secrets"
+            "SELECT secret_enc, fingerprint"
+            " FROM webhook_signing_secrets"
             " WHERE dataset_id = ?", (dataset_id,),
         ).fetchone()
         existed = prior is not None
+        if expected_fingerprint is not _SIGNING_ANY:
+            current_fingerprint = (
+                prior["fingerprint"] if prior else None)
+            if current_fingerprint != expected_fingerprint:
+                raise SigningStateChanged(
+                    "signing state changed")
+        previous_enc = None
+        previous_fingerprint = None
+        overlap_until = None
+        overlap_unusable = False
+        if existed and overlap_seconds:
+            prior_raw = _decrypt_signing_secret(
+                prior["secret_enc"], dataset_id)
+            if prior_raw is None:
+                overlap_unusable = True
+            else:
+                previous_enc = _encrypt_signing_secret(
+                    prior_raw, dataset_id,
+                    slot="previous")
+                previous_fingerprint = (
+                    prior["fingerprint"])
+                overlap_until = (
+                    moment + timedelta(
+                        seconds=overlap_seconds)
+                ).isoformat()
         conn.execute(
             "INSERT INTO webhook_signing_secrets"
             " (dataset_id, secret_enc, fingerprint,"
-            "  created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?)"
+            "  created_at, updated_at,"
+            "  previous_secret_enc,"
+            "  previous_fingerprint, overlap_until)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(dataset_id) DO UPDATE SET"
             "  secret_enc = excluded.secret_enc,"
             "  fingerprint = excluded.fingerprint,"
-            "  updated_at = excluded.updated_at",
-            (dataset_id, _encrypt_signing_secret(raw, dataset_id),
-             fingerprint, now, now),
+            "  updated_at = excluded.updated_at,"
+            "  previous_secret_enc ="
+            "   excluded.previous_secret_enc,"
+            "  previous_fingerprint ="
+            "   excluded.previous_fingerprint,"
+            "  overlap_until = excluded.overlap_until",
+            (dataset_id,
+             _encrypt_signing_secret(raw, dataset_id),
+             fingerprint, stamp, stamp, previous_enc,
+             previous_fingerprint, overlap_until),
         )
         _audit(
             conn,
@@ -9164,58 +9416,174 @@ def set_webhook_signing_secret(db_path, dataset_id, raw,
             old_fingerprint=(
                 prior["fingerprint"] if prior else None),
             new_fingerprint=fingerprint,
+            overlap_seconds=(
+                overlap_seconds if overlap_until else 0),
+            overlap_unusable=overlap_unusable,
         )
+        if overlap_until:
+            _audit(
+                conn, "webhook_signing_overlap_started",
+                "Webhook signing overlap started; the "
+                "previous secret keeps signing until "
+                "the window ends",
+                actor_user_id=actor_user_id,
+                dataset_id=dataset_id,
+                previous_fingerprint=previous_fingerprint,
+                new_fingerprint=fingerprint,
+                overlap_until=overlap_until,
+                overlap_seconds=overlap_seconds,
+            )
     return fingerprint
 
 
 def get_webhook_signing_secret(db_path, dataset_id):
-    """The raw secret for signing, or None when unset or
-    undecryptable under the current app secret."""
-    with _connect(db_path) as conn:
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-            " AND name = 'webhook_signing_secrets'"
-        ).fetchone():
-            return None
-        row = conn.execute(
-            "SELECT secret_enc FROM webhook_signing_secrets"
-            " WHERE dataset_id = ?", (dataset_id,),
-        ).fetchone()
-    if row is None:
-        return None
-    return _decrypt_signing_secret(row["secret_enc"], dataset_id)
+    """The current raw secret for signing, or None
+    when unset or undecryptable under the current
+    app secret."""
+    secrets = get_webhook_signing_secrets(
+        db_path, dataset_id)
+    return secrets[0] if secrets else None
 
 
-def webhook_signing_status(db_path, dataset_id):
-    """Fingerprint and dates for display, never the secret.
-    usable is False when a secret exists but cannot be
-    decrypted under the current app secret."""
-    with _connect(db_path) as conn:
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-            " AND name = 'webhook_signing_secrets'"
-        ).fetchone():
-            return None
-        row = conn.execute(
-            "SELECT secret_enc, fingerprint, created_at,"
-            " updated_at FROM webhook_signing_secrets"
-            " WHERE dataset_id = ?", (dataset_id,),
-        ).fetchone()
+def get_webhook_signing_secrets(db_path, dataset_id,
+                                now=None):
+    """Raw secrets that must sign the next delivery:
+    the current secret, plus the previous one while
+    its overlap window runs (track DC). Empty when
+    signing is off or when any active secret cannot
+    be decrypted, so callers fail closed instead of
+    silently signing with fewer secrets than the
+    receiver was told to expect."""
+    moment = _signing_moment(now)
+    row = _signing_row(db_path, dataset_id, moment)
+    if row is _SIGNING_TABLE_MISSING:
+        return []
+    if row is None:
+        return []
+    current = _decrypt_signing_secret(
+        row["secret_enc"], dataset_id)
+    if current is None:
+        return []
+    secrets = [current]
+    if (row["previous_secret_enc"]
+            and row["overlap_until"]
+            and row["overlap_until"] > moment.isoformat()):
+        previous = _decrypt_signing_secret(
+            row["previous_secret_enc"], dataset_id,
+            slot="previous")
+        if previous is None:
+            return []
+        secrets.append(previous)
+    return secrets
+
+
+def webhook_signing_status(db_path, dataset_id,
+                           now=None):
+    """Fingerprints, dates, and overlap state for
+    display, never a secret. usable is False when
+    an active secret cannot be decrypted under the
+    current app secret."""
+    moment = _signing_moment(now)
+    row = _signing_row(db_path, dataset_id, moment)
+    if row is _SIGNING_TABLE_MISSING:
+        return None
     if row is None:
         return None
+    overlap_active = bool(
+        row["previous_secret_enc"]
+        and row["overlap_until"]
+        and row["overlap_until"] > moment.isoformat())
+    usable = _decrypt_signing_secret(
+        row["secret_enc"], dataset_id) is not None
+    if usable and overlap_active:
+        usable = _decrypt_signing_secret(
+            row["previous_secret_enc"],
+            dataset_id, slot="previous") is not None
     return {
         "fingerprint": row["fingerprint"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "usable": _decrypt_signing_secret(
-            row["secret_enc"], dataset_id) is not None,
+        "usable": usable,
+        "previous_fingerprint": (
+            row["previous_fingerprint"]
+            if overlap_active else None),
+        "overlap_until": (
+            row["overlap_until"]
+            if overlap_active else None),
+        "overlap_active": overlap_active,
     }
 
 
-def revoke_webhook_signing_secret(db_path, dataset_id,
-                                  actor_user_id=None):
+def end_webhook_signing_overlap(db_path, dataset_id,
+                                actor_user_id=None,
+                                now=None,
+                                expected_overlap_until=
+                                _SIGNING_ANY):
+    """End a rotation overlap early (track DC): the
+    previous secret stops signing at once. Audited
+    with both fingerprints and the scheduled end.
+    Returns True when an active overlap ended."""
+    moment = _signing_moment(now)
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if not _ensure_signing_columns(conn):
+            return False
+        _purge_expired_overlap(conn, dataset_id, moment)
+        row = conn.execute(
+            "SELECT fingerprint, previous_fingerprint,"
+            " overlap_until FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+        if (row is None or not row["overlap_until"]
+                or row["overlap_until"]
+                <= moment.isoformat()):
+            return False
+        if (expected_overlap_until is not _SIGNING_ANY
+                and row["overlap_until"]
+                != expected_overlap_until):
+            raise SigningStateChanged(
+                "signing state changed")
+        cur = conn.execute(
+            "UPDATE webhook_signing_secrets SET"
+            " previous_secret_enc = NULL,"
+            " previous_fingerprint = NULL,"
+            " overlap_until = NULL"
+            " WHERE dataset_id = ?"
+            " AND overlap_until = ?",
+            (dataset_id, row["overlap_until"]))
+        if cur.rowcount:
+            _audit(
+                conn, "webhook_signing_overlap_ended",
+                "Webhook signing overlap ended early; "
+                "the previous secret stops signing",
+                actor_user_id=actor_user_id,
+                dataset_id=dataset_id,
+                previous_fingerprint=(
+                    row["previous_fingerprint"]),
+                new_fingerprint=row["fingerprint"],
+                overlap_until=row["overlap_until"],
+            )
+        return cur.rowcount > 0
+
+
+def revoke_webhook_signing_secret(db_path, dataset_id,
+                                  actor_user_id=None,
+                                  expected_fingerprint=
+                                  _SIGNING_ANY):
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_signing_columns(conn)
+        prior = conn.execute(
+            "SELECT fingerprint, previous_fingerprint,"
+            " overlap_until FROM webhook_signing_secrets"
+            " WHERE dataset_id = ?", (dataset_id,),
+        ).fetchone()
+        if expected_fingerprint is not _SIGNING_ANY:
+            current_fingerprint = (
+                prior["fingerprint"] if prior else None)
+            if current_fingerprint != expected_fingerprint:
+                raise SigningStateChanged(
+                    "signing state changed")
         cur = conn.execute(
             "DELETE FROM webhook_signing_secrets"
             " WHERE dataset_id = ?", (dataset_id,),
@@ -9226,9 +9594,16 @@ def revoke_webhook_signing_secret(db_path, dataset_id,
                 "Webhook signing secret revoked",
                 actor_user_id=actor_user_id,
                 dataset_id=dataset_id,
+                old_fingerprint=(
+                    prior["fingerprint"]
+                    if prior else None),
+                previous_fingerprint=(
+                    prior["previous_fingerprint"]
+                    if prior else None),
+                had_overlap=bool(
+                    prior and prior["overlap_until"]),
             )
         return cur.rowcount > 0
-
 
 def prune_runs(db_path, dataset_id, now=None) -> int:
     """Delete runs beyond the dataset's retention rule, with their violations,

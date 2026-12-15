@@ -177,7 +177,11 @@ X-API-Key: dw_your_key_here</code></pre>
 </p>
 <pre><code>import hashlib, hmac, time
 
-def verify(secret, headers, raw_body):
+def verify(secrets, headers, raw_body):
+    # secrets: the secret string, or a list holding
+    # the old and new secrets during a rotation.
+    if isinstance(secrets, str):
+        secrets = [secrets]
     timestamp = headers["X-DataWatch-Timestamp"]
     if abs(time.time() - int(timestamp)) &gt; 300:
         return False
@@ -187,17 +191,37 @@ def verify(secret, headers, raw_body):
         timestamp + "."
         + headers["X-DataWatch-Delivery-Id"] + "."
         + probe + ".").encode() + raw_body
-    expected = "v1=" + hmac.new(
-        secret.encode(), material,
-        hashlib.sha256).hexdigest()
-    return hmac.compare_digest(
-        expected, headers["X-DataWatch-Signature"])</code></pre>
+    offered = [part.strip() for part in
+               headers["X-DataWatch-Signature"]
+               .split(",")]
+    if not offered or len(offered) > 4:
+        return False
+    for index, secret in enumerate(secrets):
+        expected = "v1=" + hmac.new(
+            secret.encode(), material,
+            hashlib.sha256).hexdigest()
+        if any(hmac.compare_digest(expected, item)
+               for item in offered):
+            # Log which secret matched, so you can
+            # tell when the receiver has switched
+            # and the overlap can end early.
+            print("signature matched secret", index)
+            return True
+    return False</code></pre>
 <p>
   The secret is shown once when generated, stored encrypted on the
   server, and never included in exports or the delivery log.
-  Rotating replaces it at once and the old secret stops verifying
-  immediately; revoking turns signing off and deliveries go
-  unsigned. The recovery-test header alone stays an
+  Rotating asks for the account password and can keep the old
+  secret signing beside the new one for an overlap window the
+  owner chooses (1 hour, 24 hours, or 7 days): during the
+  overlap the signature header carries both
+  <code>v1=</code> signatures, comma-separated, over the same
+  material, so accept a delivery when either signature
+  verifies with the secret you hold, then switch your receiver
+  to the new secret before the window ends. The owner can end
+  the overlap early, and with no overlap the old secret stops
+  verifying at once. Revoking also asks for the password,
+  turns signing off, and deliveries go unsigned. The recovery-test header alone stays an
   unauthenticated marker, but its presence is part of the signed
   material above, so a captured alert cannot be replayed as a
   recovery test or the reverse; still use the signature, not

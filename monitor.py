@@ -1831,6 +1831,12 @@ def webhook_signature_headers(secret, body, timestamp=None,
     Receivers verify with a constant-time compare and
     reject timestamps more than five minutes from
     their clock in either direction.
+
+    During a rotation overlap (track DC) secret is a
+    list, current first, and the header carries one
+    comma-separated v1 signature per secret over the
+    same material, so a receiver holding either
+    secret verifies. Order carries no meaning.
     """
     stamp = str(int(time.time()) if timestamp is None
                 else int(timestamp))
@@ -1839,27 +1845,36 @@ def webhook_signature_headers(secret, body, timestamp=None,
         stamp + "." + delivery_id + "."
         + ("1" if is_probe else "0") + "."
     ).encode("ascii") + body
-    digest = hmac.new(
-        secret.encode("utf-8"), material,
-        hashlib.sha256).hexdigest()
+    secrets = ([secret] if isinstance(secret, str)
+               else list(secret))
+    signatures = [
+        "v1=" + hmac.new(
+            item.encode("utf-8"), material,
+            hashlib.sha256).hexdigest()
+        for item in secrets]
     return {
         "X-DataWatch-Timestamp": stamp,
         "X-DataWatch-Delivery-Id": delivery_id,
-        "X-DataWatch-Signature": "v1=" + digest,
+        "X-DataWatch-Signature": ", ".join(signatures),
     }
 
 
 def _signing_secret_for(db_path, dataset_id):
-    """(secret, blocked): blocked is True when a secret
-    exists but cannot be used. Signing fails closed: a
-    dataset with signing on never sends unsigned, so a
-    server-secret change cannot silently downgrade the
-    receiver trust check (track DA review)."""
+    """(secrets, blocked): secrets is the list that
+    must sign, current first plus the previous one
+    during a rotation overlap (track DC), or None
+    when signing is off. Blocked is True when a
+    secret exists but cannot be used. Signing fails
+    closed: a dataset with signing on never sends
+    unsigned or with fewer signatures than the
+    overlap promised, so a server-secret change
+    cannot silently downgrade the receiver trust
+    check (track DA review)."""
     try:
-        secret = store.get_webhook_signing_secret(
+        secrets = store.get_webhook_signing_secrets(
             db_path, dataset_id)
-        if secret is not None:
-            return secret, False
+        if secrets:
+            return secrets, False
         if store.webhook_signing_status(
                 db_path, dataset_id) is None:
             return None, False
@@ -1974,7 +1989,7 @@ def _webhook_worker():
                      "error_type": "circuit_probe",
                      "attempts": 0})
             else:
-                secret, blocked = _signing_secret_for(
+                secrets, blocked = _signing_secret_for(
                     db_path, dataset_id)
                 if blocked:
                     result = {
@@ -1985,7 +2000,7 @@ def _webhook_worker():
                     result = _deliver_webhook(
                         url, payload,
                         is_probe=probe_claim is not None,
-                        signing_secret=secret)
+                        signing_secret=secrets)
                 _note_webhook_outcome(
                     db_path, dataset_id, result,
                     probe_claim=probe_claim)
@@ -2037,7 +2052,7 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             return result
         payload = webhook_payload(dataset, alert, run)
         if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
-            secret, blocked = _signing_secret_for(
+            secrets, blocked = _signing_secret_for(
                 db_path, dataset["id"])
             if blocked:
                 result = {"ok": False, "http_status": None,
@@ -2047,7 +2062,7 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
                 result = _deliver_webhook(
                     url, payload,
                     is_probe=probe_claim is not None,
-                    signing_secret=secret)
+                    signing_secret=secrets)
             _note_webhook_outcome(
                 db_path, dataset["id"], result,
                 probe_claim=probe_claim)
@@ -2124,7 +2139,7 @@ def send_test_webhook(db_path, dataset):
                   "error_type": blocked, "attempts": 0}
         _record_delivery(db_path, dataset["id"], None, True, result)
         return result
-    secret, blocked = _signing_secret_for(
+    secrets, blocked = _signing_secret_for(
         db_path, dataset["id"])
     if blocked:
         result = {"ok": False, "http_status": None,
@@ -2133,7 +2148,7 @@ def send_test_webhook(db_path, dataset):
     else:
         result = _deliver_webhook(
             url, webhook_test_payload(dataset),
-            signing_secret=secret)
+            signing_secret=secrets)
     _note_webhook_outcome(
         db_path, dataset["id"], result, bypass=True)
     _record_delivery(db_path, dataset["id"], None, True, result)
