@@ -1810,6 +1810,20 @@ def _measurement_hooks(app):
                 "Warning: the last local backup "
                 "snapshot is over 36 hours old. Check "
                 "the backup job.")
+        # Request body cap (track DW): the app cap is
+        # live; the edge cap is not visible from here,
+        # so state it as the operator step it is.
+        lines.append(
+            "Request body cap: the app refuses request "
+            "bodies over 5 MB before application "
+            "processing (live). "
+            "The 8 MB edge cap in deploy/caddy-snippet "
+            "is an operator step: the app cannot see "
+            "the live Caddyfile, so treat the edge cap "
+            "as not applied until it is inserted in "
+            "the live DataWatch block, validated, "
+            "reloaded, and verified (see "
+            "docs/edge-body-cap.md).")
         if app.config.get("SECRET_KEY_PREVIOUS"):
             env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")

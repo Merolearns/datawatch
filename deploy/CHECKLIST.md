@@ -80,6 +80,11 @@ After the route is live: verify firsthand — /healthz, the login page,
 and a dirty-sample run through https://datawatch.40.160.149.104.nip.io/
 — and screenshot the dashboard as `images/07-live-deploy.png`
 (headless Chromium).
+Body cap: the snippet's `request_body max_size 8MB` edge cap is
+applied and verified per `docs/edge-body-cap.md` (insert inside
+the existing DataWatch block, never a second site block;
+validate, reload, verify, rollback steps there). Until those
+verify checks pass, only the app's 5 MiB cap is live.
 
 ## 5. After the first deploy — going live
 The first deploy has no seeded accounts: the first user signs up on

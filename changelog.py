@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: oversize uploads are now "
+            "proven refused before application "
+            "processing on the "
+            "checker, dataset upload, and ingest "
+            "paths, and the ops page states plainly "
+            "that the 8 MB edge body cap is an "
+            "operator step until applied and "
+            "verified on the live server.",
             "Pilot: your account page now shows a "
             "beta terms acceptance receipt (version, "
             "date, and terms fingerprint), the receipt "
