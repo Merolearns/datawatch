@@ -1940,6 +1940,45 @@ async function keyboardRecovery(sessionId) {
         " note kept " + (state.note === crossTabText) +
         " status " + JSON.stringify(state.status));
 
+    // Undo (track CG): the status line in the first
+    // cleared section carries an Undo button; using it
+    // puts the text back in that section only.
+    await evaluate(sessionId,
+      "(() => { const carry = document.querySelector(" +
+      "'[data-current-body=\"reply\"]'); const form =" +
+      "carry ? carry.closest('form') : null; const btn =" +
+      "form ? form.querySelector('[data-carry-undo]')" +
+      " : null; if (btn) btn.click(); return !!btn; })()");
+    await sleep(200);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      const note = document.querySelector(
+        '[data-current-body="note"]');
+      const form = carries[0]
+        ? carries[0].closest("form") : null;
+      const status = form
+        ? form.querySelector("[data-carry-status]")
+        : null;
+      return {
+        values: Array.from(carries).map((c) => c.value),
+        note: note ? note.value : "missing",
+        status: status ? status.textContent : "",
+        undoLeft: !!(form &&
+          form.querySelector("[data-carry-undo]")),
+      };
+    })()`);
+    await step("admin-cross-tab-undo",
+      state.values.length === 2 &&
+        state.values[0] === crossTabText &&
+        state.values[1] === "" &&
+        state.note === crossTabText &&
+        state.status.includes("Clear undone") &&
+        !state.undoLeft,
+      "reply carry values " +
+        JSON.stringify(state.values) +
+        " status " + JSON.stringify(state.status));
+
     // Admin tab-stop bound (track BU): grouped restore
     // forms keep one preserve disclosure per kind list, so
     // the seeded admin page stays within its bound.

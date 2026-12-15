@@ -88,8 +88,10 @@ def test_rescued_extra_labeled_with_source(app_client):
     assert stored["different paste from another section"] \
         == "discarded"
     assert stored["second note paste"] == "older"
-    # Main box text is not a rescue and carries no label.
-    assert stored["paste from this section"] is None
+    # Main box text is not a rescue; since track CG it
+    # carries its own main-box label instead of none.
+    assert stored["paste from this section"] == "main"
+    assert "Parked from the main reply box" in page
     assert "Rescued from the discarded versions" in page
     assert "Rescued from the older versions section" in page
 

@@ -157,6 +157,61 @@
       }, 500);
     });
   }
+  // Undo for a cross-tab clear (track CG): the status
+  // line that reports the clear carries an Undo button
+  // for as long as the line stands (30 seconds, or
+  // until another status replaces it). Undo restores
+  // the cleared text only into fields still empty, so
+  // text typed since the clear is never overwritten.
+  function offerCarryUndo(status, carry, value, kind) {
+    if (!status) return;
+    var prior = status.querySelector("[data-carry-undo]");
+    if (prior) prior.remove();
+    var button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("data-carry-undo", "");
+    button.textContent = "Undo clear";
+    button.setAttribute("aria-label",
+      "Undo the cross-tab clear of the " + kind +
+      " preserve text in this section");
+    status.appendChild(document.createTextNode(" "));
+    status.appendChild(button);
+    var timer = window.setTimeout(function () {
+      button.remove();
+    }, 30000);
+    // Reading or tabbing to the button pauses its
+    // expiry, so it cannot vanish mid-decision.
+    ["mouseenter", "focus"].forEach(function (name) {
+      button.addEventListener(name, function () {
+        window.clearTimeout(timer);
+      });
+    });
+    ["mouseleave", "blur"].forEach(function (name) {
+      button.addEventListener(name, function () {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(function () {
+          button.remove();
+        }, 30000);
+      });
+    });
+    button.addEventListener("click", function () {
+      window.clearTimeout(timer);
+      button.remove();
+      if (carry.value) {
+        status.textContent = "Undo skipped: this " +
+          "field has new text, so the cleared " + kind +
+          " text was not put back over it. Nothing " +
+          "was changed.";
+        return;
+      }
+      carry.value = value;
+      carry.dispatchEvent(
+        new Event("input", { bubbles: true }));
+      status.textContent = "Clear undone: the " + kind +
+        " text is back in this section. Other tabs " +
+        "that cleared it stay cleared.";
+    });
+  }
   window.addEventListener("storage", function (event) {
     if (event.key !== CARRY_CLEAR_KEY ||
         !event.newValue) return;
@@ -218,6 +273,8 @@
             status.textContent = "Cleared here too " +
               "because you cleared the same " +
               signal.kind + " text in another tab.";
+            offerCarryUndo(status, carry, snapshot,
+              signal.kind);
           }
         });
       });
@@ -399,10 +456,25 @@
               }
             });
         }
-        var finalValue = (box && box.value.trim())
+        var boxWins = !!(box && box.value.trim());
+        var finalValue = boxWins
           ? box.value
           : (candidates.length ? candidates[0].value : "");
         carry.value = finalValue;
+        // Name where the main text came from (track
+        // CG): the main box, or the preserve section
+        // whose paste won the field when the box was
+        // empty, so the parked version is labeled
+        // truthfully instead of always as main-box text.
+        if (finalValue.trim()) {
+          var mainSource = document.createElement("input");
+          mainSource.type = "hidden";
+          mainSource.name = which + "_body_source";
+          mainSource.setAttribute("data-extra-carry", "");
+          mainSource.value = boxWins
+            ? "main" : candidates[0].source;
+          form.appendChild(mainSource);
+        }
         candidates.forEach(function (candidate) {
           if (candidate.value.trim() ===
               finalValue.trim()) return;

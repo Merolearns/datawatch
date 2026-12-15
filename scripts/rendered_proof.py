@@ -791,6 +791,8 @@ RECOVERY_STEPS = [
     # provenance labels, and cross-tab identical clear.
     "admin-opposite-orientation-rescue",
     "admin-cross-tab-clear",
+    # Track CG: undo puts cross-tab cleared text back.
+    "admin-cross-tab-undo",
 ]
 
 

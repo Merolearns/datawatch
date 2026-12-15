@@ -48,6 +48,17 @@ shown are current.{% if newer %} {{ newer }} new or updated
 conversation{{ "s" if newer != 1 }} since this snapshot.{% endif %}
 <a href="{{ url_for('pilot.admin_support') }}">Refresh snapshot</a>
 to see the latest order from the first page.</p>
+{% if source_fallback_total %}<p class="muted">Draft source
+fallback: {{ source_fallback_total }} parked
+paste{{ "s" if source_fallback_total != 1 }} arrived with a
+missing or unknown source code and
+{{ "were" if source_fallback_total != 1 else "was" }} labeled
+as rescued from another part of the page instead of a named
+section{% if source_fallback_last %}, most recently
+{{ source_fallback_last }} UTC{% endif %}. This count only
+ever rises; no action is needed unless it keeps rising.
+Only the count and time are kept, never the text or the
+submitted code.</p>{% endif %}
 {% macro draft_expand(d) %}{% if d.preview_truncated %}
   <details>
     <summary>Show full text ({{ d.body|length }} characters)</summary>

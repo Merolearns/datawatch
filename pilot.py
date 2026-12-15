@@ -129,8 +129,8 @@ def _connect(db_path):
             created_at TEXT NOT NULL,
             discarded_at TEXT,
             source TEXT CHECK (source IS NULL OR source IN
-                ('discarded', 'older', 'preserve', 'other',
-                 'also-discarded', 'also-older',
+                ('main', 'discarded', 'older', 'preserve',
+                 'other', 'also-discarded', 'also-older',
                  'also-preserve', 'also-other'))
         )
         """
@@ -156,7 +156,7 @@ def _connect(db_path):
                 created_at TEXT NOT NULL,
                 discarded_at TEXT,
                 source TEXT CHECK (source IS NULL OR
-                    source IN ('discarded', 'older',
+                    source IN ('main', 'discarded', 'older',
                     'preserve', 'other', 'also-discarded',
                     'also-older', 'also-preserve',
                     'also-other'))
@@ -188,6 +188,63 @@ def _connect(db_path):
         if column not in cols:
             conn.execute(
                 "ALTER TABLE %s ADD COLUMN %s %s" % (table, column, ddl))
+    # Track CG: databases created before the main-box
+    # source code carry a CHECK list without it, which
+    # would reject main-box parks. Rebuild once, keeping
+    # every row; databases whose source column arrived by
+    # ALTER have no CHECK and need nothing.
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master"
+        " WHERE type='table' AND name='support_drafts'"
+    ).fetchone()
+    if row and row[0] and "CHECK" in row[0] \
+            and "'main'" not in row[0]:
+        conn.execute(
+            "ALTER TABLE support_drafts"
+            " RENAME TO support_drafts_pre_cg")
+        conn.execute(
+            """
+            CREATE TABLE support_drafts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operator_user_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                body TEXT NOT NULL,
+                final INTEGER NOT NULL DEFAULT 0,
+                corrects_note_id INTEGER,
+                created_at TEXT NOT NULL,
+                discarded_at TEXT,
+                source TEXT CHECK (source IS NULL OR
+                    source IN ('main', 'discarded', 'older',
+                    'preserve', 'other', 'also-discarded',
+                    'also-older', 'also-preserve',
+                    'also-other'))
+            )
+            """)
+        conn.execute(
+            "INSERT INTO support_drafts"
+            " (id, operator_user_id, message_id, kind, body,"
+            " final, corrects_note_id, created_at,"
+            " discarded_at, source)"
+            " SELECT id, operator_user_id, message_id, kind,"
+            " body, final, corrects_note_id, created_at,"
+            " discarded_at, source"
+            " FROM support_drafts_pre_cg")
+        conn.execute("DROP TABLE support_drafts_pre_cg")
+    # Fallback source counter (track CG): how often a
+    # submitted source code was missing or not on the
+    # allowlist and fell back to "other". One aggregate
+    # row only: no draft text, no submitted code, and no
+    # operator identity is stored.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS
+            support_source_fallback_counter (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                total INTEGER NOT NULL DEFAULT 0,
+                last_at TEXT
+            )
+        """)
     return conn
 
 
@@ -708,12 +765,16 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
             and newest["final"] == final_flag \
             and newest["corrects_note_id"] == corrects_note_id:
         # A rescued copy of the newest text still records
-        # where it was rescued from, once (track CD).
+        # where it was rescued from, once (track CD). A
+        # main-box re-park never relabels a legacy version
+        # that has no recorded source (track CG): its
+        # origin stays honestly unrecorded.
         conn.execute(
             "UPDATE support_drafts SET created_at=?,"
             " source=COALESCE(source, ?) WHERE id=?",
             (_next_draft_stamp(conn, operator_user_id,
-                               message_id, kind), source,
+                               message_id, kind),
+             None if source == "main" else source,
              newest["id"]))
         return 0
     conn.execute(
@@ -925,11 +986,15 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
         # Already stored: still note the rescue source on
         # a version that has none, so the list can say
         # where the text also turned up (track CD).
-        if source:
+        if source and source != "main":
+            # The also-found note may replace a plain
+            # main-box label: it says more. It never
+            # replaces a rescue label already recorded.
             conn.execute(
                 "UPDATE support_drafts SET source=?"
                 " WHERE operator_user_id=? AND message_id=?"
-                " AND kind=? AND body=? AND source IS NULL"
+                " AND kind=? AND body=?"
+                " AND (source IS NULL OR source='main')"
                 " AND discarded_at IS NULL",
                 ("also-" + source, operator_user_id,
                  message_id, kind, redacted))
@@ -951,6 +1016,10 @@ MAX_EXTRA_CARRY = 3
 # these codes and renders its own wording, so a crafted
 # form cannot put arbitrary text in the version list.
 DRAFT_SOURCES = {
+    # Main-box text parked on restore, undo, or the
+    # stale-thread go-back (track CG). The kind is named
+    # at render time; see _annotate_draft.
+    "main": "Parked from the main box.",
     "discarded": "Rescued from the discarded versions"
                  " section.",
     "older": "Rescued from the older versions section.",
@@ -972,6 +1041,38 @@ DRAFT_SOURCES = {
     "also-other": "Also found in another part of this"
                   " page; no duplicate was created.",
 }
+
+
+# Codes a form may submit (track CG): the also-found
+# codes are server-derived only, so a crafted form
+# naming one falls back like any other unknown code.
+DRAFT_SOURCE_CODES = frozenset(
+    ("main", "discarded", "older", "preserve", "other"))
+
+
+def _count_source_fallback(conn):
+    """Count one fallback to the "other" source (track CG).
+
+    Aggregate only: no text, submitted code, or operator
+    is stored, so the counter can never leak what a
+    crafted or buggy form sent.
+    """
+    conn.execute(
+        "INSERT INTO support_source_fallback_counter"
+        " (id, total, last_at) VALUES (1, 1, ?)"
+        " ON CONFLICT(id) DO UPDATE SET"
+        " total = total + 1, last_at = excluded.last_at",
+        (_now().isoformat(),))
+
+
+def _source_fallback_stats(conn):
+    row = conn.execute(
+        "SELECT total, last_at FROM"
+        " support_source_fallback_counter WHERE id=1"
+    ).fetchone()
+    if row is None:
+        return 0, ""
+    return row[0], (row[1] or "")[:16].replace("T", " ")
 
 
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
@@ -1006,12 +1107,36 @@ def _park_both_kinds(conn, operator_user_id, message_id, kind):
         bodies = extras + [request.form.get(field, "")]
         kind_states = []
         for index, body in enumerate(bodies):
-            source = None
             if index < len(extras):
                 code = (extra_sources[index]
                         if index < len(extra_sources) else "")
-                source = code if len(code) <= 32 and \
-                    code in DRAFT_SOURCES else "other"
+                if len(code) <= 32 and \
+                        code in DRAFT_SOURCE_CODES:
+                    source = code
+                else:
+                    # Missing or unknown code: the paste
+                    # still parks as "other", and the
+                    # fallback is counted (track CG) so a
+                    # broken client is visible, not silent.
+                    source = "other"
+                    if body.strip():
+                        _count_source_fallback(conn)
+            else:
+                # Main text: the browser names where it
+                # came from when the box was empty and a
+                # preserve paste won the field. No field
+                # at all is the no-JavaScript form, whose
+                # text is main-box text by instruction.
+                code = request.form.get(field + "_source")
+                if code is None:
+                    source = "main"
+                elif len(code) <= 32 and \
+                        code in DRAFT_SOURCE_CODES:
+                    source = code
+                else:
+                    source = "other"
+                    if body.strip():
+                        _count_source_fallback(conn)
             state, body_evicted = _park_displaced(
                 conn, operator_user_id, message_id,
                 park_kind, body, source=source)
@@ -1094,7 +1219,20 @@ def _annotate_draft(d):
         d["expires"] = ""
     d["preview"], d["preview_truncated"] = _draft_preview(
         d["body"])
-    d["source_label"] = DRAFT_SOURCES.get(d.get("source"), "")
+    if d.get("source") == "main":
+        d["source_label"] = (
+            "Parked from the main " + d.get("kind", "")
+            + " box.")
+    elif d.get("source"):
+        d["source_label"] = DRAFT_SOURCES.get(
+            d["source"], "")
+    else:
+        # Legacy versions predate source labels (track
+        # CG): say the source was not recorded instead
+        # of implying one.
+        d["source_label"] = (
+            "Source not recorded: parked before source"
+            " labels existed.")
     return d
 
 
@@ -1356,6 +1494,8 @@ def admin_support():
         drafts = _operator_drafts(conn, session.get("user_id"))
         discarded_drafts = _discarded_drafts(
             conn, session.get("user_id"))
+        (source_fallback_total,
+         source_fallback_last) = _source_fallback_stats(conn)
         conn.commit()
     for note_list in notes.values():
         _annotate_notes(note_list)
@@ -1445,6 +1585,8 @@ def admin_support():
             10, max(0, request.args.get(
                 "draft_extra", 0, type=int) or 0)),
         discarded_groups=discarded_groups,
+        source_fallback_total=source_fallback_total,
+        source_fallback_last=source_fallback_last,
         draft_undo_minutes=DRAFT_UNDO_MINUTES,
         draft_version_cap=DRAFT_VERSION_CAP,
         done=request.args.get("done", ""),
@@ -1744,7 +1886,8 @@ def admin_support_stale_back(message_id):
                     conn, session.get("user_id"), message_id,
                     kind, body,
                     final=request.form.get("final") == "1",
-                    corrects_note_id=corrects_note_id)
+                    corrects_note_id=corrects_note_id,
+                    source="main")
                 conn.commit()
                 return _admin_back(
                     done="draft_parked",
