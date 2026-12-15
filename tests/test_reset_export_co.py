@@ -101,7 +101,7 @@ def test_reset_list_admin_only_and_empty(app_client):
     page = client.get(
         "/admin/support/source-fallback-resets"
     ).get_data(as_text=True)
-    assert "No fallback counter resets recorded yet" in page
+    assert "No fallback counter resets on this page" in page
     client.post("/logout", follow_redirects=True)
     resp = client.get(
         "/admin/support/source-fallback-resets")
