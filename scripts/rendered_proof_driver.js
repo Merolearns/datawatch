@@ -2036,6 +2036,47 @@ async function keyboardRecovery(sessionId) {
       "reply carry values " +
         JSON.stringify(state.values));
 
+    // Stale-salt hint (track CO): a signal whose salt
+    // fingerprint does not match this tab (a tab left
+    // open across a re-sign-in) clears nothing and
+    // shows the reload hint instead of staying silent.
+    await evaluate(sessionId,
+      "(() => { const carry = document" +
+      ".querySelector('[data-current-body=\"reply\"]');" +
+      "const host = carry.closest('[data-conversation]');" +
+      "window.dispatchEvent(new StorageEvent('storage', {" +
+      "key: 'datawatch-carry-clear'," +
+      "newValue: JSON.stringify({ conversation:" +
+      "host.getAttribute('data-conversation')," +
+      "kind: 'reply', hash: '0'.repeat(64)," +
+      "nonce: 'proof-stale-salt'," +
+      "salt_fp: '0000000000000000'," +
+      "at: Date.now() }) }));" +
+      "return true; })()");
+    await sleep(400);
+    state = await evaluate(sessionId, `(() => {
+      const carries = document.querySelectorAll(
+        '[data-current-body="reply"]');
+      const form = carries[0]
+        ? carries[0].closest("form") : null;
+      const status = form
+        ? form.querySelector("[data-carry-status]")
+        : null;
+      return {
+        values: Array.from(carries).map((c) => c.value),
+        status: status ? status.textContent : "",
+      };
+    })()`);
+    await step("admin-stale-salt-hint",
+      state.values.length === 2 &&
+        state.values.every(
+          (v) => v === isolationText) &&
+        state.status.includes("older sign-in") &&
+        state.status.includes("Reload this tab"),
+      "reply carry values " +
+        JSON.stringify(state.values) +
+        " status " + JSON.stringify(state.status));
+
     // Two real tabs (track CH): the synthetic storage
     // event above proves the receiver, not the sender.
     // A second tab on the same origin shares cookies and

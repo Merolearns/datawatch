@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Fallback counter resets{% endblock %}
+{% block content %}
+<h1>Fallback counter resets</h1>
+<p><a href="{{ url_for('pilot.admin_support') }}">Back to
+support messages</a></p>
+<p class="muted">{{ total }} reset{{ "s" if total != 1 }} recorded, newest first. Each count is what that reset
+cleared, not the current count. Only the time, who reset
+it, and the cleared count are kept, never the text or the
+submitted code.{% if tz_name %} Times show in UTC with
+{{ tz_name }} beside them.{% else %} Times are UTC; set a
+timezone on your account to see them in your local time
+too.{% endif %}</p>
+{% if resets %}<ul>
+{% for reset in resets %}<li>{{ reset.at }} UTC{% if reset.at_local %} ({{ reset.at_local }} {{ reset.tz_name }}){% endif %} by {{ reset.actor }}{% if reset.previous_total is not none %}, clearing a count of {{ reset.previous_total }}{% endif %}</li>
+{% endfor %}</ul>
+<p>{% if paged %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets') }}">Newest resets</a> {% endif %}{% if next_before %}<a href="{{ url_for('pilot.admin_support_source_fallback_resets', before=next_before) }}">Older resets</a>{% endif %}</p>
+{% else %}<p>No fallback counter resets recorded yet.</p>
+{% endif %}
+{% endblock %}

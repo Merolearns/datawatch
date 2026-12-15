@@ -60,7 +60,7 @@ section{% if source_fallback_last %}, most recently
 needed unless it keeps rising; check again later, and
 if it rises again after a reset, that points at a broken
 form still sending unknown codes.{% if source_fallback_reset_at %}
-Last reset {{ source_fallback_reset_at }} UTC{% if source_fallback_reset_total is not none %},
+Last reset {{ source_fallback_reset_at }} UTC{% if source_fallback_history and source_fallback_history[0].at_local %} ({{ source_fallback_history[0].at_local }} {{ source_fallback_history[0].tz_name }}){% endif %}{% if source_fallback_reset_total is not none %},
 clearing a count of {{ source_fallback_reset_total }}{% endif %}.{% endif %}
 Only the count and time
 are kept, never the text or the submitted code. Once you
@@ -76,8 +76,9 @@ counter is at zero, so no reset is needed. {% endif %}Latest
 fallback counter resets (up to five, newest first; each
 count is what that reset cleared, not the current count):</p>
 <ul>
-{% for reset in source_fallback_history %}<li>{{ reset.at }} UTC by {{ reset.actor }}{% if reset.previous_total is not none %}, clearing a count of {{ reset.previous_total }}{% endif %}</li>
+{% for reset in source_fallback_history %}<li>{{ reset.at }} UTC{% if reset.at_local %} ({{ reset.at_local }} {{ reset.tz_name }}){% endif %} by {{ reset.actor }}{% if reset.previous_total is not none %}, clearing a count of {{ reset.previous_total }}{% endif %}</li>
 {% endfor %}</ul>
+<p><a href="{{ url_for('pilot.admin_support_source_fallback_resets') }}">See all resets</a></p>
 </div>{% endif %}
 {% macro draft_expand(d) %}{% if d.preview_truncated %}
   <details>

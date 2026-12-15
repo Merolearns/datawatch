@@ -131,13 +131,47 @@
         }).join("");
     }).catch(function () { return null; });
   }
+  // Salt fingerprint (track CO): a tab left open across
+  // a re-sign-in holds the old salt, so its hashes never
+  // match a fresh tab and clears silently do nothing
+  // there. The signal carries a short hash of the salt
+  // itself (never the salt), so a receiving tab can tell
+  // "different sign-in" apart from "different text" and
+  // say to reload instead of staying silent. The salt
+  // is 128 random bits, so its hash fingerprint cannot
+  // be guessed back to the salt.
+  var carrySaltFpPromise = null;
+  function carrySaltFingerprint() {
+    if (!carryClearSalt || !window.crypto ||
+        !window.crypto.subtle) {
+      return Promise.resolve(null);
+    }
+    if (!carrySaltFpPromise) {
+      carrySaltFpPromise = window.crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(
+          "carry-clear-salt-fp\0" + carryClearSalt)
+      ).then(function (buf) {
+        return Array.prototype.map.call(
+          new Uint8Array(buf).slice(0, 8), function (b) {
+            return ("0" + b.toString(16)).slice(-2);
+          }).join("");
+      }).catch(function () { return null; });
+    }
+    return carrySaltFpPromise;
+  }
   function broadcastCarryClear(carry, kind, text) {
     var host = carry.closest
       ? carry.closest("[data-conversation]") : null;
     if (!host || !text || !text.trim()) return;
     var conversation = host.getAttribute(
       "data-conversation");
-    carryTextHash(conversation, kind, text).then(function (hash) {
+    Promise.all([
+      carryTextHash(conversation, kind, text),
+      carrySaltFingerprint(),
+    ]).then(function (parts) {
+      var hash = parts[0];
+      var saltFp = parts[1];
       if (!hash) {
         // Never fall back to plaintext, and never fail
         // silently: the operator should know other tabs
@@ -160,7 +194,7 @@
         window.localStorage.setItem(CARRY_CLEAR_KEY,
           JSON.stringify({ conversation: conversation,
             kind: kind, hash: hash, nonce: nonce,
-            at: Date.now() }));
+            salt_fp: saltFp || "", at: Date.now() }));
       } catch (err) { return; }
       window.setTimeout(function () {
         try {
@@ -230,6 +264,38 @@
         "that cleared it stay cleared.";
     });
   }
+  var staleSaltHintShown = false;
+  var seenCarryNonces = {};
+  function showStaleSaltHint(signal) {
+    // Once per page load, and only where this
+    // conversation is actually on the page: a crafted
+    // signal cannot spam the hint or reach other
+    // conversations. Nothing is cleared.
+    if (staleSaltHintShown) return;
+    var sections = document.querySelectorAll(
+      '[data-conversation="' + signal.conversation + '"]');
+    for (var i = 0; i < sections.length; i++) {
+      var carry = sections[i].querySelector(
+        '[data-current-body="' + signal.kind + '"], ' +
+        '[data-other-body="' + signal.kind + '"]');
+      var form = carry ? carry.closest("form") : null;
+      var status = form
+        ? form.querySelector("[data-carry-status]")
+        : null;
+      // Only warn where preserved text is actually
+      // held; a tab merely viewing the conversation
+      // has nothing stale to reload for.
+      if (!status || !carry.value.trim()) continue;
+      staleSaltHintShown = true;
+      status.textContent = "A clear from another tab " +
+        "could not be checked here because this tab " +
+        "may be using an older sign-in. Reload this " +
+        "tab, " +
+        "then check the " + signal.kind + " text in " +
+        "this section before continuing.";
+      return;
+    }
+  }
   window.addEventListener("storage", function (event) {
     if (event.key !== CARRY_CLEAR_KEY ||
         !event.newValue) return;
@@ -248,6 +314,29 @@
       // late must not clear text re-entered since).
       return;
     }
+    if (signal.nonce) {
+      // A re-broadcast signal must not clear text
+      // re-entered after the first delivery.
+      if (seenCarryNonces[signal.nonce]) return;
+      seenCarryNonces[signal.nonce] = true;
+    }
+    if (/^[0-9a-f]{16}$/.test(signal.salt_fp || "")) {
+      // Salt fingerprint present (track CO): a mismatch
+      // means the sending tab signed in separately, so
+      // no hash here can ever match. Say so once
+      // instead of silently keeping cleared text.
+      carrySaltFingerprint().then(function (fp) {
+        if (fp !== signal.salt_fp) {
+          showStaleSaltHint(signal);
+          return;
+        }
+        handleCarryClearSignal(signal);
+      });
+      return;
+    }
+    handleCarryClearSignal(signal);
+  });
+  function handleCarryClearSignal(signal) {
     document.querySelectorAll(
       '[data-conversation="' + signal.conversation + '"]'
     ).forEach(function (section) {
@@ -297,7 +386,7 @@
         });
       });
     });
-  });
+  }
   function draftBox(section, kind) {
     if (!section) return null;
     var boxes = [];

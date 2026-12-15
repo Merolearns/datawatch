@@ -800,6 +800,9 @@ RECOVERY_STEPS = [
     # Track CM: a clear addressed to another
     # conversation clears nothing here.
     "admin-cross-tab-isolation",
+    # Track CO: a stale-salt signal clears nothing and
+    # shows the reload hint.
+    "admin-stale-salt-hint",
 ]
 
 

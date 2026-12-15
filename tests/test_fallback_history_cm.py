@@ -189,9 +189,11 @@ def test_salted_signal_and_isolation_pinned():
     assert "kind + " in js
     assert "encode(text.trim())" not in js
     assert "if (!carryClearSalt" in js
-    # The signal itself never carries the salt.
+    # The signal itself never carries the salt, only
+    # its fingerprint (track CO).
     signal = js.split("JSON.stringify({ conversation:")[1]
-    assert "salt" not in signal.split("}")[0]
+    assert "carryClearSalt" not in signal.split("}")[0]
+    assert "salt_fp" in signal.split("}")[0]
     proof = (ROOT / "scripts"
              / "rendered_proof.py").read_text()
     driver = (ROOT / "scripts"

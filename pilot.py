@@ -1067,7 +1067,43 @@ def _count_source_fallback(conn):
         (_now().isoformat(),))
 
 
-def _source_fallback_stats(conn):
+def _admin_timezone(conn):
+    """The signed-in admin's timezone name, or None (CO).
+
+    Reset times stay stated in UTC; when the admin has
+    set a timezone on their account, the local time is
+    shown beside it so the history reads in their day.
+    """
+    row = conn.execute(
+        "SELECT timezone FROM users WHERE id = ?",
+        (session.get("user_id"),)).fetchone()
+    name = row[0] if row else None
+    return name if store.valid_timezone_name(name or "") \
+        else None
+
+
+def _reset_entry(created_at, metadata_json, username,
+                 tz_name=None):
+    """One fallback reset for display, aggregate only."""
+    try:
+        previous_total = json.loads(
+            metadata_json or "{}").get("previous_total")
+    except ValueError:
+        previous_total = None
+    if not isinstance(previous_total, int) or \
+            isinstance(previous_total, bool):
+        previous_total = None
+    return {
+        "at": (created_at or "")[:16].replace("T", " "),
+        "at_local": store.format_timestamp_in_timezone(
+            created_at, tz_name),
+        "tz_name": tz_name if tz_name else "",
+        "previous_total": previous_total,
+        "actor": username or "a former admin",
+    }
+
+
+def _source_fallback_stats(conn, tz_name=None):
     row = conn.execute(
         "SELECT total, last_at FROM"
         " support_source_fallback_counter WHERE id=1"
@@ -1090,19 +1126,8 @@ def _source_fallback_stats(conn):
             " WHERE a.event_type ="
             " 'support_source_fallback_reset'"
             " ORDER BY a.id DESC LIMIT 5"):
-        try:
-            previous_total = json.loads(
-                metadata_json or "{}").get("previous_total")
-        except ValueError:
-            previous_total = None
-        if not isinstance(previous_total, int) or \
-                isinstance(previous_total, bool):
-            previous_total = None
-        history.append({
-            "at": (created_at or "")[:16].replace("T", " "),
-            "previous_total": previous_total,
-            "actor": username or "a former admin",
-        })
+        history.append(_reset_entry(
+            created_at, metadata_json, username, tz_name))
     last_reset = history[0]["at"] if history else ""
     last_reset_total = (
         history[0]["previous_total"] if history else None)
@@ -1552,7 +1577,8 @@ def admin_support():
          source_fallback_reset_at,
          source_fallback_reset_total,
          source_fallback_history) = \
-            _source_fallback_stats(conn)
+            _source_fallback_stats(
+                conn, _admin_timezone(conn))
         conn.commit()
     for note_list in notes.values():
         _annotate_notes(note_list)
@@ -2172,6 +2198,56 @@ def admin_support_source_fallback_reset():
             )
         conn.commit()
     return _admin_back(done="source_fallback_reset")
+
+
+RESET_HISTORY_PAGE_SIZE = 25
+
+
+@bp.route("/admin/support/source-fallback-resets")
+@_admin_required
+def admin_support_source_fallback_resets():
+    """Every fallback counter reset, paginated (track CO).
+
+    The support page shows only the latest five; older
+    resets lived only in the audit log. This page lists
+    them all, newest first, aggregate only: time, who
+    reset it, and the count it cleared, never any text
+    or submitted code (none is stored). Pages walk by
+    audit id, so a reset landing mid-browse cannot shift
+    entries between pages.
+    """
+    before = request.args.get("before", type=int)
+    with _connect(_db()) as conn:
+        tz_name = _admin_timezone(conn)
+        total = conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE"
+            " event_type = 'support_source_fallback_reset'"
+        ).fetchone()[0]
+        where = (" WHERE a.event_type ="
+                 " 'support_source_fallback_reset'")
+        params = []
+        if before is not None and before > 0:
+            where += " AND a.id < ?"
+            params.append(before)
+        rows = conn.execute(
+            "SELECT a.id, a.created_at, a.metadata_json,"
+            " u.username FROM audit_log a"
+            " LEFT JOIN users u ON u.id = a.actor_user_id"
+            + where +
+            " ORDER BY a.id DESC LIMIT ?",
+            (*params, RESET_HISTORY_PAGE_SIZE + 1),
+        ).fetchall()
+    has_next = len(rows) > RESET_HISTORY_PAGE_SIZE
+    rows = rows[:RESET_HISTORY_PAGE_SIZE]
+    resets = [_reset_entry(r[1], r[2], r[3], tz_name)
+              for r in rows]
+    return render_template(
+        "admin_fallback_resets.html", resets=resets,
+        total=total, tz_name=tz_name or "",
+        next_before=rows[-1][0] if has_next and rows
+        else None,
+        paged=before is not None and before > 0,
+    )
 
 
 @bp.route("/beta-terms")
