@@ -41,21 +41,34 @@ _original_post = FlaskClient.post
 
 def _post_with_beta_accept(self, *args, **kwargs):
     path = args[0] if args else kwargs.get("path", "")
-    data = kwargs.get("data")
+    positional = len(args) > 1 and isinstance(args[1], dict)
+    data = args[1] if positional else kwargs.get("data")
     if (isinstance(path, str)
-            and path.split("?")[0].endswith("/register")
+            and path.split("?")[0] == "/register"
             and isinstance(data, dict)):
+        # Copy first: never mutate a caller fixture dict.
+        # Inject only when neither box is present, so an
+        # explicit partial acceptance stays partial.
         data = dict(data)
         if data.pop(NO_BETA_ACCEPT, None):
-            kwargs["data"] = data
-        elif "accept_beta" not in data:
+            pass
+        elif ("accept_beta" not in data
+                and "accept_limits" not in data):
             data["accept_beta"] = "1"
             data["accept_limits"] = "1"
-            kwargs["data"] = data
+        else:
+            data = None
+        if data is not None:
+            if positional:
+                args = (args[0], data) + args[2:]
+            else:
+                kwargs["data"] = data
     return _original_post(self, *args, **kwargs)
 
 
-FlaskClient.post = _post_with_beta_accept
+if not getattr(FlaskClient.post, "_beta_accept_wrap", False):
+    _post_with_beta_accept._beta_accept_wrap = True
+    FlaskClient.post = _post_with_beta_accept
 
 _original_create_user = store.create_user
 
@@ -75,4 +88,6 @@ def _create_user_accepted(db_path, username, *args, **kwargs):
     return user_id
 
 
-store.create_user = _create_user_accepted
+if not getattr(store.create_user, "_beta_accept_wrap", False):
+    _create_user_accepted._beta_accept_wrap = True
+    store.create_user = _create_user_accepted

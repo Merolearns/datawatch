@@ -88,3 +88,43 @@ def test_partial_acceptance_stays_blocked(app_client):
         db, store.get_user(db, "partial")["id"], "partial",
         created_at="2026-12-20T00:00:00+00:00")
     assert state["blocked"] and not state["accepted"]
+
+
+def test_register_form_offers_both_acceptance_boxes(app_client):
+    # The fixture injection must not mask a template rename:
+    # real users accept through these exact fields.
+    client, _db = app_client
+    page = client.get("/register").get_data(as_text=True)
+    assert 'name="accept_beta" value="1"' in page
+    assert 'name="accept_limits" value="1"' in page
+
+
+def test_sentinel_blocked_records_no_acceptance(app_client):
+    import sqlite3
+    client, db = app_client
+    client.post(
+        "/register",
+        data={"username": "norow",
+              "password": "password123",
+              "_test_no_beta_accept": "1"})
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM beta_acceptances"
+            " WHERE username = 'norow'").fetchone()[0]
+    assert rows == 0
+
+
+def test_create_user_inside_request_not_auto_accepted(
+        app_client):
+    # Request-context seeding mirrors app registration: no
+    # fixture acceptance, gate stays closed.
+    client, db = app_client
+    client.get("/")
+    app = client.application
+    with app.test_request_context("/register", method="POST"):
+        uid = store.create_user(
+            db, "inrequest", auth.hash_password("password123"))
+    state = pilot.beta_acceptance_state(
+        db, uid, "inrequest",
+        created_at="2026-12-20T00:00:00+00:00")
+    assert state["blocked"] and not state["accepted"]
