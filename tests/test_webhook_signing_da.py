@@ -90,9 +90,14 @@ def _capture(monkeypatch):
 def _verify(secret, sent):
     stamp = sent["headers"]["X-DataWatch-Timestamp"]
     assert abs(time.time() - int(stamp)) <= 300
+    probe = "1" if sent["headers"].get(
+        "X-DataWatch-Recovery-Test") == "1" else "0"
+    material = (
+        stamp + "."
+        + sent["headers"]["X-DataWatch-Delivery-Id"]
+        + "." + probe + ".").encode() + sent["body"]
     expected = "v1=" + hmac.new(
-        secret.encode(),
-        stamp.encode() + b"." + sent["body"],
+        secret.encode(), material,
         hashlib.sha256).hexdigest()
     return hmac.compare_digest(
         expected,

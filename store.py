@@ -9049,13 +9049,19 @@ def revoke_api_key(db_path, key_id, user_id) -> bool:
 _EPHEMERAL_SIGNING_SALT = secrets.token_bytes(32)
 
 
-def _signing_encryption_key():
+def _signing_keys():
+    """Separate encryption and MAC subkeys (track DA
+    review), domain-separated from every other use of
+    the app secret."""
     secret = os.environ.get("DATAWATCH_SECRET", "")
     root = (secret.encode("utf-8") if secret
             else _EPHEMERAL_SIGNING_SALT)
-    return hmac.new(
-        root, b"datawatch/webhook-signing-encryption/key/v1",
-        hashlib.sha256).digest()
+    derive = lambda label: hmac.new(
+        root, label, hashlib.sha256).digest()
+    return (
+        derive(b"datawatch/webhook-signing-encryption/key/v1"),
+        derive(b"datawatch/webhook-signing-mac/key/v1"),
+    )
 
 
 def _signing_keystream(key, nonce, length):
@@ -9070,22 +9076,26 @@ def _signing_keystream(key, nonce, length):
     return out[:length]
 
 
-def _encrypt_signing_secret(raw):
-    key = _signing_encryption_key()
+def _encrypt_signing_secret(raw, dataset_id):
+    enc_key, mac_key = _signing_keys()
     nonce = secrets.token_bytes(16)
     plain = raw.encode("utf-8")
-    stream = _signing_keystream(key, nonce, len(plain))
+    stream = _signing_keystream(enc_key, nonce, len(plain))
     cipher = bytes(a ^ b for a, b in zip(plain, stream))
+    # AAD binds the ciphertext to its dataset, so a row
+    # transplanted to another dataset cannot decrypt.
     mac = hmac.new(
-        key, b"mac" + nonce + cipher, hashlib.sha256
-    ).digest()
+        mac_key,
+        b"mac" + str(dataset_id).encode("ascii")
+        + b"." + nonce + cipher,
+        hashlib.sha256).digest()
     encode = lambda part: base64.urlsafe_b64encode(
         part).decode("ascii").rstrip("=")
     return ".".join(
         ("v1", encode(nonce), encode(cipher), encode(mac)))
 
 
-def _decrypt_signing_secret(stored):
+def _decrypt_signing_secret(stored, dataset_id):
     try:
         version, nonce_s, cipher_s, mac_s = stored.split(".")
         if version != "v1":
@@ -9096,13 +9106,15 @@ def _decrypt_signing_secret(stored):
             decode(nonce_s), decode(cipher_s), decode(mac_s))
     except (ValueError, AttributeError):
         return None
-    key = _signing_encryption_key()
+    enc_key, mac_key = _signing_keys()
     expected = hmac.new(
-        key, b"mac" + nonce + cipher, hashlib.sha256
-    ).digest()
+        mac_key,
+        b"mac" + str(dataset_id).encode("ascii")
+        + b"." + nonce + cipher,
+        hashlib.sha256).digest()
     if not hmac.compare_digest(mac, expected):
         return None
-    stream = _signing_keystream(key, nonce, len(cipher))
+    stream = _signing_keystream(enc_key, nonce, len(cipher))
     try:
         return bytes(
             a ^ b for a, b in zip(cipher, stream)
@@ -9124,10 +9136,11 @@ def set_webhook_signing_secret(db_path, dataset_id, raw,
     now = _utc_now()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        existed = conn.execute(
-            "SELECT 1 FROM webhook_signing_secrets"
+        prior = conn.execute(
+            "SELECT fingerprint FROM webhook_signing_secrets"
             " WHERE dataset_id = ?", (dataset_id,),
-        ).fetchone() is not None
+        ).fetchone()
+        existed = prior is not None
         conn.execute(
             "INSERT INTO webhook_signing_secrets"
             " (dataset_id, secret_enc, fingerprint,"
@@ -9137,7 +9150,7 @@ def set_webhook_signing_secret(db_path, dataset_id, raw,
             "  secret_enc = excluded.secret_enc,"
             "  fingerprint = excluded.fingerprint,"
             "  updated_at = excluded.updated_at",
-            (dataset_id, _encrypt_signing_secret(raw),
+            (dataset_id, _encrypt_signing_secret(raw, dataset_id),
              fingerprint, now, now),
         )
         _audit(
@@ -9148,6 +9161,9 @@ def set_webhook_signing_secret(db_path, dataset_id, raw,
             + ("rotated" if existed else "created"),
             actor_user_id=actor_user_id,
             dataset_id=dataset_id,
+            old_fingerprint=(
+                prior["fingerprint"] if prior else None),
+            new_fingerprint=fingerprint,
         )
     return fingerprint
 
@@ -9167,7 +9183,7 @@ def get_webhook_signing_secret(db_path, dataset_id):
         ).fetchone()
     if row is None:
         return None
-    return _decrypt_signing_secret(row["secret_enc"])
+    return _decrypt_signing_secret(row["secret_enc"], dataset_id)
 
 
 def webhook_signing_status(db_path, dataset_id):
@@ -9192,7 +9208,7 @@ def webhook_signing_status(db_path, dataset_id):
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "usable": _decrypt_signing_secret(
-            row["secret_enc"]) is not None,
+            row["secret_enc"], dataset_id) is not None,
     }
 
 
