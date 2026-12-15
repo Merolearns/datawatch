@@ -1428,6 +1428,15 @@ def _measurement_hooks(app):
             + str(mail_counts["circuit_open"])
             + " (daily cap "
             + str(mailer.daily_cap()) + ")")
+        pools = mailer.pool_usage()
+        lines.append(
+            "Mail cap usage today by pool: alert "
+            + str(pools["alert"][0]) + " of "
+            + str(pools["alert"][1])
+            + ", other (verification and reset) "
+            + str(pools["other"][0]) + " of "
+            + str(pools["other"][1])
+            + " daily cap")
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(

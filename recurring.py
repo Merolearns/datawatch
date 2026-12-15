@@ -157,6 +157,12 @@ def _partials():
             "webhook_deliveries": store.list_webhook_deliveries(
                 _db(), dataset_id, limit=10
             ),
+            "webhook_dropped": store.webhook_dropped_counts(
+                _db(), dataset_id, days=7
+            ),
+            "webhook_pause_until": monitor.webhook_circuit_resume(
+                _db(), dataset_id
+            ),
             "webhook_test": (
                 request.args.get("webhook_test")
                 if request.args.get("webhook_test")

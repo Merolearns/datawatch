@@ -474,6 +474,49 @@ def usage():
         return attempts, daily_cap()
 
 
+def pool_usage():
+    """Today's mail cap usage split by pool, for the ops page.
+
+    Returns {"alert": (used, cap), "other": (used, cap)}.
+    Alert mail is capped at half the daily cap; other mail
+    (verification, reset) counts against the full daily cap,
+    so its used count is the total minus alert sends and its
+    cap is the daily cap. Reads persisted counts when the
+    app database is known, like usage().
+    """
+    cap = daily_cap()
+    alert_cap = max(1, cap // 2) if cap else 0
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    counts = None
+    db_path = _guard_db_path()
+    if db_path:
+        try:
+            import sqlite3
+
+            conn = sqlite3.connect(db_path, timeout=5)
+            try:
+                rows = conn.execute(
+                    "SELECT pool, attempts FROM mail_send_guard "
+                    "WHERE day = ?",
+                    (today.isoformat(),)).fetchall()
+                counts = dict(rows)
+            finally:
+                conn.close()
+        except Exception:
+            counts = None
+    if counts is None:
+        with _guard_lock:
+            counts = (
+                dict(_guard["pools"])
+                if _guard["day"] == today else {})
+    alert_used = counts.get("alert", 0)
+    total_used = counts.get("total", 0)
+    return {
+        "alert": (alert_used, alert_cap),
+        "other": (max(0, total_used - alert_used), cap),
+    }
+
+
 def _reset_send_guards():
     """Test hook: clear cap and circuit state between cases."""
     with _guard_lock:

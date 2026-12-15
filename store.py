@@ -8660,6 +8660,17 @@ def _delete_dataset_rows(conn, dataset_id):
     )
     conn.execute(f"DELETE FROM violations WHERE run_id IN ({run_ids})", (dataset_id,))
     conn.execute(f"DELETE FROM share_links WHERE run_id IN ({run_ids})", (dataset_id,))
+    # Breaker state lives in monitor's table, created lazily;
+    # purge the row with the dataset so no orphan pause is
+    # left behind (track CJ).
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'webhook_circuit'"
+    ).fetchone():
+        conn.execute(
+            "DELETE FROM webhook_circuit WHERE dataset_id = ?",
+            (dataset_id,),
+        )
     for table in (
         "alerts",
         "alert_rules",
@@ -10290,6 +10301,43 @@ def list_webhook_deliveries(db_path, dataset_id, limit=10):
             (dataset_id, limit),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+# Stop reasons recorded with zero attempts: the alert was
+# dropped before any network send, not attempted and failed.
+WEBHOOK_DROP_REASONS = (
+    "circuit_open",
+    "dataset_capped",
+    "host_capped",
+    "global_capped",
+    "queue_full",
+)
+
+
+def webhook_dropped_counts(db_path, dataset_id, days=7):
+    """Dropped alert counts by stop reason over the last days.
+
+    Test sends and attempted-but-failed deliveries are not
+    drops. Returns a dict of reason to count, only reasons
+    that happened. The delivery log keeps the newest 50 rows
+    per dataset, so a very busy dataset can undercount older
+    drops inside the window; the page wording says so.
+    """
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=days)
+    ).isoformat()
+    marks = ", ".join("?" for _ in WEBHOOK_DROP_REASONS)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT error_type, COUNT(*) AS n"
+            " FROM webhook_deliveries"
+            " WHERE dataset_id = ? AND is_test = 0"
+            " AND attempts = 0 AND created_at >= ?"
+            f" AND error_type IN ({marks})"
+            " GROUP BY error_type",
+            (dataset_id, cutoff, *WEBHOOK_DROP_REASONS),
+        ).fetchall()
+    return {row["error_type"]: row["n"] for row in rows}
 
 
 def get_user_by_email(db_path, email):

@@ -124,6 +124,14 @@
 {% elif rv.webhook_test == "limited" %}
 <p class="error" role="alert">Too many test webhooks for this dataset. Try again later.</p>
 {% endif %}
+{% if rv.webhook_pause_until %}
+<p class="error" role="alert">Webhook alerts are paused after repeated delivery failures. Sending resumes at {{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC, or sooner if a test webhook succeeds. Alerts raised while paused are dropped, not queued.</p>
+{% endif %}
+{% if rv.webhook_dropped %}
+<p class="muted small">At least these webhook alerts were dropped in the last 7 days (stopped before sending, not retried):
+{% for reason, count in rv.webhook_dropped|dictsort %}{{ count }} {% if reason == "circuit_open" %}while paused after repeated failures{% elif reason == "dataset_capped" %}over this dataset's hourly limit{% elif reason == "host_capped" %}over the hourly limit for the receiving host{% elif reason == "global_capped" %}over the app-wide hourly limit{% elif reason == "queue_full" %}because the delivery queue was full{% else %}{{ reason }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.
+Counts come from the delivery log below, which keeps the newest 50 attempts, so a very busy dataset may have dropped more than shown.</p>
+{% endif %}
 {% if rv.webhook_deliveries %}
 <h3>Webhook delivery log</h3>
 <p class="muted small">Recent delivery attempts, newest first. The log keeps the newest 50 attempts per dataset for up to 90 days and never stores the webhook URL or message body.</p>
@@ -143,7 +151,7 @@
       <td>{{ "Test" if d.is_test else "Alert" }}</td>
       <td>{{ "Delivered" if d.outcome == "delivered" else "Failed" }}</td>
       <td>
-        {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Delivery queue was full{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
+        {% if d.http_status %}HTTP {{ d.http_status }}{% elif d.error_type == "queue_full" %}Dropped: delivery queue was full{% elif d.error_type == "circuit_open" %}Dropped: paused after repeated failures{% elif d.error_type == "dataset_capped" %}Dropped: over this dataset's hourly limit{% elif d.error_type == "host_capped" %}Dropped: over the receiving host's hourly limit{% elif d.error_type == "global_capped" %}Dropped: over the app-wide hourly limit{% elif d.error_type %}Network error ({{ d.error_type }}){% else %}No response{% endif %}
         {% if d.attempts > 1 %} after {{ d.attempts }} attempts{% endif %}
       </td>
     </tr>

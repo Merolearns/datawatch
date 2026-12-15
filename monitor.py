@@ -309,6 +309,42 @@ def _note_webhook_outcome(db_path, dataset_id, result):
             dataset_id, WEBHOOK_CIRCUIT_OPEN_SECONDS)
 
 
+def webhook_circuit_resume(db_path, dataset_id):
+    """ISO UTC time the dataset's webhook pause ends, or None.
+
+    Reads the persisted breaker first; when the database is
+    unreadable, falls back to the in-process mirror so the
+    dataset page still names a resume time.
+    """
+    import datetime
+
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            row = conn.execute(
+                "SELECT open_until FROM webhook_circuit "
+                "WHERE dataset_id = ?", (dataset_id,)).fetchone()
+            conn.commit()
+        finally:
+            conn.close()
+        if row and row[0] > time.time():
+            return datetime.datetime.fromtimestamp(
+                row[0], datetime.timezone.utc).isoformat()
+        if row:
+            return None
+    except Exception:
+        pass
+    with _webhook_guard_lock:
+        until = _webhook_open_until.get(
+            (str(db_path), dataset_id), 0.0)
+    remaining = until - time.monotonic()
+    if remaining <= 0:
+        return None
+    return (
+        datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(seconds=remaining)).isoformat()
+
+
 def reset_webhook_circuit(db_path, dataset_id):
     """Clear one dataset's breaker, e.g. after its webhook URL
     changes: a new endpoint must not inherit the old one's
