@@ -73,7 +73,7 @@ def test_ops_backup_job_run_state(tmp_path, monkeypatch):
     assert "last backup job run" in body
     assert "at stage offhost" in body
     status_path.write_text(json.dumps({
-        "last_run_at": "2026-12-15T04:30:00Z",
+        "last_run_at": "2020-01-01T04:30:00Z",
         "last_result": "ok",
     }), encoding="utf-8")
     body = client.get("/admin/ops").get_data(as_text=True)
