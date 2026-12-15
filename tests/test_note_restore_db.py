@@ -58,8 +58,8 @@ def test_post_restore_tab_bound_required():
     start = driver.index(
         'step("admin-post-restore-tab-stops"')
     block = driver[start:start + 400]
-    assert "postTabs.length >= 15" in block
-    assert "postTabs.length <= 110" in block
+    assert "postTabs.length >= 65" in block
+    assert "postTabs.length <= 77" in block
 
 
 def test_stale_paste_sibling_status_unchanged():

@@ -1689,10 +1689,27 @@ async function keyboardRecovery(sessionId) {
       // The preserve disclosure is open in this step,
       // so a hidden status would mean the operator
       // never sees why the paste cleared.
-      const rect = status
-        ? status.getBoundingClientRect() : null;
       const style = status
         ? getComputedStyle(status) : null;
+      // Track DD: the status must be rendered and
+      // reachable in the viewport, not only present
+      // in the DOM. The
+      // operator just cleared the reply box, which can
+      // leave the status above the fold; scroll it
+      // into view the way the operator would, then
+      // require real intersection. The pre-scroll
+      // reading is reported in the step detail.
+      const intersects = (r) => !!r && r.bottom > 0 &&
+        r.top < window.innerHeight && r.right > 0 &&
+        r.left < window.innerWidth;
+      const statusInViewportBefore = status
+        ? intersects(status.getBoundingClientRect())
+        : false;
+      if (status && !statusInViewportBefore) {
+        status.scrollIntoView({ block: "nearest" });
+      }
+      const rect = status
+        ? status.getBoundingClientRect() : null;
       const sibling = main ? main.querySelector(
         '[data-current-body="note"]') : null;
       const siblingForm = sibling
@@ -1710,11 +1727,14 @@ async function keyboardRecovery(sessionId) {
           rect.width > 0 && style.display !== "none" &&
           style.visibility !== "hidden" &&
           Number(style.opacity) > 0,
+        statusInViewportBefore,
+        statusInViewport: intersects(rect),
       };
     })()`);
     await step("admin-stale-paste-cleared",
       summaryHit && carryHit && pasteReady &&
         state.carry === "" && state.statusVisible &&
+        state.statusInViewport &&
         state.siblingStatus === siblingStatusBefore &&
         state.siblingValue === siblingValueBefore &&
         state.status.includes(
@@ -1726,7 +1746,11 @@ async function keyboardRecovery(sessionId) {
         " status " + JSON.stringify(state.status) +
         " sibling-status " +
         JSON.stringify(state.siblingStatus) +
-        " status-visible " + state.statusVisible);
+        " status-visible " + state.statusVisible +
+        " status-in-viewport " +
+        state.statusInViewport +
+        " (before scroll " +
+        state.statusInViewportBefore + ")");
 
     // Clear propagation and cross-form sync (track BZ):
     // the seeded discarded version gives this conversation
@@ -2650,9 +2674,14 @@ async function keyboardRecovery(sessionId) {
       "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
       "return true; })()");
     const adminTabs = await tabTraversal(sessionId, 400);
+    // Track DD: actual count measured 69 locally;
+    // bound is actual plus/minus six so a control
+    // explosion or collapse fails, not only a
+    // runaway page.
     await step("admin-tab-stops",
-      adminTabs.length >= 15 && adminTabs.length <= 80,
-      adminTabs.length + " tab stops on admin support");
+      adminTabs.length >= 63 && adminTabs.length <= 75,
+      adminTabs.length +
+        " tab stops on admin support (bound 63-75)");
 
     // Second conversation restore (track CZ), after
     // the tab-stop bound: restoring parks more
@@ -2679,15 +2708,35 @@ async function keyboardRecovery(sessionId) {
         return box ? box.value : "missing";
       };
       const main = bySubject("Proof support thread");
+      const second = bySubject(
+        "Second proof support thread");
+      // Track DD: exact restore label. The seed parks
+      // older and newest a minute apart, so the older
+      // version's button label carries an earlier
+      // minute than the newest version's parked time.
+      // Versions parked within one minute share a
+      // label; there the preview text beside the
+      // button tells them apart instead.
+      const labels = second ? Array.from(
+        second.querySelectorAll(
+          "button[aria-label^='Restore reply version']"))
+        .map((b) => b.getAttribute("aria-label")) : [];
+      const parked = second ? Array.from(
+        second.textContent.matchAll(
+          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\s+UTC/g))
+        .map((m) => m[1]) : [];
       return {
         mainReply: replyOf(main),
         mainRestoreCount: main ? main.querySelectorAll(
           "button[aria-label^='Restore']").length : -1,
-        secondReply: replyOf(
-          bySubject("Second proof support thread")),
+        secondReply: replyOf(second),
+        secondReplyLabels: labels,
+        secondParked: parked,
       };
     })()`);
     const mainReplyBefore = state.mainReply;
+    const secondReplyLabels = state.secondReplyLabels;
+    const secondParked = state.secondParked;
     const mainRestoreCountBefore =
       state.mainRestoreCount;
     const secondReplyBefore = state.secondReply;
@@ -2705,6 +2754,17 @@ async function keyboardRecovery(sessionId) {
       '.startsWith("Restore reply version") && ' +
       inSecondSection);
     const secondRestoreHit = hit.found;
+    const secondRestoreLabel = await evaluate(sessionId,
+      "document.activeElement ? document.activeElement" +
+      ".getAttribute('aria-label') : null");
+    const secondRestoreInSection = await evaluate(sessionId,
+      "(() => { const el = document.activeElement;" +
+      " const section = el ? el.closest(" +
+      "'section[data-conversation]') : null;" +
+      " const head = section ?" +
+      " section.querySelector('h2') : null;" +
+      " return !!head && head.textContent.trim() ===" +
+      " 'Second proof support thread'; })()");
     // Marker dies with the pre-restore document, so
     // the wait below proves the value survived the
     // reload, not an optimistic pre-reload update.
@@ -2751,8 +2811,17 @@ async function keyboardRecovery(sessionId) {
           : "",
       };
     })()`);
+    const secondReplyLabelOk =
+      secondReplyLabels.length === 1 &&
+      secondRestoreLabel === secondReplyLabels[0] &&
+      /^Restore reply version from \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC instead$/
+        .test(secondRestoreLabel || "") &&
+      secondParked.length > 0 &&
+      secondParked.every((parked) =>
+        secondRestoreLabel.slice(27, 43) < parked);
     await step("admin-second-restore",
-      secondRestoreHit &&
+      secondRestoreHit && secondRestoreInSection &&
+        secondReplyLabelOk &&
         secondReplyBefore ===
           "Newest second parked reply version." &&
         state.secondReply ===
@@ -2763,6 +2832,9 @@ async function keyboardRecovery(sessionId) {
         state.secondText.includes(
           "Newest second parked reply version."),
       "restore-hit " + secondRestoreHit +
+        " restore-label " +
+        JSON.stringify(secondRestoreLabel) +
+        " parked " + JSON.stringify(secondParked) +
         " second-before " +
         JSON.stringify(secondReplyBefore) +
         " second-after " +
@@ -2799,19 +2871,30 @@ async function keyboardRecovery(sessionId) {
         return box ? box.value : "missing";
       };
       const main = bySubject("Proof support thread");
+      const second = bySubject(
+        "Second proof support thread");
+      const labels = second ? Array.from(
+        second.querySelectorAll(
+          "button[aria-label^='Restore note version']"))
+        .map((b) => b.getAttribute("aria-label")) : [];
+      const parked = second ? Array.from(
+        second.textContent.matchAll(
+          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\s+UTC/g))
+        .map((m) => m[1]) : [];
       return {
         mainNote: noteOf(main),
         mainRestoreCount: main ? main.querySelectorAll(
           "button[aria-label^='Restore']").length : -1,
-        secondNote: noteOf(
-          bySubject("Second proof support thread")),
-        secondNoteForms: noteForms(
-          bySubject("Second proof support thread"))
-          .length,
+        secondNote: noteOf(second),
+        secondNoteForms: noteForms(second).length,
         mainNoteForms: noteForms(main).length,
+        secondNoteLabels: labels,
+        secondParked: parked,
       };
     })()`);
     const mainNoteBefore = state.mainNote;
+    const secondNoteLabels = state.secondNoteLabels;
+    const secondNoteParked = state.secondParked;
     const mainNoteRestoreCountBefore =
       state.mainRestoreCount;
     const secondNoteBefore = state.secondNote;
@@ -2828,6 +2911,18 @@ async function keyboardRecovery(sessionId) {
       '.startsWith("Restore note version") && ' +
       inSecondSection);
     const secondNoteRestoreHit = hit.found;
+    const secondNoteRestoreLabel =
+      await evaluate(sessionId,
+        "document.activeElement ? document.activeElement" +
+        ".getAttribute('aria-label') : null");
+    const secondNoteRestoreInSection = await evaluate(sessionId,
+      "(() => { const el = document.activeElement;" +
+      " const section = el ? el.closest(" +
+      "'section[data-conversation]') : null;" +
+      " const head = section ?" +
+      " section.querySelector('h2') : null;" +
+      " return !!head && head.textContent.trim() ===" +
+      " 'Second proof support thread'; })()");
     await evaluate(sessionId,
       "window.__proofPreNoteRestore = true; true");
     await pressKey(sessionId, "Enter", "Enter", 13);
@@ -2884,8 +2979,18 @@ async function keyboardRecovery(sessionId) {
           : "",
       };
     })()`);
+    const secondNoteLabelOk =
+      secondNoteLabels.length === 1 &&
+      secondNoteRestoreLabel === secondNoteLabels[0] &&
+      /^Restore note version from \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC instead$/
+        .test(secondNoteRestoreLabel || "") &&
+      secondNoteParked.length > 0 &&
+      secondNoteParked.every((parked) =>
+        secondNoteRestoreLabel.slice(26, 42) < parked);
     await step("admin-second-note-restore",
       secondNoteRestoreHit &&
+        secondNoteRestoreInSection &&
+        secondNoteLabelOk &&
         state.secondNoteForms === 1 &&
         state.mainNoteForms === 1 &&
         secondNoteBefore ===
@@ -2898,6 +3003,9 @@ async function keyboardRecovery(sessionId) {
         state.secondText.includes(
           "Newest second parked note version."),
       "restore-hit " + secondNoteRestoreHit +
+        " restore-label " +
+        JSON.stringify(secondNoteRestoreLabel) +
+        " parked " + JSON.stringify(secondNoteParked) +
         " second-before " +
         JSON.stringify(secondNoteBefore) +
         " second-after " +
@@ -2922,10 +3030,15 @@ async function keyboardRecovery(sessionId) {
       "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
       "return true; })()");
     const postTabs = await tabTraversal(sessionId, 400);
+    // Track DD: actual count measured 71 locally
+    // (69 pre-restore plus one parked version per
+    // restore); bound is actual plus/minus six.
     await step("admin-post-restore-tab-stops",
-      postTabs.length >= 15 && postTabs.length <= 110,
+      postTabs.length >= 65 && postTabs.length <= 77 &&
+        postTabs.length === adminTabs.length + 2,
       postTabs.length +
-        " tab stops on admin support after restores");
+        " tab stops on admin support after restores" +
+        " (bound 65-77)");
 
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
