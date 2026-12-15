@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Pilot: a rehearsal script now walks the "
+            "whole first-pilot journey on synthetic "
+            "data (checker, sign-up acceptance, "
+            "contract, deliveries, share link, "
+            "alerts, export) and reports each step, "
+            "so the path is proven before a real "
+            "pilot is invited.",
             "Safety: the 8 MB edge body cap is now "
             "applied on the live server and verified, "
             "behind the app cap that refuses oversize "
