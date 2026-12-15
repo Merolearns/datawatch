@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Accessibility: the restored-draft "
+            "announcement now waits until keyboard focus "
+            "has settled in the restored box, so screen "
+            "readers hear the focus move and the restored "
+            "version as two clear steps.",
             "Visibility: if the daily signing-overlap "
             "purge is interrupted partway, the ops page "
             "now shows when it started and how much it "
