@@ -1672,7 +1672,9 @@ async function keyboardRecovery(sessionId) {
       state.destination === "" && state.reply === "";
     hit = await tabUntil(sessionId,
       'el.tagName === "BUTTON" && el.textContent.trim() === ' +
-      '"Restore this version instead"');
+      '"Restore this version instead" && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.startsWith("Restore reply version")');
     await pressKey(sessionId, "Enter", "Enter", 13);
     await waitFor(sessionId,
       "document.body.textContent.includes(" +
@@ -1764,7 +1766,9 @@ async function keyboardRecovery(sessionId) {
       state.actions[1].includes("draft-restore");
     hit = await tabUntil(sessionId,
       'el.tagName === "BUTTON" && el.textContent.trim() === ' +
-      '"Restore this version instead"');
+      '"Restore this version instead" && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.startsWith("Restore reply version")');
     await pressKey(sessionId, "Enter", "Enter", 13);
     await waitFor(sessionId,
       "document.body.textContent.includes(" +
