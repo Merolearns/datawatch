@@ -238,6 +238,26 @@ def seed(db_path, password):
         conn.execute(
             "UPDATE users SET is_admin=1 WHERE id=?",
             (admin_id,))
+        # Track CS: a second real conversation, seeded
+        # first so its lower id sorts after the main
+        # thread (unhandled first, then id descending),
+        # with parked reply versions of its own. The
+        # stale-salt hint must show in both real
+        # sections, not a cloned section.
+        cur = conn.execute(
+            "INSERT INTO support_messages"
+            " (user_id, subject, body, created_at)"
+            " VALUES (?, 'Second proof support thread',"
+            " 'The second checker rejected my file.', ?)",
+            (task_user, now))
+        second_message_id = cur.lastrowid
+        for body in ("Older second parked reply version.",
+                     "Newest second parked reply version."):
+            conn.execute(
+                "INSERT INTO support_drafts"
+                " (operator_user_id, message_id, kind, body,"
+                " created_at) VALUES (?, ?, 'reply', ?, ?)",
+                (admin_id, second_message_id, body, now))
         cur = conn.execute(
             "INSERT INTO support_messages"
             " (user_id, subject, body, created_at)"

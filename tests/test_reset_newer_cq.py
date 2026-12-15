@@ -117,12 +117,13 @@ def test_newer_stable_under_inserts(app_client):
         f"?after={newer}").get_data(as_text=True)
     assert counts(back) == list(range(159, 134, -1))
     assert 999 not in counts(back)
-    # Bogus cursors fall back safely.
+    # Bogus cursors clamp to the nearest page with a
+    # notice (track CS), never an empty page.
     bogus = client.get(
         "/admin/support/source-fallback-resets"
         "?after=999999999").get_data(as_text=True)
-    assert "No fallback counter resets" in bogus or \
-        counts(bogus) == []
+    assert counts(bogus) == [999] + list(range(159, 135, -1))
+    assert "newest page" in bogus
 
 
 def test_per_section_hint_pinned():

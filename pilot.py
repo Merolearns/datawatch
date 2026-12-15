@@ -2216,21 +2216,74 @@ def admin_support_source_fallback_resets():
     audit id, so a reset landing mid-browse cannot shift
     entries between pages.
     """
+    raw_before = request.args.get("before")
+    raw_after = request.args.get("after")
     before = request.args.get("before", type=int)
     after = request.args.get("after", type=int)
+    # Bogus cursors clamp to the nearest page with a
+    # notice (track CS), instead of an empty page that
+    # looks like the history vanished. A cursor that is
+    # not a positive whole number, both cursors at once,
+    # or a cursor past either end of the history all
+    # land on the closest real page.
+    cursor_notice = ""
+    if raw_before is not None and raw_after is not None:
+        cursor_notice = (
+            "That paging link named two directions at "
+            "once, so you are on the newest page.")
+        before = after = None
+    elif raw_before is not None and (
+            before is None or before <= 0):
+        cursor_notice = (
+            "That paging link was not valid, so you are "
+            "on the newest page.")
+        before = None
+    elif raw_after is not None and (
+            after is None or after <= 0):
+        cursor_notice = (
+            "That paging link was not valid, so you are "
+            "on the newest page.")
+        after = None
     with _connect(_db()) as conn:
         tz_name = _admin_timezone(conn)
-        total = conn.execute(
-            "SELECT COUNT(*) FROM audit_log WHERE"
+        total, min_id, max_id = conn.execute(
+            "SELECT COUNT(*), MIN(id), MAX(id)"
+            " FROM audit_log WHERE"
             " event_type = 'support_source_fallback_reset'"
-        ).fetchone()[0]
+        ).fetchone()
+        if total and after is not None and after >= max_id:
+            cursor_notice = (
+                "That paging link pointed past the newest "
+                "reset, so you are on the newest page.")
+            after = None
+        elif total and after is not None and after < min_id:
+            cursor_notice = (
+                "That paging link pointed before the "
+                "oldest reset, so you are on the oldest "
+                "page.")
+            # The newer-step fetch from below the oldest
+            # id already returns the oldest page.
+        elif total and before is not None and \
+                before <= min_id:
+            cursor_notice = (
+                "That paging link pointed past the oldest "
+                "reset, so you are on the oldest page.")
+            # Fetch the oldest page directly below.
+            before = None
+            after = min_id - 1
+        elif total and before is not None and \
+                before > max_id + 1:
+            cursor_notice = (
+                "That paging link pointed past the newest "
+                "reset, so you are on the newest page.")
+            before = None
         base = ("SELECT a.id, a.created_at,"
                 " a.metadata_json, u.username"
                 " FROM audit_log a LEFT JOIN users u"
                 " ON u.id = a.actor_user_id WHERE"
                 " a.event_type ="
                 " 'support_source_fallback_reset'")
-        if after is not None and after > 0:
+        if after is not None:
             # Newer step (track CQ): the page of resets
             # immediately newer than the cursor, fetched
             # oldest-first so inserts above cannot shift
@@ -2277,6 +2330,7 @@ def admin_support_source_fallback_resets():
     return render_template(
         "admin_fallback_resets.html", resets=resets,
         total=total, tz_name=tz_name or "",
+        cursor_notice=cursor_notice,
         next_before=rows[-1][0] if has_older and rows
         else None,
         next_after=rows[0][0] if has_newer and rows
