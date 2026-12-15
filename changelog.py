@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Visibility: recovery test deliveries now "
+            "carry a header marking them as the test "
+            "that proves an endpoint after a pause, "
+            "without changing the alert body, and the "
+            "ops page lists the last ten hourly-cap "
+            "backfills after a database outage.",
             "Visibility: the recovery test delivery "
             "sent first after a webhook pause is now "
             "labeled in the delivery log and counted "

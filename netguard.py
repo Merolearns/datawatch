@@ -420,9 +420,16 @@ def fetch_https_csv(
 
 
 def post_https_json(
-    url, payload, timeout=5, resolver=socket.getaddrinfo, connector=pinned_connection
+    url, payload, timeout=5, resolver=socket.getaddrinfo,
+    connector=pinned_connection, extra_headers=None
 ):
-    """POST JSON over pinned HTTPS without following redirects. Returns status."""
+    """POST JSON over pinned HTTPS without following redirects. Returns status.
+
+    extra_headers (track CR) carries caller markers such
+    as the recovery-test probe header; names and values
+    are fixed strings chosen by the caller, never user
+    input, and cannot override the transport headers.
+    """
     deadline = time.monotonic() + timeout
     body = json.dumps(payload).encode("utf-8")
     conn, target = _open(url, resolver, connector, deadline)
@@ -434,6 +441,7 @@ def post_https_json(
             target,
             body=body,
             headers={
+                **(extra_headers or {}),
                 "Content-Type": "application/json",
                 "User-Agent": USER_AGENT,
                 "Connection": "close",

@@ -48,10 +48,14 @@ pause expires, one probe send proves the provider first
 (track CP): other mail is dropped until it resolves, a
 provider failure reopens the pause, and a permanent
 recipient error releases the probe without reopening,
-because the provider answered.
+because the provider answered. Probe sends carry a
+provider idempotency key (track CR) so a crash after
+provider acceptance cannot duplicate the probe mail
+within the provider dedupe window.
 """
 
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -439,7 +443,7 @@ def _circuit_admit():
                 _guard["probe_until"] = (
                     now + CIRCUIT_PROBE_SECONDS)
                 mirror = _guard["probe_until"]
-            return (None, ("db", claim, mirror))
+            return (None, ("db", claim, mirror, open_until))
         if mirror_open > 0:
             # Expired pause exists only in the mirror
             # (database was down when it opened).
@@ -449,7 +453,8 @@ def _circuit_admit():
                 _guard["probe_until"] = (
                     now + CIRCUIT_PROBE_SECONDS)
                 claim = _guard["probe_until"]
-            return (None, ("mirror", claim))
+            return (None, ("mirror", claim, claim,
+                           mirror_open))
         return (None, None)
     with _guard_lock:
         if now < _guard["open_until"]:
@@ -459,7 +464,9 @@ def _circuit_admit():
                 return ("circuit_open", None)
             _guard["probe_until"] = (
                 now + CIRCUIT_PROBE_SECONDS)
-            return (None, ("mirror", _guard["probe_until"]))
+            return (None, ("mirror", _guard["probe_until"],
+                           _guard["probe_until"],
+                           _guard["open_until"]))
     return (None, None)
 
 
@@ -1058,10 +1065,34 @@ def send_now(to, subject, text, *, kind="mail"):
         # Subjects can carry user text (dataset names); a newline must
         # never reach a mail header, even through a JSON API.
         subject = " ".join(subject.splitlines())[:200]
+        headers = {"Authorization": f"Bearer {api_key}"}
+        if probe_claim is not None:
+            # Duplicate guard (track CR): Resend honors
+            # Idempotency-Key for 24 hours. The key is
+            # scoped to this pause incident (its expiry
+            # instant) plus the mail content, so a probe
+            # that crashes after provider acceptance and
+            # is retried as a new probe of the same mail
+            # in the same incident reuses the key and
+            # the provider returns the first result
+            # instead of sending twice, while a later
+            # incident with identical mail gets a fresh
+            # key and really sends. The key is a hash:
+            # no address or body leaves in it.
+            incident = (
+                repr(probe_claim[3])
+                if len(probe_claim) > 3 else "unknown")
+            digest = hashlib.sha256(
+                "\0".join(
+                    (incident, kind, to.strip().lower(),
+                     subject, text)).encode("utf-8")
+            ).hexdigest()
+            headers["Idempotency-Key"] = (
+                "datawatch-probe-" + digest[:48])
         status = _post_json(
             RESEND_ENDPOINT,
             {"from": sender, "to": [to], "subject": subject, "text": text},
-            {"Authorization": f"Bearer {api_key}"},
+            headers,
             timeout=SEND_TIMEOUT_SECONDS,
         )
         if 200 <= status < 300:

@@ -137,6 +137,14 @@ X-API-Key: dw_your_key_here</code></pre>
   and the in-app alert always remains. The webhook URL must be HTTPS on port
   443 and resolve to a public address.
 </p>
+<p>
+  After repeated delivery failures pause a webhook, the first delivery
+  admitted when the pause ends is a recovery test: a real alert that
+  proves the endpoint again. It carries the header
+  <code>X-DataWatch-Recovery-Test: 1</code> with the body unchanged, so
+  receivers that must not act twice on it can filter on that header.
+  Normal deliveries do not carry the header.
+</p>
 
 <h2>Scheduled fetch</h2>
 <p>

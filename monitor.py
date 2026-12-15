@@ -442,6 +442,31 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
                             "webhook_backfill_meta "
                             "ADD COLUMN expired INTEGER "
                             "NOT NULL DEFAULT 0")
+                    # Backfill history (track CR): last
+                    # ten events, same transaction, so the
+                    # ops page can show more than the most
+                    # recent recovery. Count and time only.
+                    conn.execute(
+                        "CREATE TABLE IF NOT EXISTS "
+                        "webhook_backfill_history ("
+                        "id INTEGER PRIMARY KEY "
+                        "AUTOINCREMENT, "
+                        "admissions INTEGER NOT NULL, "
+                        "backfilled_at REAL NOT NULL, "
+                        "expired INTEGER NOT NULL "
+                        "DEFAULT 0)")
+                    conn.execute(
+                        "INSERT INTO "
+                        "webhook_backfill_history "
+                        "(admissions, backfilled_at, "
+                        "expired) VALUES (?, ?, ?)",
+                        (written, now, expired))
+                    conn.execute(
+                        "DELETE FROM "
+                        "webhook_backfill_history WHERE id "
+                        "NOT IN (SELECT id FROM "
+                        "webhook_backfill_history "
+                        "ORDER BY id DESC LIMIT 10)")
                     conn.execute(
                         "INSERT INTO webhook_backfill_meta "
                         "(id, admissions, backfilled_at, "
@@ -539,6 +564,39 @@ def last_webhook_backfill(db_path):
     return (row[0], datetime.datetime.fromtimestamp(
         row[1], datetime.timezone.utc).isoformat(),
         row[2] or 0)
+
+
+def webhook_backfill_history(db_path, limit=10):
+    """Last backfill events, newest first (track CR):
+    list of (admissions, ISO UTC time, expired excluded),
+    at most ten. Persisted with each backfill; count and
+    time only. Empty when none recorded."""
+    limit = max(1, min(int(limit), 10))
+    try:
+        conn = _hourly_guard_conn(db_path)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS "
+                "webhook_backfill_history ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "admissions INTEGER NOT NULL, "
+                "backfilled_at REAL NOT NULL, "
+                "expired INTEGER NOT NULL DEFAULT 0)")
+            rows = conn.execute(
+                "SELECT admissions, backfilled_at, "
+                "expired FROM webhook_backfill_history "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,)).fetchall()
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    return [
+        (row[0], datetime.datetime.fromtimestamp(
+            row[1], datetime.timezone.utc).isoformat(),
+         row[2] or 0)
+        for row in rows]
 
 
 def _webhook_admit(db_path, dataset_id, url=None,
@@ -1696,7 +1754,7 @@ def webhook_payload(dataset, alert, run=None):
     return payload
 
 
-def _deliver_webhook(url, payload):
+def _deliver_webhook(url, payload, is_probe=False):
     """Two attempts at most. Returns the outcome dict for the delivery
     log: ok, http_status, error_type, attempts. Logs only the error
     type or status, never the URL."""
@@ -1712,7 +1770,15 @@ def _deliver_webhook(url, payload):
             break
         result["attempts"] = attempt
         try:
-            status = netguard.post_https_json(url, payload, timeout=remaining)
+            # Probe header (track CR): the payload body
+            # schema is unchanged; receivers can tell a
+            # recovery test from a normal alert by this
+            # header alone.
+            extra = ({"X-DataWatch-Recovery-Test": "1"}
+                     if is_probe else None)
+            status = netguard.post_https_json(
+                url, payload, timeout=remaining,
+                extra_headers=extra)
             result["http_status"] = status
             result["error_type"] = None
             if 200 <= status < 300:
@@ -1776,7 +1842,9 @@ def _webhook_worker():
                      "error_type": "circuit_probe",
                      "attempts": 0})
             else:
-                result = _deliver_webhook(url, payload)
+                result = _deliver_webhook(
+                    url, payload,
+                    is_probe=probe_claim is not None)
                 _note_webhook_outcome(
                     db_path, dataset_id, result,
                     probe_claim=probe_claim)
@@ -1810,7 +1878,9 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             return result
         payload = webhook_payload(dataset, alert, run)
         if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
-            result = _deliver_webhook(url, payload)
+            result = _deliver_webhook(
+                url, payload,
+                is_probe=probe_claim is not None)
             _note_webhook_outcome(
                 db_path, dataset["id"], result,
                 probe_claim=probe_claim)

@@ -1481,7 +1481,7 @@ def _measurement_hooks(app):
                + " UTC; the persisted hourly caps "
                "include them, so a dataset already at "
                "its cap stays stopped until its hour "
-               "passes."
+               "passes. No action needed."
                + (f" {backfill[2]} older fallback "
                   "admission"
                   + ("" if backfill[2] == 1 else "s")
@@ -1494,6 +1494,24 @@ def _measurement_hooks(app):
                "while the database is unreachable are "
                "written back into the persisted hourly "
                "caps on recovery and noted here."))
+        # Backfill history (track CR): the last ten
+        # recovery events, newest first, count and time
+        # only.
+        for event in monitor.webhook_backfill_history(
+                app.config["DB_PATH"])[1:]:
+            lines.append(
+                "Earlier backfill: "
+                + str(event[0]) + " fallback admission"
+                + ("" if event[0] == 1 else "s")
+                + " written back at "
+                + event[1][:16].replace("T", " ")
+                + " UTC"
+                + (f"; {event[2]} older admission"
+                   + ("" if event[2] == 1 else "s")
+                   + " aged out and were not written "
+                   "back."
+                   if len(event) > 2 and event[2]
+                   else "."))
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(
