@@ -1428,6 +1428,14 @@ def _measurement_hooks(app):
             + str(mail_counts["circuit_open"])
             + " (daily cap "
             + str(mailer.daily_cap()) + ")")
+        mail_used, mail_cap = mailer.usage()
+        if mail_cap and mail_used >= mail_cap * 0.8:
+            lines.append(
+                "Warning: mail is at " + str(mail_used)
+                + " of " + str(mail_cap)
+                + " sends today. At the cap, mail stops "
+                "until 00:00 UTC and blocked mail is "
+                "dropped, not queued.")
         if app.config.get("SECRET_KEY_PREVIOUS"):
             env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")

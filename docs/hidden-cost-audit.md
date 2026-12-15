@@ -157,6 +157,16 @@ Fixed in track CF:
   quarter second, inside the existing five-second deadline.
   Maximum attempts stay at two.
 
+Blocked work is dropped, not queued for replay: a mail or webhook
+stopped by a cap or an open circuit breaker is recorded (delivery
+log for webhooks, counters and log lines for mail, ops page counts
+for both) and the next new alert sends normally once the cap
+resets or the breaker closes. The ops page warns at eighty percent
+of the daily mail cap. Pilot-visible limits to state up front:
+fifteen-minute minimum schedule interval, thirty manual fetches
+per account per hour, one hundred emails a day by default, and the
+webhook hourly caps above.
+
 Gap, owner: none in code. A source URL that fails every scheduled
 fetch retries at its schedule interval, minimum fifteen minutes,
 which is the owner-chosen cadence and is left as designed.
