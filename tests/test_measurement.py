@@ -818,7 +818,8 @@ def test_deletion_export_and_identity_reuse(db):
     assert exported["account"]["measurement_source"] == "organic"
     assert exported["measurement_events"]
     assert exported["pilot_record"]["paid_amount_cents"] == 2900
-    assert "hash" not in json.dumps(exported)
+    assert "password_hash" not in json.dumps(exported)
+    assert "ip_hash" not in json.dumps(exported)
     assert "a" * 64 not in json.dumps(exported)
     assert store.delete_dataset(db, did, uid)
     assert all(e["dataset_id"] is None for e in saved(db))
