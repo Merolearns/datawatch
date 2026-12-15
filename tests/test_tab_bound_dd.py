@@ -41,7 +41,7 @@ def test_tab_bounds_tightened_to_measured_counts():
     block = driver[start:start + 400]
     assert "postTabs.length >= 65" in block
     assert "postTabs.length <= 77" in block
-    assert "(bound 65-77)" in block
+    assert "(bound 65-77, post = pre + 2 x held)" in block
     # Track DE seeds three versions per kind, so a
     # restore swaps the current version without
     # changing the older count or the stop count.
