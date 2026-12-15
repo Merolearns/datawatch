@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Pilot: your account page now shows a "
+            "beta terms acceptance receipt (version, "
+            "date, and terms fingerprint), the receipt "
+            "is included in your account export, and "
+            "if the terms change you are told plainly "
+            "that they changed since you accepted "
+            "before being asked to accept again.",
             "Safety: backups can now be copied off this "
             "host encrypted, with a checksum manifest "
             "and a restore drill that proves the "

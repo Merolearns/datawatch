@@ -6,6 +6,20 @@
 please read and accept the
 <a href="/beta-terms">beta terms (version {{ state.version }})</a>
 and the <a href="/pilot-data-terms">pilot data terms</a>.</p>
+{% if state.terms_changed %}
+<p class="note" role="status">The beta terms changed since you
+accepted version {{ state.previous_version }}. This is a
+material update to version {{ state.version }}: please review
+the <a href="/beta-terms">beta terms</a> and
+<a href="/pilot-data-terms">pilot data terms</a> before
+accepting again. Nothing about your existing datasets or
+runs changes today, and viewing, exporting, or deleting
+them stays available whether or not you accept. Scheduled
+checks on existing datasets continue. Acceptance is needed
+before creating a dataset or adding data by upload or API.
+If you do not want the new terms, export your data from
+your account page and delete the account there.</p>
+{% endif %}
 <p>The short version: start with synthetic or anonymized
 files, not live client data, until attorney review is done.
 Anonymized means no client or employee names, account or

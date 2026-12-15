@@ -137,8 +137,31 @@
   <p class="muted">Changing your password signs out every other session.</p>
 </form>
 
+<h2>Beta terms acceptance</h2>
+{% if beta_receipt %}
+<p>You accepted beta terms version {{ beta_receipt.version }}
+on {{ beta_receipt.accepted_date }} (UTC)
+{% if beta_receipt.method == "registration" %}at sign-up{% elif beta_receipt.method == "accept_page" %}on the acceptance page{% else %}({{ beta_receipt.method }}){% endif %}.
+Terms reference code: <code>{{ beta_receipt.terms_hash_short }}</code>
+(this code identifies the exact
+<a href="/beta-terms">beta terms</a> and
+<a href="/pilot-data-terms">pilot data terms</a> wording you
+accepted; it changes if the wording changes).
+This receipt is included in your account export.
+{% if beta_receipt.terms_changed %}
+The beta terms have changed since then (current version
+{{ beta_receipt.current_version }}); you will be asked to
+review and accept the new version before creating or feeding
+another dataset.
+{% endif %}</p>
+{% else %}
+<p class="muted">No beta terms acceptance is on record for this
+account yet. You will be asked to accept before creating your
+first dataset.</p>
+{% endif %}
+
 <h2>Export your data</h2>
-<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, support messages, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, whether it was truncated, and a summary at the top naming every list the file does not fully contain.</p>
+<p>Download your account, datasets, contract versions, retention settings, monitoring schedules, alert rules, recurring settings, API key metadata, run summaries, acknowledgements, support messages, your beta terms acceptance receipt, and your audit log as JSON. Stored CSV files, API key secrets, and password data are not included. Long lists are capped newest-first; the export states how many of each list it includes, the total, whether it was truncated, and a summary at the top naming every list the file does not fully contain.</p>
 <p><a href="/account/export" class="btn">Download full export (JSON)</a></p>
 <form method="get" action="/account/export">
   <p class="muted small">Or download one date range or one older page of a long list. Dates are UTC, both ends inclusive, and apply to when each run, version, delivery, acknowledgement, or audit event was recorded; every dataset itself is always named in the file so ranged lists keep their context. Page 1 is the newest page; if a list says it has more, download page 2, then 3, until it says no more. Each list pages on its own: runs, audit log, datasets, contract versions, webhook deliveries, acknowledgements, snapshot history, refill slots, and measurement events.</p>

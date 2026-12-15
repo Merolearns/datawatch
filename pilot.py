@@ -368,8 +368,9 @@ def beta_acceptance_state(db_path, user_id,
             " AND (? IS NULL OR username = ?)",
             (user_id, username, username),
         ).fetchone()
-    accepted = bool(row and row[0] is not None
-                    and row[0] >= BETA_TERMS_VERSION)
+    accepted_version = row[0] if row else None
+    accepted = bool(accepted_version is not None
+                    and accepted_version >= BETA_TERMS_VERSION)
     post_cutoff = bool(created_at
                        and str(created_at)[:10]
                        >= BETA_GATE_CUTOFF)
@@ -388,6 +389,41 @@ def beta_acceptance_state(db_path, user_id,
         "blocked": blocked,
         "version": BETA_TERMS_VERSION,
         "deadline": GRANDFATHER_DEADLINE,
+        # Materiality: an older acceptance on record means
+        # the terms changed since this account accepted.
+        "previous_version": accepted_version,
+        "terms_changed": bool(
+            accepted_version is not None
+            and accepted_version < BETA_TERMS_VERSION),
+    }
+
+
+def beta_acceptance_receipt(db_path, user_id, username=None):
+    """Latest acceptance on record, disclosed fields only:
+    version, date, method, short terms hash. Never the IP
+    or user-agent hashes. None when nothing accepted."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT version, accepted_at, method, terms_hash"
+            " FROM beta_acceptances WHERE user_id = ?"
+            " AND (? IS NULL OR username = ?)"
+            " ORDER BY version DESC LIMIT 1",
+            (user_id, username, username),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "version": row[0],
+        "accepted_at": row[1],
+        "accepted_date": str(row[1])[:10],
+        "method": row[2] or "accept_page",
+        "terms_hash_short": (row[3] or "")[:12],
+        "current_version": BETA_TERMS_VERSION,
+        # Changed if version moved or wording hash differs
+        # from what was accepted (edit without a bump).
+        "terms_changed": bool(
+            row[0] < BETA_TERMS_VERSION
+            or (row[3] and row[3] != _terms_hash())),
     }
 
 

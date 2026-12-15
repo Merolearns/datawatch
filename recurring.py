@@ -256,6 +256,9 @@ def render_account_page(new_key=None, error=None, message=None, status=200):
     delete. trust.py renders through here too, so every path supplies the
     full template context and the no-store headers."""
     user_id = session["user_id"]
+    import pilot as _pilot
+    receipt = _pilot.beta_acceptance_receipt(
+        _db(), user_id, session.get("username"))
     resp = Response(
         render_template(
             "account.html",
@@ -268,6 +271,7 @@ def render_account_page(new_key=None, error=None, message=None, status=200):
             message=message,
             max_keys=MAX_ACTIVE_KEYS,
             mail_enabled=mailer.is_enabled(),
+            beta_receipt=receipt,
         ),
         status=status,
     )

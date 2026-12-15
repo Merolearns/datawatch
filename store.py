@@ -10674,6 +10674,35 @@ def export_account(db_path, user_id, since=None, until=None,
         else:
             reply_total = 0
             support_replies = []
+        # Beta acceptance receipt (track DS): disclosed fields
+        # only, never IP or user-agent hashes. Username-bound
+        # so a reused account id exports nothing of the old
+        # account. Table is lazy (pilot.py); absence is zero.
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='beta_acceptances'"
+        ).fetchone():
+            beta_acceptances = [
+                {
+                    "version": row["version"],
+                    "accepted_at": row["accepted_at"],
+                    "method": row["method"],
+                    "terms_hash": row["terms_hash"],
+                }
+                for row in conn.execute(
+                    "SELECT version, accepted_at, method,"
+                    " terms_hash FROM beta_acceptances"
+                    " WHERE user_id = ? AND username = ?"
+                    " ORDER BY version",
+                    (user_id, user["username"]),
+                )
+            ]
+            beta_acceptances_status = (
+                "recorded" if beta_acceptances
+                else "none_recorded")
+        else:
+            beta_acceptances = []
+            beta_acceptances_status = "unavailable"
     # Rollup: every list this file does not fully contain, nested
     # lists included, so completeness can be judged at the top
     # level without walking every dataset. A paged list counts as
@@ -10786,6 +10815,13 @@ def export_account(db_path, user_id, since=None, until=None,
         **_export_page_meta(
             "support_replies", page_of("support_replies"),
             len(support_replies), reply_total),
+        "beta_acceptances": beta_acceptances,
+        "beta_acceptances_status": beta_acceptances_status,
+        "beta_acceptances_note": (
+            "Acceptance version, time, method, and terms "
+            "hash only. Hashed client address and hashed "
+            "browser string recorded at acceptance are "
+            "excluded from this export."),
         "pilot_record": pilot_record,
         "exported_at": _utc_now(),
         "account": dict(user),
