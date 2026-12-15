@@ -5,12 +5,13 @@
 {% macro restore_status(message_id, kind, state="box") %}
 {% if restore_focus and restore_focus.message_id == message_id and restore_focus.kind == kind %}
 {% if state == "orphan" %}
-<p class="note" role="status" tabindex="-1" data-restore-focus="1" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored for a conversation that is not on this page: {{ restore_focus.preview }}. It stays saved below until you post or discard it.</p>
+<p class="note" tabindex="-1" data-restore-focus="1" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored for a conversation that is not on this page: {{ restore_focus.preview }}. It stays saved below until you post or discard it.</p>
 {% elif state == "closed" %}
-<p class="note" role="status" tabindex="-1" data-restore-focus="1" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored, but this conversation is closed so there is no reply box: {{ restore_focus.preview }}. Reopen the conversation to use it.</p>
+<p class="note" tabindex="-1" data-restore-focus="1" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored, but this conversation is closed so there is no reply box: {{ restore_focus.preview }}. Reopen the conversation to use it.</p>
 {% else %}
-<p class="note" role="status" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored into this box: {{ restore_focus.preview }}</p>
+<p class="note" id="restore-focus-status-{{ message_id }}-{{ kind }}">{{ kind|capitalize }} version #{{ restore_focus.draft_id }} restored into this box: {{ restore_focus.preview }}</p>
 {% endif %}
+<span class="sr-only" role="status" data-restore-live id="restore-live-{{ message_id }}-{{ kind }}"></span>
 {% endif %}
 {% endmacro %}
 <h1>Support messages</h1>
@@ -356,7 +357,7 @@ count is what that reset cleared, not the current count):</p>
     <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
     {% if m.drafts.reply %}<input type="hidden" name="draft_id" value="{{ m.drafts.reply.id }}">{% endif %}
     <p><label>Final reply (closes the conversation)
-      <textarea name="body" rows="3" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "reply" %} data-restore-focus="1" aria-describedby="restore-focus-status-{{ m.id }}-reply"{% endif %}>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
+      <textarea name="body" rows="3" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "reply" %} data-restore-focus="1"{% endif %}>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
     </label></p>
     <p><button type="submit" class="btn">Send final reply and close</button></p>
   </form>
@@ -366,7 +367,7 @@ count is what that reset cleared, not the current count):</p>
     <input type="hidden" name="thread_version" value="{{ m.thread_version }}">
     {% if m.drafts.reply %}<input type="hidden" name="draft_id" value="{{ m.drafts.reply.id }}">{% endif %}
     <p><label>Reply
-      <textarea name="body" rows="3" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "reply" %} data-restore-focus="1" aria-describedby="restore-focus-status-{{ m.id }}-reply"{% endif %}>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
+      <textarea name="body" rows="3" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "reply" %} data-restore-focus="1"{% endif %}>{{ m.drafts.reply.body if m.drafts.reply else "" }}</textarea>
     </label></p>
     <p><label><input type="checkbox" name="final" value="1"{% if m.drafts.reply and m.drafts.reply.final %} checked{% endif %}>
     Final reply: close this conversation after sending.
@@ -392,7 +393,7 @@ count is what that reset cleared, not the current count):</p>
     </label></p>
     {% endif %}
     <p><label>Internal note (internal only: never shown to the user, never in their export)
-      <textarea name="body" rows="2" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "note" %} data-restore-focus="1" aria-describedby="restore-focus-status-{{ m.id }}-note"{% endif %}>{{ m.drafts.note.body if m.drafts.note else "" }}</textarea>
+      <textarea name="body" rows="2" maxlength="4000" required{% if restore_focus and restore_focus.message_id == m.id and restore_focus.kind == "note" %} data-restore-focus="1"{% endif %}>{{ m.drafts.note.body if m.drafts.note else "" }}</textarea>
     </label></p>
     <p><button type="submit" class="btn">Add note</button></p>
   </form>

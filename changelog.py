@@ -24,6 +24,11 @@ ENTRIES = [
             "been waiting, and a warning when expired "
             "secrets wait over 36 hours without a "
             "purge, so a stuck scheduler is visible.",
+            "Accessibility: the restored-draft status "
+            "is now announced through a live region "
+            "filled after the page loads, so screen "
+            "readers reliably hear which version was "
+            "restored.",
             "Accessibility: restoring a parked support "
             "draft now returns keyboard focus to the "
             "restored box, with a status naming the "

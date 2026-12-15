@@ -2791,9 +2791,13 @@ async function keyboardRecovery(sessionId) {
       "const box = second ? second.querySelector(" +
       "'form[action*=\"/reply\"] textarea[name=\"body\"]')" +
       " : null;" +
+      "const live = second ? second.querySelector(" +
+      "'[data-restore-live]') : null;" +
       "return !window.__proofPreRestore && !!box &&" +
       "box.value ===" +
-      "'Older second parked reply version.'; })()");
+      "'Older second parked reply version.' && !!live &&" +
+      "live.textContent.includes('restored into this box');" +
+      " })()");
     state = await evaluate(sessionId, `(() => {
       const sections = Array.from(document.querySelectorAll(
         "section[data-conversation]"));
@@ -2835,7 +2839,7 @@ async function keyboardRecovery(sessionId) {
         })(),
         restoreAnnouncement: (() => {
           const el = second ? second.querySelector(
-            '[id^="restore-focus-status-"]') : null;
+            '[data-restore-live]') : null;
           return el ? el.textContent.trim() : "";
         })(),
       };
@@ -3035,9 +3039,13 @@ async function keyboardRecovery(sessionId) {
       "!action.includes('corrects'); }) : null;" +
       "const box = form ? form.querySelector(" +
       "'textarea[name=\"body\"]') : null;" +
+      "const live = second ? second.querySelector(" +
+      "'[data-restore-live]') : null;" +
       "return !window.__proofPreNoteRestore && !!box &&" +
       "box.value ===" +
-      "'Older second parked note version.'; })()");
+      "'Older second parked note version.' && !!live &&" +
+      "live.textContent.includes('restored into this box');" +
+      " })()");
     state = await evaluate(sessionId, `(() => {
       const sections = Array.from(document.querySelectorAll(
         "section[data-conversation]"));
@@ -3086,7 +3094,7 @@ async function keyboardRecovery(sessionId) {
         })(),
         restoreAnnouncement: (() => {
           const el = second ? second.querySelector(
-            '[id$="-note"][id^="restore-focus-status-"]')
+            '[data-restore-live][id$="-note"]')
             : null;
           return el ? el.textContent.trim() : "";
         })(),
