@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Accessibility: restoring a parked support "
+            "draft now returns keyboard focus to the "
+            "restored box, with a status naming the "
+            "version restored, instead of leaving focus "
+            "at the top of the page.",
             "Safety: an expired webhook signing "
             "overlap secret is now removed by a "
             "daily purge instead of waiting for the "
