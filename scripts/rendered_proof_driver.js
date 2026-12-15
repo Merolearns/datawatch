@@ -1632,14 +1632,36 @@ async function keyboardRecovery(sessionId) {
         ? carry.closest("form") : null;
       const status = carryForm ? carryForm.querySelector(
         "[data-carry-status]") : null;
+      // Track DB: sibling note form status, captured
+      // before the clear so the step can prove the
+      // reply clear left it unchanged.
+      const sibling = main ? main.querySelector(
+        '[data-current-body="note"]') : null;
+      const siblingForm = sibling
+        ? sibling.closest("form") : null;
+      const siblingStatus = siblingForm
+        ? siblingForm.querySelector(
+          "[data-carry-status]") : null;
+      // Sentinel: an empty sibling status staying
+      // empty would prove nothing, so plant known
+      // text the reply clear must not disturb.
+      if (siblingStatus) {
+        siblingStatus.textContent = "Sibling sentinel.";
+      }
       return {
         carry: carry ? carry.value : "missing",
         status: status ? status.textContent : "",
+        siblingStatus: siblingStatus
+          ? siblingStatus.textContent : "missing",
+        siblingValue: sibling ? sibling.value : "missing",
       };
     })()`);
+    const siblingStatusBefore = state.siblingStatus;
+    const siblingValueBefore = state.siblingValue;
     const pasteReady =
       state.carry === "Older parked reply version." &&
-      state.status === "";
+      state.status === "" &&
+      siblingStatusBefore !== "missing";
     hit = await tabUntil(sessionId,
       'el.tagName === "TEXTAREA" && el.name === "body" && ' +
       'el.closest("form").action.includes("/reply") && ' +
@@ -1671,9 +1693,19 @@ async function keyboardRecovery(sessionId) {
         ? status.getBoundingClientRect() : null;
       const style = status
         ? getComputedStyle(status) : null;
+      const sibling = main ? main.querySelector(
+        '[data-current-body="note"]') : null;
+      const siblingForm = sibling
+        ? sibling.closest("form") : null;
+      const siblingStatus = siblingForm
+        ? siblingForm.querySelector(
+          "[data-carry-status]") : null;
       return {
         carry: carry ? carry.value : "missing",
         status: status ? status.textContent : "",
+        siblingStatus: siblingStatus
+          ? siblingStatus.textContent : "missing",
+        siblingValue: sibling ? sibling.value : "missing",
         statusVisible: !!rect && rect.height > 0 &&
           rect.width > 0 && style.display !== "none" &&
           style.visibility !== "hidden" &&
@@ -1683,6 +1715,8 @@ async function keyboardRecovery(sessionId) {
     await step("admin-stale-paste-cleared",
       summaryHit && carryHit && pasteReady &&
         state.carry === "" && state.statusVisible &&
+        state.siblingStatus === siblingStatusBefore &&
+        state.siblingValue === siblingValueBefore &&
         state.status.includes(
           "Paste cleared because the reply box was cleared"),
       "summary-hit " + summaryHit +
@@ -1690,6 +1724,8 @@ async function keyboardRecovery(sessionId) {
         " paste-ready " + pasteReady +
         " carry " + JSON.stringify(state.carry) +
         " status " + JSON.stringify(state.status) +
+        " sibling-status " +
+        JSON.stringify(state.siblingStatus) +
         " status-visible " + state.statusVisible);
 
     // Clear propagation and cross-form sync (track BZ):
@@ -2735,12 +2771,161 @@ async function keyboardRecovery(sessionId) {
         JSON.stringify(mainReplyBefore) +
         " main-after " +
         JSON.stringify(state.mainReply));
-    // The restore reload closed every disclosure;
-    // reopen them so the page ends in the same state
-    // earlier scenarios left it in.
+    // Second conversation note restore (track DB):
+    // same proof for the note kind. Restoring the
+    // older parked note version in the second thread
+    // puts that exact text in the second note box and
+    // leaves the main note box and main restore
+    // buttons untouched.
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const bySubject = (subject) => sections.find(
+        (section) => {
+          const head = section.querySelector("h2");
+          return head && head.textContent.trim() === subject;
+        });
+      const noteForms = (section) => section
+        ? Array.from(section.querySelectorAll("form"))
+          .filter((f) => {
+            const action = f.getAttribute("action") || "";
+            return action.includes("/note") &&
+              !action.includes("corrects");
+          }) : [];
+      const noteOf = (section) => {
+        const form = noteForms(section)[0];
+        const box = form ? form.querySelector(
+          'textarea[name="body"]') : null;
+        return box ? box.value : "missing";
+      };
+      const main = bySubject("Proof support thread");
+      return {
+        mainNote: noteOf(main),
+        mainRestoreCount: main ? main.querySelectorAll(
+          "button[aria-label^='Restore']").length : -1,
+        secondNote: noteOf(
+          bySubject("Second proof support thread")),
+        secondNoteForms: noteForms(
+          bySubject("Second proof support thread"))
+          .length,
+        mainNoteForms: noteForms(main).length,
+      };
+    })()`);
+    const mainNoteBefore = state.mainNote;
+    const mainNoteRestoreCountBefore =
+      state.mainRestoreCount;
+    const secondNoteBefore = state.secondNote;
+    // The reply restore reload closed every
+    // disclosure; reopen so the note restore button
+    // is tabbable.
     await evaluate(sessionId,
       "document.querySelectorAll('details')" +
       ".forEach((d) => { d.open = true; }); true");
+    hit = await tabUntil(sessionId,
+      'el.tagName === "BUTTON" && el.textContent.trim() === ' +
+      '"Restore this version instead" && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.startsWith("Restore note version") && ' +
+      inSecondSection);
+    const secondNoteRestoreHit = hit.found;
+    await evaluate(sessionId,
+      "window.__proofPreNoteRestore = true; true");
+    await pressKey(sessionId, "Enter", "Enter", 13);
+    await waitFor(sessionId,
+      "(() => { const sections = Array.from(document" +
+      ".querySelectorAll('section[data-conversation]'));" +
+      "const second = sections.find((section) => {" +
+      "const head = section.querySelector('h2');" +
+      "return head && head.textContent.trim() ===" +
+      "'Second proof support thread'; });" +
+      "const form = second ? Array.from(" +
+      "second.querySelectorAll('form')).find((f) => {" +
+      "const action = f.getAttribute('action') || '';" +
+      "return action.includes('/note') &&" +
+      "!action.includes('corrects'); }) : null;" +
+      "const box = form ? form.querySelector(" +
+      "'textarea[name=\"body\"]') : null;" +
+      "return !window.__proofPreNoteRestore && !!box &&" +
+      "box.value ===" +
+      "'Older second parked note version.'; })()");
+    state = await evaluate(sessionId, `(() => {
+      const sections = Array.from(document.querySelectorAll(
+        "section[data-conversation]"));
+      const bySubject = (subject) => sections.find(
+        (section) => {
+          const head = section.querySelector("h2");
+          return head && head.textContent.trim() === subject;
+        });
+      const noteForms = (section) => section
+        ? Array.from(section.querySelectorAll("form"))
+          .filter((f) => {
+            const action = f.getAttribute("action") || "";
+            return action.includes("/note") &&
+              !action.includes("corrects");
+          }) : [];
+      const noteOf = (section) => {
+        const form = noteForms(section)[0];
+        const box = form ? form.querySelector(
+          'textarea[name="body"]') : null;
+        return box ? box.value : "missing";
+      };
+      const second = bySubject(
+        "Second proof support thread");
+      const main = bySubject("Proof support thread");
+      return {
+        mainNote: noteOf(main),
+        mainRestoreCount: main ? main.querySelectorAll(
+          "button[aria-label^='Restore']").length : -1,
+        secondNote: noteOf(second),
+        secondNoteForms: noteForms(second).length,
+        mainNoteForms: noteForms(main).length,
+        secondText: second
+          ? second.textContent.replace(/\\s+/g, " ")
+          : "",
+      };
+    })()`);
+    await step("admin-second-note-restore",
+      secondNoteRestoreHit &&
+        state.secondNoteForms === 1 &&
+        state.mainNoteForms === 1 &&
+        secondNoteBefore ===
+          "Newest second parked note version." &&
+        state.secondNote ===
+          "Older second parked note version." &&
+        state.mainNote === mainNoteBefore &&
+        state.mainRestoreCount ===
+          mainNoteRestoreCountBefore &&
+        state.secondText.includes(
+          "Newest second parked note version."),
+      "restore-hit " + secondNoteRestoreHit +
+        " second-before " +
+        JSON.stringify(secondNoteBefore) +
+        " second-after " +
+        JSON.stringify(state.secondNote) +
+        " main-before " +
+        JSON.stringify(mainNoteBefore) +
+        " main-after " +
+        JSON.stringify(state.mainNote));
+    // The restore reload closed every disclosure;
+    // reopen them so the page ends in the same state
+    // earlier scenarios left it in, then bound tab
+    // stops on the expanded post-restore DOM: both
+    // restores parked extra versions, so the count
+    // grows past the pre-restore bound and needs its
+    // own ceiling (track DB).
+    await evaluate(sessionId,
+      "document.querySelectorAll('details')" +
+      ".forEach((d) => { d.open = true; }); true");
+    await evaluate(sessionId, AUDIT_JS);
+    await evaluate(sessionId,
+      "(() => { const el = document.querySelector(" +
+      "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
+      "return true; })()");
+    const postTabs = await tabTraversal(sessionId, 400);
+    await step("admin-post-restore-tab-stops",
+      postTabs.length >= 15 && postTabs.length <= 110,
+      postTabs.length +
+        " tab stops on admin support after restores");
 
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,

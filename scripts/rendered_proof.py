@@ -258,6 +258,17 @@ def seed(db_path, password):
                 " (operator_user_id, message_id, kind, body,"
                 " created_at) VALUES (?, ?, 'reply', ?, ?)",
                 (admin_id, second_message_id, body, now))
+        # Track DB: parked note versions in the second
+        # conversation too, so note restore there is
+        # proven to land in its own note box, not only
+        # reply restore (track CZ).
+        for body in ("Older second parked note version.",
+                     "Newest second parked note version."):
+            conn.execute(
+                "INSERT INTO support_drafts"
+                " (operator_user_id, message_id, kind, body,"
+                " created_at) VALUES (?, ?, 'note', ?, ?)",
+                (admin_id, second_message_id, body, now))
         cur = conn.execute(
             "INSERT INTO support_messages"
             " (user_id, subject, body, created_at)"
@@ -853,6 +864,10 @@ RECOVERY_STEPS = [
     # Track CZ: restore in the second conversation
     # lands in its own reply box, main untouched.
     "admin-second-restore",
+    # Track DB: note restore in the second
+    # conversation, then tab bound on expanded DOM.
+    "admin-second-note-restore",
+    "admin-post-restore-tab-stops",
 ]
 
 
