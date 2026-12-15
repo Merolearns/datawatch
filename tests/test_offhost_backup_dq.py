@@ -58,7 +58,8 @@ def test_encrypted_push_and_restore_drill(
     assert os.path.isfile(manifest_path)
     with open(encrypted, "rb") as handle:
         assert b"SQLite format 3" not in handle.read()
-    assert manifest["plaintext_sha256"] != \
+    assert "plaintext_sha256" not in manifest
+    assert manifest["plaintext_hmac"] != \
         manifest["ciphertext_sha256"]
     counts = offhost.restore_drill_offhost(
         encrypted, manifest_path)

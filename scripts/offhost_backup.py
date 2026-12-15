@@ -10,7 +10,7 @@ The snapshot is encrypted with openssl AES-256-CBC plus PBKDF2; the
 passphrase comes from the environment and is passed to openssl by
 environment reference, never on the command line and never logged.
 A JSON manifest records the snapshot name, creation time, and
-SHA-256 of both the plaintext snapshot and the ciphertext, so a
+SHA-256 of the ciphertext and a keyed hash of the plaintext, so a
 restore can prove it decrypted the exact bytes that were pushed.
 
 Destination: --dest is a directory. Point it at a synced folder, a
@@ -93,12 +93,23 @@ def encrypt_snapshot(snapshot, encrypted_path):
     manifest = {
         "snapshot": os.path.basename(snapshot),
         "created_at": _now(),
-        "plaintext_sha256": _sha256(snapshot),
+        "plaintext_hmac": _keyed_hash(snapshot, passphrase),
         "ciphertext_sha256": _sha256(encrypted_path),
         "cipher": "openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt",
     }
     manifest["manifest_hmac"] = _manifest_hmac(manifest, passphrase)
     return manifest
+
+
+def _keyed_hash(path, passphrase):
+    key = hashlib.sha256(
+        b"datawatch-backup-plaintext-v1\0"
+        + passphrase.encode()).digest()
+    digest = hmac.new(key, digestmod=hashlib.sha256)
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _manifest_hmac(manifest, passphrase):
@@ -128,7 +139,9 @@ def decrypt_snapshot(encrypted_path, manifest, out_path):
     passphrase = _passphrase()
     _openssl(["-d", "-in", encrypted_path, "-out", out_path],
              passphrase)
-    if _sha256(out_path) != manifest["plaintext_sha256"]:
+    if not hmac.compare_digest(
+            _keyed_hash(out_path, _passphrase()),
+            str(manifest.get("plaintext_hmac", ""))):
         raise ValueError(
             "decrypted snapshot checksum mismatch; wrong passphrase "
             "or corrupt copy. Refusing to restore from it.")
