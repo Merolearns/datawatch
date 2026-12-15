@@ -1437,6 +1437,25 @@ def _measurement_hooks(app):
             + str(pools["other"][0]) + " of "
             + str(pools["other"][1])
             + " daily cap")
+        mail_circuit = mailer.circuit_state()
+        lines.append(
+            "Mail sending: "
+            + ("paused until " + mail_circuit["resume"]
+               + " UTC after repeated provider "
+               "failures; mail blocked while paused is "
+               "dropped, not queued. Reset it below "
+               "once the provider problem is fixed; "
+               "resetting resumes future mail and "
+               "clears the failure count, but does not "
+               "resend dropped mail."
+               if mail_circuit["open"]
+               else "sending normally"
+               + (f" ({mail_circuit['failures']} of "
+                  f"{mailer.CIRCUIT_FAILURES} provider "
+                  "failures in the last hour; sending "
+                  "pauses at "
+                  f"{mailer.CIRCUIT_FAILURES})"
+                  if mail_circuit["failures"] else "")))
         mail_used, mail_cap = mailer.usage()
         if mail_cap and mail_used >= mail_cap * 0.8:
             lines.append(
@@ -1678,10 +1697,23 @@ def _measurement_hooks(app):
                     "override is set without a previous "
                     "secret. Remove it so the next "
                     "rotation does not inherit it.")
-        forms = ""
+        token = escape(generate_csrf())
+        forms = (
+            '<form method="post" '
+            'action="/admin/ops/reset-mail-circuit">'
+            f'<input type="hidden" name="csrf_token" '
+            f'value="{token}">'
+            "<p>Reset the mail pause. Use this once "
+            "the provider problem is fixed so future "
+            "mail resumes now instead of at the end "
+            "of the pause; dropped mail is not "
+            "resent. The daily cap still stops "
+            "volume, and the reset is audited.</p>"
+            '<p><button type="submit">'
+            "Reset mail pause"
+            "</button></p></form>")
         if app.config.get("SECRET_KEY_PREVIOUS"):
-            token = escape(generate_csrf())
-            forms = (
+            forms += (
                 '<form method="post" '
                 'action="/admin/ops/snooze">'
                 f'<input type="hidden" name="csrf_token" '
@@ -2048,6 +2080,17 @@ def _measurement_hooks(app):
             db_path, user["id"],
             before_row_id=reserved)
         return None
+
+    @app.route("/admin/ops/reset-mail-circuit",
+               methods=["POST"])
+    def ops_reset_mail_circuit():
+        # Operator reset (track CL): admin only, audited
+        # in mailer.reset_circuit with the actor. No
+        # step-up password: the daily cap still bounds
+        # spend, unlike the secret-trust actions below.
+        user = _ops_admin()
+        mailer.reset_circuit(actor_user_id=user["id"])
+        return redirect("/admin/ops")
 
     @app.route("/admin/ops/snooze", methods=["POST"])
     def ops_snooze():

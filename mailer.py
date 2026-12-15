@@ -40,7 +40,10 @@ app registers its database path at startup, so no extra
 environment variable is needed and a restart cannot refill the
 budget or reopen the breaker early. DATAWATCH_DB still names the
 database when the mailer runs without the app; with neither, the
-guards are per process.
+guards are per process. Breaker failures decay (track CL): a
+failure older than one hour stops counting toward the consecutive
+threshold, and an operator can reset the breaker from the ops
+page, audited, once the provider problem is fixed.
 """
 
 import datetime
@@ -62,6 +65,7 @@ SEND_TIMEOUT_SECONDS = 10
 DEFAULT_DAILY_CAP = 100
 CIRCUIT_FAILURES = 5
 CIRCUIT_OPEN_SECONDS = 900
+CIRCUIT_DECAY_SECONDS = 3600
 
 _queue = queue.Queue(maxsize=100)
 _workers = []
@@ -71,7 +75,8 @@ _counters = {"sent": 0, "failed": 0, "dropped": 0, "capped": 0,
 _counters_lock = threading.Lock()
 _guard_lock = threading.Lock()
 _guard = {"day": None, "pools": {}, "recipients": {},
-          "consecutive_failures": 0, "open_until": 0.0}
+          "consecutive_failures": 0, "open_until": 0.0,
+          "last_failure_at": 0.0}
 _db_path = None
 
 
@@ -293,7 +298,19 @@ def _circuit_conn():
         "CREATE TABLE IF NOT EXISTS mail_circuit ("
         "id INTEGER PRIMARY KEY CHECK (id = 1), "
         "failures INTEGER NOT NULL DEFAULT 0, "
-        "open_until REAL NOT NULL DEFAULT 0)")
+        "open_until REAL NOT NULL DEFAULT 0, "
+        "last_failure_at REAL NOT NULL DEFAULT 0)")
+    columns = {
+        row[1] for row in conn.execute(
+            "PRAGMA table_info(mail_circuit)")}
+    if "last_failure_at" not in columns:
+        # Pre-decay table (track CL). The existing row
+        # gets 0, an unknown failure time, which decays
+        # on the next failure instead of counting
+        # forever.
+        conn.execute(
+            "ALTER TABLE mail_circuit ADD COLUMN "
+            "last_failure_at REAL NOT NULL DEFAULT 0")
     return conn
 
 
@@ -321,6 +338,121 @@ def _circuit_blocked():
         return persisted
     with _guard_lock:
         return time.monotonic() < _guard["open_until"]
+
+
+def circuit_state():
+    """Breaker state for the ops page (track CL).
+
+    Returns {"open": bool, "resume": ISO UTC or None,
+    "failures": int}. Counts and times only, never
+    recipients or provider details. Reads the persisted
+    breaker first; the in-process mirror is the fallback
+    when the database cannot be read.
+    """
+    try:
+        conn = _circuit_conn()
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT failures, open_until "
+                    "FROM mail_circuit WHERE id = 1"
+                ).fetchone()
+                conn.commit()
+            finally:
+                conn.close()
+            if row and row[1] > time.time():
+                return {
+                    "open": True,
+                    "resume": datetime.datetime.fromtimestamp(
+                        row[1],
+                        datetime.timezone.utc).isoformat(),
+                    "failures": row[0],
+                }
+            return {
+                "open": False, "resume": None,
+                "failures": row[0] if row else 0,
+            }
+    except Exception:
+        pass
+    with _guard_lock:
+        remaining = _guard["open_until"] - time.monotonic()
+        failures = _guard["consecutive_failures"]
+    if remaining > 0:
+        return {
+            "open": True,
+            "resume": (
+                datetime.datetime.now(datetime.timezone.utc)
+                + datetime.timedelta(
+                    seconds=remaining)).isoformat(),
+            "failures": failures,
+        }
+    return {"open": False, "resume": None,
+            "failures": failures}
+
+
+def reset_circuit(actor_user_id=None):
+    """Operator reset of the mail breaker (track CL).
+
+    Clears the persisted breaker and the in-process
+    mirror so sending can resume once the provider
+    problem is fixed, instead of waiting out the pause.
+    The daily cap still stops volume, so a reset cannot
+    run up a bill. Audited with the actor and whether
+    the breaker was open, never any address or secret.
+    Returns True when the breaker had been open.
+    """
+    was_open = circuit_state()["open"]
+    persisted = False
+    try:
+        conn = _circuit_conn()
+        if conn is not None:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "DELETE FROM mail_circuit WHERE id = 1")
+                # Same audit_log shape store.py writes;
+                # the mailer owns its guard tables in the
+                # app database, so the audit row lands in
+                # the same transaction as the reset.
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS audit_log ("
+                    "id INTEGER PRIMARY KEY, "
+                    "actor_user_id INTEGER, "
+                    "workspace_id INTEGER, "
+                    "dataset_id INTEGER, "
+                    "event_type TEXT NOT NULL, "
+                    "summary TEXT NOT NULL, "
+                    "metadata_json TEXT NOT NULL, "
+                    "created_at TEXT NOT NULL)")
+                conn.execute(
+                    "INSERT INTO audit_log (actor_user_id, "
+                    "workspace_id, dataset_id, event_type, "
+                    "summary, metadata_json, created_at) "
+                    "VALUES (?, NULL, NULL, "
+                    "'mail_circuit_reset', "
+                    "'Operator reset the mail circuit "
+                    "breaker', ?, ?)",
+                    (actor_user_id,
+                     json.dumps({"was_open": was_open},
+                                sort_keys=True),
+                     datetime.datetime.now(
+                         datetime.timezone.utc).isoformat()))
+                conn.commit()
+                persisted = True
+            finally:
+                conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=mail_circuit_reset_failed error_type=%s",
+            type(exc).__name__)
+    with _guard_lock:
+        _guard["consecutive_failures"] = 0
+        _guard["open_until"] = 0.0
+        _guard["last_failure_at"] = 0.0
+    logger.info(
+        "event=mail_circuit_reset was_open=%s persisted=%s",
+        was_open, persisted)
+    return was_open
 
 
 def _guard_blocked(kind="mail"):
@@ -388,28 +520,53 @@ def _record_outcome(ok, count_failure=True):
                     conn.execute(
                         "DELETE FROM mail_circuit WHERE id = 1")
                 else:
+                    now = time.time()
                     row = conn.execute(
-                        "SELECT failures FROM mail_circuit "
+                        "SELECT failures, last_failure_at, "
+                        "open_until FROM mail_circuit "
                         "WHERE id = 1").fetchone()
-                    failures = (row[0] if row else 0) + 1
+                    if row and row[2] > now:
+                        # Already paused: an in-flight
+                        # send failing now must not extend
+                        # the pause or count toward
+                        # reopening it.
+                        conn.execute(
+                            "UPDATE mail_circuit SET "
+                            "last_failure_at = ? "
+                            "WHERE id = 1", (now,))
+                        failures = 0
+                    elif row and row[1] and now - row[1] <= \
+                            CIRCUIT_DECAY_SECONDS:
+                        # Decay (track CL): only failures
+                        # inside the last hour count as
+                        # consecutive.
+                        failures = row[0] + 1
+                    else:
+                        failures = 1
                     if failures >= CIRCUIT_FAILURES:
                         conn.execute(
                             "INSERT INTO mail_circuit "
-                            "(id, failures, open_until) "
-                            "VALUES (1, 0, ?) "
+                            "(id, failures, open_until, "
+                            "last_failure_at) "
+                            "VALUES (1, 0, ?, ?) "
                             "ON CONFLICT(id) DO UPDATE SET "
                             "failures = 0, "
-                            "open_until = excluded.open_until",
-                            (time.time() + CIRCUIT_OPEN_SECONDS,))
+                            "open_until = excluded.open_until, "
+                            "last_failure_at = "
+                            "excluded.last_failure_at",
+                            (now + CIRCUIT_OPEN_SECONDS, now))
                         opened = True
                     else:
                         conn.execute(
                             "INSERT INTO mail_circuit "
-                            "(id, failures, open_until) "
-                            "VALUES (1, ?, 0) "
+                            "(id, failures, open_until, "
+                            "last_failure_at) "
+                            "VALUES (1, ?, 0, ?) "
                             "ON CONFLICT(id) DO UPDATE SET "
-                            "failures = excluded.failures",
-                            (failures,))
+                            "failures = excluded.failures, "
+                            "last_failure_at = "
+                            "excluded.last_failure_at",
+                            (failures, now))
                 conn.commit()
                 persisted = True
             finally:
@@ -424,14 +581,22 @@ def _record_outcome(ok, count_failure=True):
         if ok:
             _guard["consecutive_failures"] = 0
             _guard["open_until"] = 0.0
+            _guard["last_failure_at"] = 0.0
         elif opened:
             _guard["consecutive_failures"] = 0
             _guard["open_until"] = (
                 time.monotonic() + CIRCUIT_OPEN_SECONDS)
+            _guard["last_failure_at"] = time.monotonic()
         elif failures is not None:
             _guard["consecutive_failures"] = failures
+            _guard["last_failure_at"] = time.monotonic()
         elif not persisted:
+            last = _guard.get("last_failure_at", 0.0)
+            if not last or time.monotonic() - last > \
+                    CIRCUIT_DECAY_SECONDS:
+                _guard["consecutive_failures"] = 0
             _guard["consecutive_failures"] += 1
+            _guard["last_failure_at"] = time.monotonic()
             if _guard["consecutive_failures"] >= CIRCUIT_FAILURES:
                 _guard["open_until"] = (
                     time.monotonic() + CIRCUIT_OPEN_SECONDS)
@@ -521,7 +686,8 @@ def _reset_send_guards():
     """Test hook: clear cap and circuit state between cases."""
     with _guard_lock:
         _guard.update(day=None, pools={}, recipients={},
-                      consecutive_failures=0, open_until=0.0)
+                      consecutive_failures=0, open_until=0.0,
+                      last_failure_at=0.0)
     try:
         conn = _circuit_conn()
         if conn is not None:

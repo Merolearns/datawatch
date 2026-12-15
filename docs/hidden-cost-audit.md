@@ -39,14 +39,18 @@ Fixed in track CF:
   Default 100 per UTC day, matching the Resend free tier daily
   allowance. DATAWATCH_MAIL_DAILY_CAP overrides it, 0 stops all
   mail, and an invalid value falls back to the default instead of
-  unlimited. The cap counts attempts, is per process, and resets
-  on restart, so it is a spend stop and not a billing record.
+  unlimited. The cap counts attempts and persists in the app
+  database (track CI), so a restart cannot refill it; it is a
+  spend stop and not a billing record.
 - Alert webhook hard hourly caps: 120 dispatches per dataset,
   120 per target host across datasets, and 600 across the app.
   Caps count logical deliveries, each at most two attempts in one
   five-second deadline, and owner test sends count too. Blocked
   dispatches are recorded in the delivery log with the stop
   reason and zero network attempts, and never reach the network.
+  Cap state persists in the app database (track CL), so a
+  restart cannot refill the hourly budget; the in-process
+  counters are only a fallback when the database cannot be read.
 - Manual fetch-now cap: 30 per account per hour, on top of the
   existing concurrency cap. Scheduled checks are unaffected.
 - App-level per-address request cap in edge.py: 1,800 requests
@@ -156,6 +160,17 @@ Fixed in track CF:
 - Webhook retry backoff: the second and final attempt waits a
   quarter second, inside the existing five-second deadline.
   Maximum attempts stay at two.
+
+Fixed in track CL:
+
+- Breaker failure decay: a failure older than one hour stops
+  counting toward the consecutive threshold for both breakers,
+  so five failures spread over days no longer pause a healthy
+  endpoint or provider.
+- Mail breaker operator reset: the ops page shows the breaker
+  state and resume time, and an admin can reset it once the
+  provider problem is fixed. The reset is audited with the
+  actor; the daily cap still bounds spend.
 
 Blocked work is dropped, not queued for replay: a mail or webhook
 stopped by a cap or an open circuit breaker is recorded (delivery

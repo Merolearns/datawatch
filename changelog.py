@@ -8,6 +8,21 @@ keeps the list dated and in descending order.
 
 ENTRIES = [
     {
+        "date": "2026-12-15",
+        "title": "Breaker decay and persisted hourly caps",
+        "items": [
+            "Safety: a delivery or provider failure "
+            "older than one hour no longer counts "
+            "toward the pause that stops repeated "
+            "failures, so five failures spread over "
+            "days cannot pause a healthy endpoint. "
+            "An operator can reset the mail pause "
+            "from the ops page once the provider "
+            "problem is fixed, and the hourly "
+            "webhook caps now survive a restart.",
+        ],
+    },
+    {
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
