@@ -1,9 +1,8 @@
 # Edge request body cap: operator apply and verify
 
-Status: the app cap is live; the edge cap is an operator step
-until the steps below are run on the VPS and the verify checks
-pass. The app cannot see the live Caddyfile, so nothing in the
-product claims the edge cap is applied.
+Status: applied and verified on Dec 15, 2026. The app cap and
+the edge cap are both live. Evidence recorded below; the apply
+and rollback steps stay here for future hosts and re-verification.
 
 ## What is live today
 
@@ -167,6 +166,32 @@ Closeout: record the date and the three verify outputs with
 the change, update this doc's status line and the checklist
 pointer so the edge cap no longer reads as pending, and only
 then delete the timestamped backup.
+
+## Applied Dec 15, 2026: evidence
+
+- Backup kept at
+  `/srv/slate/infra/caddy/Caddyfile.bak-20261215-dw`.
+- Diff gate: only the `request_body` block was inserted,
+  inside the existing DataWatch site block; no other tenant
+  block changed.
+- `caddy validate` on the live file: Valid configuration.
+- `caddy reload`: succeeded; no container restart.
+- Adapted config cross-check: `"max_size":8000000` present.
+- Verify: healthz 200; 6 MB, 9 MB, and 20 MB POSTs to
+  `/check` all refused 413. Declared-length oversize is
+  answered by the app cap first, so those responses carry
+  the app refusal page naming the 5 MB limit even above
+  8 MB; that is the app answering earlier, not the edge cap
+  missing. The edge cap bounds how much body Caddy reads
+  and forwards, which is what protects the app on chunked
+  or undeclared-length bodies. The edge cap is a backstop,
+  not permission for 6 to 8 MB uploads: the effective limit
+  stays the app cap. Edge rejection on its own is not
+  live-proven until a chunked or undeclared-length body
+  over 8,000,000 bytes is refused by Caddy itself.
+- Another-tenant smoke check only: scoopy site answered
+  302 after the reload; that does not prove every tenant
+  behavior is unaffected.
 
 Clean up the scratch bodies afterwards:
 `rm /tmp/body-6mb.bin /tmp/body-9mb.bin /tmp/resp-6mb.html /tmp/resp-9mb.html`.

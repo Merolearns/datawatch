@@ -2,9 +2,9 @@
 
 The app refuses bodies over 5 MB with 413 before parsing on
 the checker, dataset upload, and ingest paths. The 8 MB edge
-cap in deploy/caddy-snippet is an operator step until applied
-to the live Caddyfile and verified per docs/edge-body-cap.md;
-the ops page says so plainly instead of claiming it is live.
+cap was applied to the live Caddyfile on Dec 15, 2026 and
+verified per docs/edge-body-cap.md; the ops page states both
+caps plainly.
 """
 
 import io
@@ -145,7 +145,8 @@ def test_ops_page_states_edge_cap_honestly(client, db):
     body = client.get("/admin/ops").get_data(as_text=True)
     assert "app refuses request bodies over 5 MB" in body
     assert "8 MB" in body
-    assert "operator step" in body
+    assert "applied to the live" in body
+    assert "Dec 15, 2026" in body
     assert "docs/edge-body-cap.md" in body
 
 
@@ -162,7 +163,8 @@ def test_edge_cap_docs_and_snippet_pins(app):
             "do not append a second",
             "9437184",
             "6291456",
-            "operator step",
+            "applied and verified on Dec 15, 2026",
+            "Caddyfile.bak-20261215-dw",
             "Diff gate",
             "single-file bind mount",
             "8000000",

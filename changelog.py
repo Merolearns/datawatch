@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: the 8 MB edge body cap is now "
+            "applied on the live server and verified, "
+            "behind the app cap that refuses oversize "
+            "uploads before processing.",
             "Safety: oversize uploads are now "
             "proven refused before application "
             "processing on the "
