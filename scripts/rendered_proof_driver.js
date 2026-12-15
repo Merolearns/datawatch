@@ -2721,7 +2721,7 @@ async function keyboardRecovery(sessionId) {
         .map((b) => b.getAttribute("aria-label")) : [];
       const parked = second ? Array.from(
         second.textContent.matchAll(
-          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\s+UTC/g))
+          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}(?::\\d{2})?)\\s+UTC/g))
         .map((m) => m[1]) : [];
       return {
         mainReply: replyOf(main),
@@ -2754,17 +2754,22 @@ async function keyboardRecovery(sessionId) {
       '.includes("Older second parked reply version.") && ' +
       inSecondSection);
     const secondRestoreHit = hit.found;
-    const secondRestoreLabel = await evaluate(sessionId,
-      "document.activeElement ? document.activeElement" +
-      ".getAttribute('aria-label') : null");
-    const secondRestoreInSection = await evaluate(sessionId,
+    // Track DG: read label and section in one evaluate.
+    // Separate reads can straddle a focus shift and
+    // report a correct restore as out of section.
+    const secondRestoreFocus = await evaluate(sessionId,
       "(() => { const el = document.activeElement;" +
       " const section = el ? el.closest(" +
       "'section[data-conversation]') : null;" +
       " const head = section ?" +
       " section.querySelector('h2') : null;" +
-      " return !!head && head.textContent.trim() ===" +
-      " 'Second proof support thread'; })()");
+      " return { label: el ? el.getAttribute(" +
+      "'aria-label') : null, inSection: !!head &&" +
+      " head.textContent.trim() ===" +
+      " 'Second proof support thread' }; })()");
+    const secondRestoreLabel = secondRestoreFocus.label;
+    const secondRestoreInSection =
+      secondRestoreFocus.inSection;
     // Marker dies with the pre-restore document, so
     // the wait below proves the value survived the
     // reload, not an optimistic pre-reload update.
@@ -2855,6 +2860,14 @@ async function keyboardRecovery(sessionId) {
           label.includes(
             "Newest second parked reply version.")),
       "restore-hit " + secondRestoreHit +
+        " in-section " + secondRestoreInSection +
+        " label-ok " + secondReplyLabelOk +
+        " labels " + JSON.stringify(secondReplyLabels) +
+        " labels-after " +
+        JSON.stringify(state.secondReplyLabelsAfter) +
+        " main-restore-count " +
+        mainRestoreCountBefore + "->" +
+        state.mainRestoreCount +
         " restore-label " +
         JSON.stringify(secondRestoreLabel) +
         " parked " + JSON.stringify(secondParked) +
@@ -2902,7 +2915,7 @@ async function keyboardRecovery(sessionId) {
         .map((b) => b.getAttribute("aria-label")) : [];
       const parked = second ? Array.from(
         second.textContent.matchAll(
-          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\s+UTC/g))
+          /version parked\\s+(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}(?::\\d{2})?)\\s+UTC/g))
         .map((m) => m[1]) : [];
       return {
         mainNote: noteOf(main),
@@ -2936,18 +2949,21 @@ async function keyboardRecovery(sessionId) {
       '.includes("Older second parked note version.") && ' +
       inSecondSection);
     const secondNoteRestoreHit = hit.found;
-    const secondNoteRestoreLabel =
+    const secondNoteRestoreFocus =
       await evaluate(sessionId,
-        "document.activeElement ? document.activeElement" +
-        ".getAttribute('aria-label') : null");
-    const secondNoteRestoreInSection = await evaluate(sessionId,
-      "(() => { const el = document.activeElement;" +
-      " const section = el ? el.closest(" +
-      "'section[data-conversation]') : null;" +
-      " const head = section ?" +
-      " section.querySelector('h2') : null;" +
-      " return !!head && head.textContent.trim() ===" +
-      " 'Second proof support thread'; })()");
+        "(() => { const el = document.activeElement;" +
+        " const section = el ? el.closest(" +
+        "'section[data-conversation]') : null;" +
+        " const head = section ?" +
+        " section.querySelector('h2') : null;" +
+        " return { label: el ? el.getAttribute(" +
+        "'aria-label') : null, inSection: !!head &&" +
+        " head.textContent.trim() ===" +
+        " 'Second proof support thread' }; })()");
+    const secondNoteRestoreLabel =
+      secondNoteRestoreFocus.label;
+    const secondNoteRestoreInSection =
+      secondNoteRestoreFocus.inSection;
     await evaluate(sessionId,
       "window.__proofPreNoteRestore = true; true");
     await pressKey(sessionId, "Enter", "Enter", 13);
@@ -3040,6 +3056,14 @@ async function keyboardRecovery(sessionId) {
         state.secondText.includes(
           "Newest second parked note version."),
       "restore-hit " + secondNoteRestoreHit +
+        " in-section " + secondNoteRestoreInSection +
+        " label-ok " + secondNoteLabelOk +
+        " labels " + JSON.stringify(secondNoteLabels) +
+        " note-forms " + state.secondNoteForms +
+        "/" + state.mainNoteForms +
+        " main-restore-count " +
+        mainNoteRestoreCountBefore + "->" +
+        state.mainRestoreCount +
         " restore-label " +
         JSON.stringify(secondNoteRestoreLabel) +
         " parked " + JSON.stringify(secondNoteParked) +
