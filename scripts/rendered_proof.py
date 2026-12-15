@@ -224,6 +224,12 @@ def seed(db_path, password):
     # recovery script can type in the reply box, restore the
     # older version, and prove the typed text was parked.
     import sqlite3
+
+    import pilot
+    # Pilot tables and columns are created lazily; run its
+    # schema setup so the seed inserts below see every
+    # column (discarded_at arrived in track BM).
+    pilot._connect(db_path).close()
     admin_id = store.create_user(
         db_path, "proof-admin", auth.hash_password(password))
     now = datetime.datetime.now(
