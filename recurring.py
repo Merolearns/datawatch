@@ -13,6 +13,7 @@ import functools
 import hashlib
 import io
 import math
+import os
 import re
 import secrets
 import threading
@@ -904,6 +905,15 @@ webhook_signing_limiter = KeyRateLimiter(limit=10, window=3600)
 @_login_required
 def webhook_signing_generate(dataset_id):
     _owned_dataset(dataset_id)
+    if not os.environ.get("DATAWATCH_SECRET"):
+        # A persistent secret encrypted under a
+        # per-process key would break on restart;
+        # refuse instead of minting a doomed secret.
+        return _dataset_page_with_error(
+            dataset_id,
+            "Webhook signing needs the server secret "
+            "configured first. Deliveries stay unsigned "
+            "until then.", 503)
     if webhook_signing_limiter.hit(dataset_id):
         return _dataset_page_with_error(
             dataset_id,

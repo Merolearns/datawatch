@@ -159,33 +159,49 @@ X-API-Key: dw_your_key_here</code></pre>
 <p>
   Generate a signing secret on the dataset page and every delivery,
   including test and recovery test deliveries, carries two extra
-  headers: <code>X-DataWatch-Timestamp</code> (Unix seconds) and
+  headers: <code>X-DataWatch-Timestamp</code> (Unix seconds),
+  <code>X-DataWatch-Delivery-Id</code> (stable across the retry of
+  one delivery), and
   <code>X-DataWatch-Signature: v1=&lt;hex&gt;</code>. The signature is
-  HMAC-SHA256 keyed with your secret over the timestamp, a dot, and
-  the exact request body bytes. Verify against the raw body, never a
+  HMAC-SHA256 keyed with the full secret string, including the
+  <code>whsec_</code> prefix, over the timestamp, delivery id, and
+  recovery-test flag (<code>1</code> when the recovery-test header
+  is present, else <code>0</code>), dot-separated, then the exact
+  request body bytes. Verify against the raw body, never a
   re-serialized copy, compare in constant time, and reject
-  timestamps more than five minutes from your clock so a captured
-  delivery cannot be replayed later. Inside that window a
-  captured delivery could still be resent, so dedupe on the
-  alert id in the payload before acting twice:
+  timestamps more than five minutes from your clock in either
+  direction so a captured delivery cannot be replayed later.
+  Inside that window a captured delivery could still be resent,
+  so dedupe on the delivery id before acting twice. If you
+  expect signatures, reject unsigned deliveries outright:
 </p>
 <pre><code>import hashlib, hmac, time
 
-def verify(secret, timestamp, signature, raw_body):
+def verify(secret, headers, raw_body):
+    timestamp = headers["X-DataWatch-Timestamp"]
     if abs(time.time() - int(timestamp)) &gt; 300:
         return False
+    probe = "1" if headers.get(
+        "X-DataWatch-Recovery-Test") == "1" else "0"
+    material = (
+        timestamp + "."
+        + headers["X-DataWatch-Delivery-Id"] + "."
+        + probe + ".").encode() + raw_body
     expected = "v1=" + hmac.new(
-        secret.encode(), timestamp.encode() + b"." + raw_body,
+        secret.encode(), material,
         hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)</code></pre>
+    return hmac.compare_digest(
+        expected, headers["X-DataWatch-Signature"])</code></pre>
 <p>
   The secret is shown once when generated, stored encrypted on the
   server, and never included in exports or the delivery log.
   Rotating replaces it at once and the old secret stops verifying
   immediately; revoking turns signing off and deliveries go
-  unsigned. The recovery-test header above stays an unauthenticated
-  marker: it is not part of the signed material, so use the
-  signature, not the marker, for any trust decision.
+  unsigned. The recovery-test header alone stays an
+  unauthenticated marker, but its presence is part of the signed
+  material above, so a captured alert cannot be replayed as a
+  recovery test or the reverse; still use the signature, not
+  the marker, for any trust decision.
 </p>
 
 <h2>Scheduled fetch</h2>

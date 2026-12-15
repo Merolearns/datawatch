@@ -17,6 +17,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
@@ -1815,25 +1816,35 @@ def webhook_payload(dataset, alert, run=None):
     return payload
 
 
-def webhook_signature_headers(secret, body, timestamp=None):
+def webhook_signature_headers(secret, body, timestamp=None,
+                              delivery_id=None,
+                              is_probe=False):
     """Signature headers for one delivery (track DA).
 
-    The signature is HMAC-SHA256 keyed with the dataset
-    signing secret over the ASCII timestamp, a dot, and
-    the exact body bytes. Receivers verify with a
-    constant-time compare and reject timestamps more
-    than five minutes from their clock, which bounds
-    replay. The recovery-test probe header is not part
-    of the signed material and stays a marker only.
+    The signature is HMAC-SHA256 keyed with the full
+    secret string over the ASCII timestamp, delivery
+    id, and recovery-test flag, dot-separated, then
+    the exact body bytes. Signing the flag means a
+    captured alert cannot be replayed as a recovery
+    test or the reverse. The delivery id is stable
+    across the two attempts so receivers can dedupe.
+    Receivers verify with a constant-time compare and
+    reject timestamps more than five minutes from
+    their clock in either direction.
     """
     stamp = str(int(time.time()) if timestamp is None
                 else int(timestamp))
+    delivery_id = delivery_id or uuid.uuid4().hex
+    material = (
+        stamp + "." + delivery_id + "."
+        + ("1" if is_probe else "0") + "."
+    ).encode("ascii") + body
     digest = hmac.new(
-        secret.encode("utf-8"),
-        stamp.encode("ascii") + b"." + body,
+        secret.encode("utf-8"), material,
         hashlib.sha256).hexdigest()
     return {
         "X-DataWatch-Timestamp": stamp,
+        "X-DataWatch-Delivery-Id": delivery_id,
         "X-DataWatch-Signature": "v1=" + digest,
     }
 
@@ -1870,6 +1881,7 @@ def _deliver_webhook(url, payload, is_probe=False,
     log: ok, http_status, error_type, attempts. Logs only the error
     type or status, never the URL."""
     deadline = time.monotonic() + 5
+    delivery_id = uuid.uuid4().hex
     result = {"ok": False, "http_status": None, "error_type": None, "attempts": 0}
     for attempt in (1, 2):
         if attempt == 2:
@@ -1892,7 +1904,9 @@ def _deliver_webhook(url, payload, is_probe=False,
                 # Fresh timestamp per attempt, so a retry
                 # never carries a stale signature.
                 extra.update(webhook_signature_headers(
-                    signing_secret, body))
+                    signing_secret, body,
+                    delivery_id=delivery_id,
+                    is_probe=is_probe))
             status = netguard.post_https_json(
                 url, payload, timeout=remaining,
                 extra_headers=extra or None,
