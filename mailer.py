@@ -86,9 +86,14 @@ def set_db_path(db_path):
 
 
 def _guard_db_path():
-    if _db_path:
-        return _db_path
-    return os.environ.get("DATAWATCH_DB", "").strip() or None
+    path = _db_path or os.environ.get(
+        "DATAWATCH_DB", "").strip() or None
+    # An in-memory database is a fresh empty database per
+    # connection, so persisted guards there would reset on
+    # every check; treat it as unavailable.
+    if path == ":memory:":
+        return None
+    return path
 
 _EMAIL_RE = re.compile(
     r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
@@ -201,7 +206,7 @@ def _pools(kind):
     return pools
 
 
-def _persistent_reserve(pools, today):
+def _persistent_reserve(pools, today, recipient=None):
     """Reserve in SQLite in the app database, so a restart or
     deploy cannot refill the daily budget. Returns True when
     reserved, False when capped, None when no database is
@@ -222,6 +227,12 @@ def _persistent_reserve(pools, today):
                 "day TEXT NOT NULL, pool TEXT NOT NULL, "
                 "attempts INTEGER NOT NULL, "
                 "PRIMARY KEY (day, pool))")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS "
+                "mail_recipient_guard ("
+                "day TEXT NOT NULL, recipient TEXT NOT NULL, "
+                "attempts INTEGER NOT NULL, "
+                "PRIMARY KEY (day, recipient))")
             for pool, cap in pools:
                 row = conn.execute(
                     "SELECT attempts FROM mail_send_guard "
@@ -230,15 +241,36 @@ def _persistent_reserve(pools, today):
                 if (row[0] if row else 0) >= cap:
                     conn.rollback()
                     return False
+            if recipient:
+                row = conn.execute(
+                    "SELECT attempts FROM mail_recipient_guard "
+                    "WHERE day = ? AND recipient = ?",
+                    (today.isoformat(), recipient)).fetchone()
+                if (row[0] if row else 0) >= RECIPIENT_DAILY_CAP:
+                    conn.rollback()
+                    return False
             for pool, _cap in pools:
                 conn.execute(
                     "INSERT INTO mail_send_guard (day, pool, attempts) "
                     "VALUES (?, ?, 1) ON CONFLICT(day, pool) "
                     "DO UPDATE SET attempts = attempts + 1",
                     (today.isoformat(), pool))
+            if recipient:
+                conn.execute(
+                    "INSERT INTO mail_recipient_guard "
+                    "(day, recipient, attempts) "
+                    "VALUES (?, ?, 1) "
+                    "ON CONFLICT(day, recipient) "
+                    "DO UPDATE SET attempts = attempts + 1",
+                    (today.isoformat(), recipient))
+            cutoff = (
+                today - datetime.timedelta(days=7)).isoformat()
             conn.execute(
                 "DELETE FROM mail_send_guard WHERE day < ?",
-                ((today - datetime.timedelta(days=7)).isoformat(),))
+                (cutoff,))
+            conn.execute(
+                "DELETE FROM mail_recipient_guard WHERE day < ?",
+                (cutoff,))
             conn.commit()
             return True
         finally:
@@ -320,13 +352,14 @@ def _reserve_send(to, kind):
             _guard["day"] = today
             _guard["pools"] = {}
             _guard["recipients"] = {}
-        if _guard["recipients"].get(recipient, 0) >= RECIPIENT_DAILY_CAP:
-            return "capped"
         pools = _pools(kind)
-        persisted = _persistent_reserve(pools, today)
+        persisted = _persistent_reserve(pools, today, recipient)
         if persisted is False:
             return "capped"
         if persisted is None:
+            if _guard["recipients"].get(
+                    recipient, 0) >= RECIPIENT_DAILY_CAP:
+                return "capped"
             for pool, cap in pools:
                 if _guard["pools"].get(pool, 0) >= cap:
                     return "capped"
@@ -337,9 +370,15 @@ def _reserve_send(to, kind):
         return None
 
 
-def _record_outcome(ok):
+def _record_outcome(ok, count_failure=True):
+    """Record a send outcome. Only provider failures count
+    toward the breaker: a permanent recipient error (most 4xx)
+    must not pause all mail."""
+    if not ok and not count_failure:
+        return
     opened = False
     persisted = False
+    failures = None
     try:
         conn = _circuit_conn()
         if conn is not None:
@@ -380,9 +419,17 @@ def _record_outcome(ok):
             "event=mail_circuit_persist_failed error_type=%s",
             type(exc).__name__)
     with _guard_lock:
+        # Mirror every outcome in-process so a later database
+        # read failure falls back to real state, not a reset.
         if ok:
             _guard["consecutive_failures"] = 0
             _guard["open_until"] = 0.0
+        elif opened:
+            _guard["consecutive_failures"] = 0
+            _guard["open_until"] = (
+                time.monotonic() + CIRCUIT_OPEN_SECONDS)
+        elif failures is not None:
+            _guard["consecutive_failures"] = failures
         elif not persisted:
             _guard["consecutive_failures"] += 1
             if _guard["consecutive_failures"] >= CIRCUIT_FAILURES:
@@ -436,9 +483,22 @@ def _reset_send_guards():
         conn = _circuit_conn()
         if conn is not None:
             try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS mail_send_guard ("
+                    "day TEXT NOT NULL, pool TEXT NOT NULL, "
+                    "attempts INTEGER NOT NULL, "
+                    "PRIMARY KEY (day, pool))")
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS "
+                    "mail_recipient_guard ("
+                    "day TEXT NOT NULL, recipient TEXT NOT NULL, "
+                    "attempts INTEGER NOT NULL, "
+                    "PRIMARY KEY (day, recipient))")
                 conn.execute("DELETE FROM mail_circuit")
                 conn.execute(
                     "DELETE FROM mail_send_guard")
+                conn.execute(
+                    "DELETE FROM mail_recipient_guard")
                 conn.commit()
             finally:
                 conn.close()
@@ -520,7 +580,11 @@ def send_now(to, subject, text, *, kind="mail"):
                 status,
             )
             return True
-        _record_outcome(False)
+        # 429 and 5xx are provider trouble and count toward
+        # the breaker; other 4xx are permanent request or
+        # recipient errors and must not pause all mail.
+        _record_outcome(
+            False, count_failure=status == 429 or status >= 500)
         total = _count("failed")
         logger.warning(
             "event=mail_failed kind=%s status=%s failures_total=%s",

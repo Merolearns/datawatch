@@ -217,6 +217,33 @@ def test_mail_breaker_survives_restart(
     assert len(calls) == mailer.CIRCUIT_FAILURES
 
 
+def test_recipient_cap_persists_and_4xx_skips_breaker(
+        client, db, monkeypatch):
+    _mail_env(monkeypatch, cap=100)
+    monkeypatch.setattr(mailer, "RECIPIENT_DAILY_CAP", 2)
+    calls = []
+    monkeypatch.setattr(
+        mailer, "_post_json",
+        lambda *a, **k: calls.append(1) or 200)
+    assert mailer.send_now("x@y.example", "s", "t") is True
+    assert mailer.send_now("x@y.example", "s", "t") is True
+    _clear_mail_process_state()
+    # Recipient cap survives restart; another recipient sends.
+    assert mailer.send_now("x@y.example", "s", "t") is False
+    assert mailer.send_now("z@y.example", "s", "t") is True
+    # Permanent 4xx errors do not open the provider breaker.
+    mailer._reset_send_guards()
+    monkeypatch.setattr(mailer, "RECIPIENT_DAILY_CAP", 20)
+    monkeypatch.setattr(
+        mailer, "_post_json", lambda *a, **k: 422)
+    for _ in range(mailer.CIRCUIT_FAILURES + 2):
+        assert mailer.send_now(
+            "a@y.example", "s", "t") is False
+    monkeypatch.setattr(
+        mailer, "_post_json", lambda *a, **k: 200)
+    assert mailer.send_now("a@y.example", "s", "t") is True
+
+
 def test_mail_cap_persists_in_app_db_by_default(
         client, db, monkeypatch):
     # No DATAWATCH_DB: create_app registered the app database,

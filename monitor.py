@@ -43,7 +43,13 @@ _webhook_lock = threading.Lock()
 # fill the shared queue or hold both workers while another
 # dataset's alert waits. Deliveries drain round-robin across
 # datasets, one dataset queues at most half the queue, and one
-# dataset delivers at most one at a time.
+# dataset delivers at most one at a time. This is drain
+# fairness: two datasets at their queued caps still fill the
+# queue for a third, and a lone dataset uses one worker by
+# design. Delivery is best effort: queued work is lost on
+# restart, excess drops are logged, and deliveries already
+# queued when the breaker opens still attempt (admission, not
+# dequeue, is where the breaker stops work).
 WEBHOOK_QUEUE_MAX = 100
 WEBHOOK_DATASET_QUEUE_CAP = 50
 WEBHOOK_DATASET_INFLIGHT_CAP = 1
@@ -118,7 +124,9 @@ class _FairWebhookQueue:
                     self._inflight[key] = remaining
                 else:
                     self._inflight.pop(key, None)
-            self._unfinished -= 1
+            # Guard against a double task_done driving counts
+            # negative and silently lifting the bounds.
+            self._unfinished = max(0, self._unfinished - 1)
             self._cond.notify_all()
 
     def qsize(self):
@@ -230,6 +238,7 @@ def _note_webhook_outcome(db_path, dataset_id, result):
         return
     key = (str(db_path), dataset_id)
     opened = False
+    failures = None
     try:
         conn = _circuit_conn(db_path)
         try:
@@ -283,9 +292,17 @@ def _note_webhook_outcome(db_path, dataset_id, result):
                 _webhook_failures[key] = failures
     with _webhook_guard_lock:
         _webhook_circuit_dbs.add(str(db_path))
+        # Mirror every outcome in-process so a later database
+        # read failure falls back to real state, not a reset.
         if result.get("ok"):
             _webhook_failures.pop(key, None)
             _webhook_open_until.pop(key, None)
+        elif opened:
+            _webhook_failures.pop(key, None)
+            _webhook_open_until[key] = (
+                time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+        elif failures is not None:
+            _webhook_failures[key] = failures
     if opened:
         logger.warning(
             "event=webhook_circuit_open dataset_id=%s seconds=%s",
