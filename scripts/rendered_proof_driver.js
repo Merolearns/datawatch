@@ -2710,13 +2710,11 @@ async function keyboardRecovery(sessionId) {
       const main = bySubject("Proof support thread");
       const second = bySubject(
         "Second proof support thread");
-      // Track DD: exact restore label. The seed parks
-      // older and newest a minute apart, so the older
-      // version's button label carries an earlier
-      // minute than the newest version's parked time.
-      // Versions parked within one minute share a
-      // label; there the preview text beside the
-      // button tells them apart instead.
+      // Track DE: exact restore labels. The seed parks
+      // older, middle, and newest inside one minute,
+      // so two restore buttons share a minute; their
+      // labels must still differ by version number,
+      // seconds, and preview snippet.
       const labels = second ? Array.from(
         second.querySelectorAll(
           "button[aria-label^='Restore reply version']"))
@@ -2752,6 +2750,8 @@ async function keyboardRecovery(sessionId) {
       '"Restore this version instead" && ' +
       '(el.getAttribute("aria-label") || "")' +
       '.startsWith("Restore reply version") && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.includes("Older second parked reply version.") && ' +
       inSecondSection);
     const secondRestoreHit = hit.found;
     const secondRestoreLabel = await evaluate(sessionId,
@@ -2812,13 +2812,19 @@ async function keyboardRecovery(sessionId) {
       };
     })()`);
     const secondReplyLabelOk =
-      secondReplyLabels.length === 1 &&
-      secondRestoreLabel === secondReplyLabels[0] &&
-      /^Restore reply version from \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC instead$/
+      secondReplyLabels.length === 2 &&
+      new Set(secondReplyLabels).size === 2 &&
+      secondReplyLabels.includes(secondRestoreLabel) &&
+      /^Restore reply version #\d+ instead: Older second parked reply version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
         .test(secondRestoreLabel || "") &&
-      secondParked.length > 0 &&
-      secondParked.every((parked) =>
-        secondRestoreLabel.slice(27, 43) < parked);
+      secondReplyLabels.every((label) =>
+        /^Restore reply version #\d+ instead: (Older|Middle) second parked reply version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
+          .test(label)) &&
+      secondReplyLabels[0].match(
+        /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] ===
+        secondReplyLabels[1].match(
+          /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] &&
+      secondParked.length > 0;
     await step("admin-second-restore",
       secondRestoreHit && secondRestoreInSection &&
         secondReplyLabelOk &&
@@ -2909,6 +2915,8 @@ async function keyboardRecovery(sessionId) {
       '"Restore this version instead" && ' +
       '(el.getAttribute("aria-label") || "")' +
       '.startsWith("Restore note version") && ' +
+      '(el.getAttribute("aria-label") || "")' +
+      '.includes("Older second parked note version.") && ' +
       inSecondSection);
     const secondNoteRestoreHit = hit.found;
     const secondNoteRestoreLabel =
@@ -2980,13 +2988,19 @@ async function keyboardRecovery(sessionId) {
       };
     })()`);
     const secondNoteLabelOk =
-      secondNoteLabels.length === 1 &&
-      secondNoteRestoreLabel === secondNoteLabels[0] &&
-      /^Restore note version from \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC instead$/
+      secondNoteLabels.length === 2 &&
+      new Set(secondNoteLabels).size === 2 &&
+      secondNoteLabels.includes(secondNoteRestoreLabel) &&
+      /^Restore note version #\d+ instead: Older second parked note version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
         .test(secondNoteRestoreLabel || "") &&
-      secondNoteParked.length > 0 &&
-      secondNoteParked.every((parked) =>
-        secondNoteRestoreLabel.slice(26, 42) < parked);
+      secondNoteLabels.every((label) =>
+        /^Restore note version #\d+ instead: (Older|Middle) second parked note version\. \(parked \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\)$/
+          .test(label)) &&
+      secondNoteLabels[0].match(
+        /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] ===
+        secondNoteLabels[1].match(
+          /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)[0] &&
+      secondNoteParked.length > 0;
     await step("admin-second-note-restore",
       secondNoteRestoreHit &&
         secondNoteRestoreInSection &&
@@ -3030,12 +3044,13 @@ async function keyboardRecovery(sessionId) {
       "'[data-proof-id=\"0\"]'); if (el) el.focus(); " +
       "return true; })()");
     const postTabs = await tabTraversal(sessionId, 400);
-    // Track DD: actual count measured 71 locally
-    // (69 pre-restore plus one parked version per
-    // restore); bound is actual plus/minus six.
+    // Track DE: three seeded versions per kind in the
+    // second thread, so a restore swaps which version
+    // is current without changing the older count;
+    // post-restore stops equal pre-restore stops.
     await step("admin-post-restore-tab-stops",
       postTabs.length >= 65 && postTabs.length <= 77 &&
-        postTabs.length === adminTabs.length + 2,
+        postTabs.length === adminTabs.length,
       postTabs.length +
         " tab stops on admin support after restores" +
         " (bound 65-77)");

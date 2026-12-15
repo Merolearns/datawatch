@@ -42,27 +42,31 @@ def test_tab_bounds_tightened_to_measured_counts():
     assert "postTabs.length >= 65" in block
     assert "postTabs.length <= 77" in block
     assert "(bound 65-77)" in block
+    # Track DE seeds three versions per kind, so a
+    # restore swaps the current version without
+    # changing the older count or the stop count.
     assert "postTabs.length === " \
-        "adminTabs.length + 2" in driver
+        "adminTabs.length," in driver
 
 
 def test_exact_restore_labels_asserted():
     proof = (ROOT / "scripts"
              / "rendered_proof.py").read_text()
     driver = _driver()
-    # Seed separates older and newest by a minute.
+    # Track DE seed parks older, middle, and newest
+    # inside one minute; labels must still differ.
     assert "minutes=3" in proof
-    assert "minutes=2" in proof
-    assert "share a label" in proof
+    assert "Middle second parked reply version." in proof
+    assert "share a minute" in proof
     for kind in ("reply", "note"):
-        assert (f"Restore {kind} version from "
+        assert (f"Restore {kind} version #"
                 in driver)
         assert f"second{kind.capitalize()}LabelOk" \
             in driver or kind == "note"
     assert "secondReplyLabelOk" in driver
     assert "secondNoteLabelOk" in driver
-    assert "secondRestoreLabel ===" in driver
-    assert "secondNoteRestoreLabel ===" in driver
+    assert "secondReplyLabels.includes(" in driver
+    assert "secondNoteLabels.includes(" in driver
     assert "secondRestoreInSection" in driver
     assert "secondNoteRestoreInSection" in driver
 

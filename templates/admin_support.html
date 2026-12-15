@@ -183,7 +183,7 @@ count is what that reset cleared, not the current count):</p>
   ({{ old.body|length }} characters, expires
   {{ old.expires }}): {{ old.preview }}{{ source_note(old) }}</p>
   {{ draft_expand(old) }}
-    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ d.kind }} version from {{ old.created_at[:16].replace('T', ' ') }} UTC">Restore this version</button>
+    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ d.kind }} version #{{ old.id }}: {{ old.label_preview }} (parked {{ old.created_at[:19].replace('T', ' ') }} UTC)">Restore this version</button>
   {% endfor %}
   </form>
   {% for old in d.older %}
@@ -305,7 +305,7 @@ count is what that reset cleared, not the current count):</p>
   version in the form. It will not be sent unless you
   restore it: {{ old.preview }}{{ source_note(old) }}</p>
   {{ draft_expand(old) }}
-    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ kind }} version from {{ old.created_at[:16].replace('T', ' ') }} UTC instead">Restore this version instead</button>
+    <button type="submit" class="btn" name="draft_id" value="{{ old.id }}" aria-label="Restore {{ kind }} version #{{ old.id }} instead: {{ old.label_preview }} (parked {{ old.created_at[:19].replace('T', ' ') }} UTC)">Restore this version instead</button>
   {% endfor %}
   </form>
   {% for old in m.draft_older.get(kind, []) %}
