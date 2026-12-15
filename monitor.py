@@ -146,17 +146,20 @@ _webhook_queue = _FairWebhookQueue()
 # per dataset and across the app, and five consecutive failed
 # deliveries open a per-dataset circuit breaker for fifteen minutes
 # so a dead endpoint is not retried by every alert. Hourly cap
-# state is per process, sound only with the single gunicorn worker
-# production runs, and keyed by database path so test databases
-# stay isolated. Circuit breaker state persists in the app
-# database (track CI) so a restart cannot reopen a dead endpoint
-# early; the in-process copy is only a fallback when the database
-# cannot be read.
+# state persists in the app database (track CL), like circuit
+# breaker state (track CI), so a restart cannot refill the hourly
+# budget or reopen a dead endpoint early; the in-process copies
+# are only a fallback when the database cannot be read, and are
+# keyed by database path so test databases stay isolated.
+# Breaker failures decay (track CL): a failure older than one
+# hour stops counting toward the consecutive threshold, so five
+# failures spread over days no longer pause a healthy endpoint.
 WEBHOOK_DATASET_HOURLY_CAP = 120
 WEBHOOK_GLOBAL_HOURLY_CAP = 600
 WEBHOOK_HOST_HOURLY_CAP = 120
 WEBHOOK_CIRCUIT_FAILURES = 5
 WEBHOOK_CIRCUIT_OPEN_SECONDS = 900
+WEBHOOK_CIRCUIT_DECAY_SECONDS = 3600
 _webhook_guard_lock = threading.Lock()
 _webhook_hits = {}
 _webhook_global_hits = {}
@@ -174,7 +177,34 @@ def _circuit_conn(db_path):
         "CREATE TABLE IF NOT EXISTS webhook_circuit ("
         "dataset_id INTEGER PRIMARY KEY, "
         "failures INTEGER NOT NULL DEFAULT 0, "
-        "open_until REAL NOT NULL DEFAULT 0)")
+        "open_until REAL NOT NULL DEFAULT 0, "
+        "last_failure_at REAL NOT NULL DEFAULT 0)")
+    columns = {
+        row[1] for row in conn.execute(
+            "PRAGMA table_info(webhook_circuit)")}
+    if "last_failure_at" not in columns:
+        # Pre-decay table (track CL). Existing rows get 0,
+        # an unknown failure time, which decays on the
+        # next failure instead of counting forever.
+        conn.execute(
+            "ALTER TABLE webhook_circuit ADD COLUMN "
+            "last_failure_at REAL NOT NULL DEFAULT 0")
+    return conn
+
+
+def _hourly_guard_conn(db_path):
+    import sqlite3
+
+    conn = sqlite3.connect(str(db_path), timeout=5)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS webhook_hourly_guard ("
+        "scope TEXT NOT NULL, "
+        "guard_key TEXT NOT NULL, "
+        "ts REAL NOT NULL)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS "
+        "idx_webhook_hourly_guard "
+        "ON webhook_hourly_guard (scope, guard_key, ts)")
     return conn
 
 
@@ -192,6 +222,68 @@ def _circuit_open_persisted(db_path, dataset_id):
             conn.close()
     except Exception:
         return None
+
+
+def _hourly_scopes(dataset_id, host):
+    """(scope, key, cap, stop reason) rows one dispatch
+    counts against. The host key is hashed: the guard table
+    must not become a list of customer webhook hosts."""
+    import hashlib
+
+    scopes = [
+        ("dataset", str(dataset_id),
+         WEBHOOK_DATASET_HOURLY_CAP, "dataset_capped"),
+    ]
+    if host:
+        scopes.append((
+            "host",
+            hashlib.sha256(host.encode("utf-8")).hexdigest()[:16],
+            WEBHOOK_HOST_HOURLY_CAP, "host_capped"))
+    scopes.append((
+        "global", "", WEBHOOK_GLOBAL_HOURLY_CAP,
+        "global_capped"))
+    return scopes
+
+
+def _hourly_reserve_persisted(db_path, dataset_id, host):
+    """Reserve one dispatch against the hourly caps in the
+    app database, so a restart cannot refill the budget.
+    Returns None when reserved, the stop reason when
+    capped, or False when the database cannot be used
+    (caller falls back to the in-process counters). The
+    transaction is short and never spans network I/O."""
+    now = time.time()
+    scopes = _hourly_scopes(dataset_id, host)
+    try:
+        conn = _hourly_guard_conn(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM webhook_hourly_guard "
+                "WHERE ts <= ?", (now - 3600,))
+            for scope, guard_key, cap, reason in scopes:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM "
+                    "webhook_hourly_guard WHERE scope = ? "
+                    "AND guard_key = ? AND ts > ?",
+                    (scope, guard_key, now - 3600)).fetchone()
+                if row[0] >= cap:
+                    conn.rollback()
+                    return reason
+            for scope, guard_key, _cap, _reason in scopes:
+                conn.execute(
+                    "INSERT INTO webhook_hourly_guard "
+                    "(scope, guard_key, ts) VALUES (?, ?, ?)",
+                    (scope, guard_key, now))
+            conn.commit()
+            return None
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_hourly_persist_failed "
+            "error_type=%s", type(exc).__name__)
+        return False
 
 
 def _webhook_admit(db_path, dataset_id, url=None,
@@ -212,6 +304,11 @@ def _webhook_admit(db_path, dataset_id, url=None,
                     return "circuit_open"
     with _webhook_guard_lock:
         _webhook_circuit_dbs.add(str(db_path))
+    reserved = _hourly_reserve_persisted(
+        db_path, dataset_id, host)
+    if isinstance(reserved, str):
+        return reserved
+    with _webhook_guard_lock:
         hits = _webhook_hits.setdefault(key, collections.deque())
         global_hits = _webhook_global_hits.setdefault(
             str(db_path), collections.deque())
@@ -220,12 +317,18 @@ def _webhook_admit(db_path, dataset_id, url=None,
         for deque_ in (hits, global_hits, host_hits):
             while deque_ and deque_[0] <= now - 3600:
                 deque_.popleft()
-        if len(hits) >= WEBHOOK_DATASET_HOURLY_CAP:
-            return "dataset_capped"
-        if host and len(host_hits) >= WEBHOOK_HOST_HOURLY_CAP:
-            return "host_capped"
-        if len(global_hits) >= WEBHOOK_GLOBAL_HOURLY_CAP:
-            return "global_capped"
+        if reserved is False:
+            # Database unusable: the in-process counters
+            # still stop volume until the next restart.
+            if len(hits) >= WEBHOOK_DATASET_HOURLY_CAP:
+                return "dataset_capped"
+            if host and len(host_hits) >= \
+                    WEBHOOK_HOST_HOURLY_CAP:
+                return "host_capped"
+            if len(global_hits) >= WEBHOOK_GLOBAL_HOURLY_CAP:
+                return "global_capped"
+        # Mirror every admission in-process so a later
+        # database failure falls back to real state.
         hits.append(now)
         global_hits.append(now)
         if host:
@@ -248,28 +351,63 @@ def _note_webhook_outcome(db_path, dataset_id, result):
                     "DELETE FROM webhook_circuit "
                     "WHERE dataset_id = ?", (dataset_id,))
             else:
+                now = time.time()
                 row = conn.execute(
-                    "SELECT failures FROM webhook_circuit "
+                    "SELECT failures, last_failure_at, "
+                    "open_until FROM webhook_circuit "
                     "WHERE dataset_id = ?",
                     (dataset_id,)).fetchone()
-                failures = (row[0] if row else 0) + 1
+                if row and row[2] > now:
+                    # Already paused: a queued delivery
+                    # failing now must not extend the
+                    # pause or count toward reopening.
+                    # Admission already stops new work;
+                    # the pause ends at the named time.
+                    conn.execute(
+                        "UPDATE webhook_circuit SET "
+                        "last_failure_at = ? "
+                        "WHERE dataset_id = ?",
+                        (now, dataset_id))
+                    conn.commit()
+                    with _webhook_guard_lock:
+                        _webhook_failures.pop(key, None)
+                    return
+                # Decay (track CL): only failures inside
+                # the last hour count as consecutive. A
+                # stored count with no failure time
+                # (pre-decay row) decays the same way.
+                if row and row[1] and now - row[1] <= \
+                        WEBHOOK_CIRCUIT_DECAY_SECONDS:
+                    failures = row[0] + 1
+                else:
+                    failures = 1
                 if failures >= WEBHOOK_CIRCUIT_FAILURES:
                     conn.execute(
                         "INSERT INTO webhook_circuit "
-                        "(dataset_id, failures, open_until) "
-                        "VALUES (?, 0, ?) ON CONFLICT(dataset_id) "
+                        "(dataset_id, failures, open_until, "
+                        "last_failure_at) "
+                        "VALUES (?, 0, ?, ?) "
+                        "ON CONFLICT(dataset_id) "
                         "DO UPDATE SET failures = 0, "
-                        "open_until = excluded.open_until",
+                        "open_until = excluded.open_until, "
+                        "last_failure_at = "
+                        "excluded.last_failure_at",
                         (dataset_id,
-                         time.time() + WEBHOOK_CIRCUIT_OPEN_SECONDS))
+                         now + WEBHOOK_CIRCUIT_OPEN_SECONDS,
+                         now))
                     opened = True
                 else:
                     conn.execute(
                         "INSERT INTO webhook_circuit "
-                        "(dataset_id, failures, open_until) "
-                        "VALUES (?, ?, 0) ON CONFLICT(dataset_id) "
-                        "DO UPDATE SET failures = excluded.failures",
-                        (dataset_id, failures))
+                        "(dataset_id, failures, open_until, "
+                        "last_failure_at) "
+                        "VALUES (?, ?, 0, ?) "
+                        "ON CONFLICT(dataset_id) "
+                        "DO UPDATE SET "
+                        "failures = excluded.failures, "
+                        "last_failure_at = "
+                        "excluded.last_failure_at",
+                        (dataset_id, failures, now))
             conn.commit()
         finally:
             conn.close()
@@ -282,14 +420,21 @@ def _note_webhook_outcome(db_path, dataset_id, result):
                 _webhook_failures.pop(key, None)
                 _webhook_open_until.pop(key, None)
                 return
-            failures = _webhook_failures.get(key, 0) + 1
+            count, last = _webhook_failures.get(
+                key, (0, 0.0))
+            if last and time.monotonic() - last <= \
+                    WEBHOOK_CIRCUIT_DECAY_SECONDS:
+                failures = count + 1
+            else:
+                failures = 1
             if failures >= WEBHOOK_CIRCUIT_FAILURES:
                 _webhook_open_until[key] = (
                     time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
                 _webhook_failures.pop(key, None)
                 opened = True
             else:
-                _webhook_failures[key] = failures
+                _webhook_failures[key] = (
+                    failures, time.monotonic())
     with _webhook_guard_lock:
         _webhook_circuit_dbs.add(str(db_path))
         # Mirror every outcome in-process so a later database
@@ -302,7 +447,8 @@ def _note_webhook_outcome(db_path, dataset_id, result):
             _webhook_open_until[key] = (
                 time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
         elif failures is not None:
-            _webhook_failures[key] = failures
+            _webhook_failures[key] = (
+                failures, time.monotonic())
     if opened:
         logger.warning(
             "event=webhook_circuit_open dataset_id=%s seconds=%s",
@@ -382,6 +528,13 @@ def _reset_webhook_guards():
             conn = _circuit_conn(db_path)
             try:
                 conn.execute("DELETE FROM webhook_circuit")
+                conn.commit()
+            finally:
+                conn.close()
+            conn = _hourly_guard_conn(db_path)
+            try:
+                conn.execute(
+                    "DELETE FROM webhook_hourly_guard")
                 conn.commit()
             finally:
                 conn.close()
