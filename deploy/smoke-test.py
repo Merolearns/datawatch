@@ -130,7 +130,7 @@ def main():
     password = secrets.token_hex(8)  # never printed
     url, status, body = s.post(
         "/register",
-        [("csrf_token", token), ("username", username), ("password", password)],
+        [("csrf_token", token), ("username", username), ("password", password), ("accept_beta", "1"), ("accept_limits", "1")],
     )
     s.check(
         status == 200 and url.rstrip("/") == s.base and "New dataset" in body,
