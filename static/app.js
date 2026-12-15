@@ -31,7 +31,10 @@
       // ordinary loads never steal focus.
       var restoreBox = document.querySelector(
         "[data-restore-focus]");
-      if (restoreBox) {
+      if (restoreBox &&
+          document.visibilityState === "visible" &&
+          (!document.activeElement ||
+           document.activeElement === document.body)) {
         restoreBox.focus();
         try {
           var end = restoreBox.value.length;
