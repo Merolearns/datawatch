@@ -1744,6 +1744,72 @@ def _measurement_hooks(app):
                 + " sends today. At the cap, mail stops "
                 "until 00:00 UTC and blocked mail is "
                 "dropped, not queued.")
+        # Backup status (track DQ): last local snapshot
+        # and last encrypted off-host push, from the
+        # status file the backup scripts maintain.
+        # Times and names only, never secrets. A stale
+        # or missing off-host copy warns, because a
+        # backup that only exists on this host does
+        # not survive losing the host.
+        backup_status_path = os.environ.get(
+            "DATAWATCH_BACKUP_STATUS_PATH", "").strip()
+        backup_status = {}
+        if backup_status_path:
+            try:
+                with open(backup_status_path,
+                          encoding="utf-8") as handle:
+                    loaded = json.load(handle)
+                if isinstance(loaded, dict):
+                    backup_status = loaded
+            except (OSError, ValueError):
+                backup_status = {}
+
+        def _backup_age_hours(stamp):
+            try:
+                parsed = datetime.datetime.strptime(
+                    stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+                        tzinfo=datetime.timezone.utc)
+            except (TypeError, ValueError):
+                return None
+            delta = (datetime.datetime.now(
+                datetime.timezone.utc) - parsed)
+            return delta.total_seconds() / 3600
+
+        last_local = backup_status.get("last_local_at")
+        last_offhost = backup_status.get("last_offhost_at")
+        local_age = _backup_age_hours(last_local)
+        offhost_age = _backup_age_hours(last_offhost)
+        lines.append(
+            "Backups: last local snapshot "
+            + (last_local[:16].replace("T", " ")
+               + " UTC" if last_local else
+               "not recorded")
+            + "; last encrypted off-host copy "
+            + (last_offhost[:16].replace("T", " ")
+               + " UTC" if last_offhost else
+               "not recorded")
+            + ".")
+        if offhost_age is None:
+            lines.append(
+                "Warning: no encrypted off-host backup "
+                "copy is recorded. Backups on this host "
+                "only do not survive losing the host; "
+                "approve a destination and set the "
+                "off-host backup command and passphrase "
+                "in the backup environment (see "
+                "docs/offhost-backup.md).")
+        elif offhost_age > 36:
+            lines.append(
+                "Warning: the last encrypted off-host "
+                "backup copy is over 36 hours old. "
+                "Check the backup job and its "
+                "destination; local snapshots alone do "
+                "not survive losing this host.")
+        elif local_age is not None and local_age > 36:
+            lines.append(
+                "Warning: the last local backup "
+                "snapshot is over 36 hours old. Check "
+                "the backup job.")
         if app.config.get("SECRET_KEY_PREVIOUS"):
             env_since = app.config.get(
                 "SECRET_KEY_PREVIOUS_SINCE", "")

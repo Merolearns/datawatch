@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: backups can now be copied off this "
+            "host encrypted, with a checksum manifest "
+            "and a restore drill that proves the "
+            "off-host copy decrypts and restores; the "
+            "ops page warns when no off-host copy is "
+            "recorded or the last one is stale.",
             "Accessibility: the restored-draft "
             "announcement now waits until keyboard focus "
             "has settled in the restored box, so screen "
