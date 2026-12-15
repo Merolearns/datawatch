@@ -31,15 +31,65 @@
       // ordinary loads never steal focus.
       var restoreBox = document.querySelector(
         "[data-restore-focus]");
-      if (restoreBox &&
-          document.visibilityState === "visible" &&
-          (!document.activeElement ||
-           document.activeElement === document.body)) {
-        restoreBox.focus();
-        try {
-          var end = restoreBox.value.length;
-          restoreBox.setSelectionRange(end, end);
-        } catch (err) { /* ignore */ }
+      // Track DM: the visible status text is server
+      // rendered, but role=status present at first
+      // render may not announce. An empty live region
+      // beside it is populated after load, which is
+      // the change screen readers announce. In a
+      // background tab both focus and announcement
+      // wait until the tab is seen again; focus then
+      // lands only if nothing was interacted with.
+      var restoreLive = document.querySelector(
+        "[data-restore-live]");
+      var restoreInteracted = false;
+      var restoreApplied = false;
+      var restoreLoadedAt = Date.now();
+      var applyRestore = function () {
+        if (restoreApplied) { return; }
+        restoreApplied = true;
+        if (restoreBox && !restoreInteracted &&
+            Date.now() - restoreLoadedAt <= 120000 &&
+            (!document.activeElement ||
+             document.activeElement === document.body)) {
+          restoreBox.focus();
+          try {
+            var end = restoreBox.value.length;
+            restoreBox.setSelectionRange(end, end);
+          } catch (err) { /* ignore */ }
+        }
+        if (restoreLive) {
+          var sourceId = restoreLive.id.replace(
+            "restore-live-", "restore-focus-status-");
+          var source = document.getElementById(sourceId);
+          var text = source ?
+            source.textContent.trim() : "";
+          window.setTimeout(function () {
+            restoreLive.textContent = text;
+          }, 100);
+        }
+      };
+      if (restoreBox || restoreLive) {
+        if (document.visibilityState === "visible") {
+          applyRestore();
+        } else {
+          var markInteracted = function () {
+            restoreInteracted = true;
+          };
+          document.addEventListener(
+            "pointerdown", markInteracted, true);
+          document.addEventListener(
+            "keydown", markInteracted, true);
+          document.addEventListener(
+            "focusin", markInteracted, true);
+          document.addEventListener(
+            "visibilitychange", function onVisible() {
+              if (document.visibilityState !==
+                  "visible") { return; }
+              document.removeEventListener(
+                "visibilitychange", onVisible);
+              applyRestore();
+            });
+        }
       }
       var notice = document.querySelector("[data-notice-focus]");
       if (notice && !restoreBox) {

@@ -83,9 +83,10 @@ def test_reply_restore_focuses_box_once(app_client):
     assert re.search(
         r"Reply version #%d restored into this box: "
         r"Older reply text here\." % draft_id, page)
-    assert (
-        'aria-describedby="restore-focus-status-%d-reply"'
-        % mid) in page
+    # Track DM: no aria-describedby, the live region
+    # announces the status once instead of twice.
+    assert 'aria-describedby="restore-focus-status' \
+        not in page
     # Refresh: flash popped, no focus steal.
     again = client.get(
         "/admin/support").get_data(as_text=True)
