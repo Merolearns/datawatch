@@ -39,7 +39,8 @@ to hear about a failed delivery.</p>
   <p>
     <label>
       <input type="checkbox" name="accept_beta" value="1"
-             {% if request.form.get('accept_beta') == '1' %}checked{% endif %}>
+             {% if request.form.get('accept_beta') == '1' %}checked{% endif %}
+             {% if error and request.form.get('accept_beta') != '1' %}aria-invalid="true" aria-describedby="error-summary"{% endif %}>
       I accept the beta terms version {{ state.version }} and
       the pilot data terms, and I will start with synthetic or
       anonymized files.
@@ -48,7 +49,8 @@ to hear about a failed delivery.</p>
   <p>
     <label>
       <input type="checkbox" name="accept_limits" value="1"
-             {% if request.form.get('accept_limits') == '1' %}checked{% endif %}>
+             {% if request.form.get('accept_limits') == '1' %}checked{% endif %}
+             {% if error and request.form.get('accept_limits') != '1' %}aria-invalid="true" aria-describedby="error-summary"{% endif %}>
       I understand alerts are in-app and webhook only; email
       alerts are not enabled yet.
     </label>

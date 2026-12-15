@@ -3296,6 +3296,9 @@ async function keyboardRecovery(sessionId) {
         limitsLabel: labelOf(limits),
         betaChecked: !!(beta && beta.checked),
         limitsChecked: !!(limits && limits.checked),
+        betaLabels: beta && beta.labels ? beta.labels.length : 0,
+        limitsLabels: limits && limits.labels
+          ? limits.labels.length : 0,
       };
     })()`);
     await step("beta-accept-lands",
@@ -3304,7 +3307,8 @@ async function keyboardRecovery(sessionId) {
         gate.betaLabel.includes("synthetic or") &&
         gate.limitsLabel.includes(
           "email alerts are not enabled yet") &&
-        !gate.betaChecked && !gate.limitsChecked,
+        !gate.betaChecked && !gate.limitsChecked &&
+        gate.betaLabels === 1 && gate.limitsLabels === 1,
       "landed on " + path + ", heading " + gate.heading +
         ", beta label " + JSON.stringify(gate.betaLabel) +
         ", limits label " +
@@ -3336,13 +3340,22 @@ async function keyboardRecovery(sessionId) {
         limitsChecked: !!(limits && limits.checked),
         alertFocused: document.activeElement ===
           document.getElementById("error-summary"),
+        limitsInvalid: limits
+          ? limits.getAttribute("aria-invalid") : null,
+        limitsDescribedBy: limits
+          ? limits.getAttribute("aria-describedby") : null,
+        betaInvalid: beta
+          ? beta.getAttribute("aria-invalid") : null,
       };
     })()`);
     await step("beta-partial-error",
       partial.path === "/beta-accept" &&
         partial.alert.includes("Tick both boxes") &&
         partial.betaChecked && !partial.limitsChecked &&
-        partial.alertFocused,
+        partial.alertFocused &&
+        partial.limitsInvalid === "true" &&
+        partial.limitsDescribedBy === "error-summary" &&
+        partial.betaInvalid === null,
       "path " + partial.path + ", alert " +
         JSON.stringify(partial.alert) + ", checked " +
         partial.betaChecked + "/" + partial.limitsChecked +
@@ -3352,16 +3365,50 @@ async function keyboardRecovery(sessionId) {
     // within its recorded bound, recovery controls
     // reachable, Shift+Tab mirroring forward (judged in
     // crisis_defects; the step names the count here).
+    // Phone width for the error traversal (track DT
+    // review): the gate is a first-run page, so its
+    // error state must cross at 375px too.
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 375, height: 812, deviceScaleFactor: 2,
+      mobile: true,
+    }, sessionId);
     const betaCrisis = await crisisAudit(
       sessionId, "beta-partial-error");
     crisis.push(betaCrisis);
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 900, deviceScaleFactor: 1,
+      mobile: false,
+    }, sessionId);
+    // Exact ordered focus inventory (track DT review):
+    // a count bound alone would mirror duplicated or
+    // polluted stops faithfully in reverse.
+    // crisisAudit focuses proof-id 0 (the skip link)
+    // first, so the recorded walk starts after it.
+    const expectedStops = [
+      "a.brand [DataWatch]",
+      "a [Free checker]",
+      "a.user [proof-unaccepted]",
+      "a [Alerts]", "a [Support]", "a [Account]",
+      "button.nav-logout [Log out]",
+      "a [beta terms (version 2)]",
+      "a [pilot data terms]",
+      "input", "input",
+      "button.btn.btn-primary [Accept and continue]",
+      "a [API]", "a [Changelog]", "a [Privacy]",
+      "a [Terms]", "a [Beta terms]",
+      "a [Account help]", "a [Accessibility]",
+      "a [Contact]",
+    ];
+    const sequenceOk = JSON.stringify(betaCrisis.elements) ===
+      JSON.stringify(expectedStops);
     await step("beta-error-traversal",
       betaCrisis.tabStops >= 17 && betaCrisis.tabStops <= 23 &&
-        betaCrisis.elements.some((el) =>
-          el.includes("Accept and continue")),
+        sequenceOk,
       betaCrisis.tabStops +
         " tab stops on partial-acceptance error state" +
-        " (bound 17-23)");
+        " at 375px (bound 17-23), sequence " +
+        (sequenceOk ? "exact"
+          : JSON.stringify(betaCrisis.elements)));
 
     // Tick the remaining box by keyboard from the top
     // of the page (the traversal ended at the last
@@ -3394,10 +3441,14 @@ async function keyboardRecovery(sessionId) {
     const gateGone = await evaluate(sessionId,
       "!document.body.innerText" +
       ".includes('Before your first dataset')");
+    await pressKey(sessionId, "Tab", "Tab", 9);
+    const firstStop = await focusInfo(sessionId);
     await step("beta-accept-dashboard",
-      path === "/" && dashAfter && gateGone,
+      path === "/" && dashAfter && gateGone &&
+        firstStop.text === "Skip to content",
       "landed on " + path + ", dashboard " + dashAfter +
-        ", gate gone " + gateGone);
+        ", gate gone " + gateGone + ", first tab stop " +
+        JSON.stringify(firstStop.text));
 
   } catch (err) {
     steps.push({ name: "recovery-aborted", ok: false,
@@ -3757,7 +3808,7 @@ async function main() {
   const axOnly = !!config.axOnly;
   for (const page of taskOnly ? []
       : config.pages.filter(
-          (p) => !p.auth && !p.auth2 && wanted(p))) {
+          (p) => !p.auth && !p.auth2 && !p.auth3 && wanted(p))) {
     for (const viewport of viewportsFor(page)) {
       console.error("audit " + page.name + " @" + viewport.label);
       results.push(await auditPage(sessionId, page, viewport));
@@ -3794,8 +3845,15 @@ async function main() {
     }
   }
 
-  // Second account with no datasets: empty-state pages.
-  if (!taskOnly && config.pages.some((p) => p.auth2)) {
+  // Extra accounts: empty-state pages (auth2) and the
+  // blocked beta-accept gate (auth3, track DT review:
+  // audit the blocked state, not an accepted variant).
+  for (const [flag, username] of taskOnly ? []
+      : [["auth2", config.username2],
+         ["auth3", config.unaccepted2Username]]) {
+    if (!config.pages.some((p) => p[flag] && wanted(p))) {
+      continue;
+    }
     await navigate(sessionId, config.base + "/");
     await evaluate(sessionId, `(() => {
       const form = document.querySelector(
@@ -3804,7 +3862,7 @@ async function main() {
       return !!form;
     })()`);
     // Wait until the logout actually lands (form gone), or the
-    // in-flight logout can clear the second login's session.
+    // in-flight logout can clear the next login's session.
     for (let i = 0; i < 50; i++) {
       const loggedOut = await evaluate(sessionId,
         "!document.querySelector('form[action$=logout]')");
@@ -3814,22 +3872,22 @@ async function main() {
     await navigate(sessionId, config.base + "/login");
     await evaluate(sessionId, `(() => {
       document.querySelector('[name="username"]').value =
-        ${JSON.stringify(config.username2)};
+        ${JSON.stringify(username)};
       document.querySelector('[name="password"]').value =
         ${JSON.stringify(config.password)};
       document.querySelector("form").requestSubmit();
       return true;
     })()`);
-    let after2 = "/login";
-    for (let i = 0; i < 50 && after2.startsWith("/login"); i++) {
+    let after = "/login";
+    for (let i = 0; i < 50 && after.startsWith("/login"); i++) {
       await sleep(100);
-      after2 = await evaluate(sessionId, "location.pathname");
+      after = await evaluate(sessionId, "location.pathname");
     }
-    if (after2.startsWith("/login")) {
-      throw new Error("second login failed, still on " + after2);
+    if (after.startsWith("/login")) {
+      throw new Error(flag + " login failed, still on " + after);
     }
     for (const page of config.pages.filter(
-        (p) => p.auth2 && wanted(p))) {
+        (p) => p[flag] && wanted(p))) {
       for (const viewport of viewportsFor(page)) {
         console.error("audit " + page.name + " @" + viewport.label);
         results.push(await auditPage(sessionId, page, viewport));

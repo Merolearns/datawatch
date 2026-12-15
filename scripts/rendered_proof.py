@@ -255,6 +255,15 @@ def seed(db_path, password):
         auth.hash_password(password))
     pilot.mark_beta_acceptance_required(
         db_path, unaccepted_id, "proof-unaccepted")
+    # Second unaccepted account for the page inventory
+    # audit (track DT review): the audit must see the
+    # blocked state, not an accepted account variant,
+    # and the walk consumes the first account.
+    unaccepted2_id = store.create_user(
+        db_path, "proof-unaccepted-2",
+        auth.hash_password(password))
+    pilot.mark_beta_acceptance_required(
+        db_path, unaccepted2_id, "proof-unaccepted-2")
     # Beta acceptance gate (track DP): proof accounts accept
     # so the keyboard task can save its dataset.
     for proof_id, proof_name in (
@@ -459,12 +468,13 @@ def page_inventory(dataset_id, run_id, token, expired_token="x"):
         {"name": "empty-dashboard", "path": "/", "auth2": True,
          "viewports": STATE_VIEWPORTS},
         # Track DT: the acceptance gate and the pilot
-        # data terms it links to. Beta-accept renders
-        # for the accepted audit account too; the
-        # unaccepted walk itself is in the recovery
-        # script. Pilot terms are public.
+        # data terms it links to. Beta-accept audits
+        # under a second unaccepted account so the
+        # blocked state is what gets measured; the
+        # walk itself is in the recovery script.
+        # Pilot terms are public.
         {"name": "beta-accept", "path": "/beta-accept",
-         "auth": True, "viewports": STATE_VIEWPORTS},
+         "auth3": True, "viewports": STATE_VIEWPORTS},
         {"name": "pilot-data-terms",
          "path": "/pilot-data-terms",
          "viewports": STATE_VIEWPORTS},
@@ -1187,6 +1197,7 @@ def run_browser(browser, base, pages, out_dir, password):
             "lockoutUsername": "proof-lockout",
             "adminUsername": "proof-admin",
             "unacceptedUsername": "proof-unaccepted",
+            "unaccepted2Username": "proof-unaccepted-2",
             "taskCsv": os.path.join(out_dir, "keyboard-proof.csv"),
             "recoveryDatasetId": RECOVERY[0],
             "recoveryRunId": RECOVERY[1],
