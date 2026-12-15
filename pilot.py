@@ -127,7 +127,11 @@ def _connect(db_path):
             final INTEGER NOT NULL DEFAULT 0,
             corrects_note_id INTEGER,
             created_at TEXT NOT NULL,
-            discarded_at TEXT
+            discarded_at TEXT,
+            source TEXT CHECK (source IS NULL OR source IN
+                ('discarded', 'older', 'preserve', 'other',
+                 'also-discarded', 'also-older',
+                 'also-preserve', 'also-other'))
         )
         """
     )
@@ -150,7 +154,12 @@ def _connect(db_path):
                 final INTEGER NOT NULL DEFAULT 0,
                 corrects_note_id INTEGER,
                 created_at TEXT NOT NULL,
-                discarded_at TEXT
+                discarded_at TEXT,
+                source TEXT CHECK (source IS NULL OR
+                    source IN ('discarded', 'older',
+                    'preserve', 'other', 'also-discarded',
+                    'also-older', 'also-preserve',
+                    'also-other'))
             )
             """
         )
@@ -172,6 +181,7 @@ def _connect(db_path):
         ("support_replies", "was_final",
          "INTEGER NOT NULL DEFAULT 0"),
         ("support_drafts", "discarded_at", "TEXT"),
+        ("support_drafts", "source", "TEXT"),
     ):
         cols = [r[1] for r in conn.execute(
             "PRAGMA table_info(%s)" % table)]
@@ -663,7 +673,7 @@ def _cap_discarded(conn, operator_user_id, message_id, kind):
 
 
 def _save_draft(conn, operator_user_id, message_id, kind, body,
-                final=False, corrects_note_id=None):
+                final=False, corrects_note_id=None, source=None):
     """Park one draft version atomically (tracks BL, BM).
 
     Parking text that differs from the newest live version
@@ -687,7 +697,7 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
         ((_now() - datetime.timedelta(
             minutes=DRAFT_UNDO_MINUTES)).isoformat(),))
     newest = conn.execute(
-        "SELECT id, body, final, corrects_note_id"
+        "SELECT id, body, final, corrects_note_id, source"
         " FROM support_drafts"
         " WHERE operator_user_id=? AND message_id=? AND kind=?"
         " AND discarded_at IS NULL"
@@ -697,20 +707,24 @@ def _save_draft(conn, operator_user_id, message_id, kind, body,
     if newest is not None and newest["body"] == body \
             and newest["final"] == final_flag \
             and newest["corrects_note_id"] == corrects_note_id:
+        # A rescued copy of the newest text still records
+        # where it was rescued from, once (track CD).
         conn.execute(
-            "UPDATE support_drafts SET created_at=? WHERE id=?",
+            "UPDATE support_drafts SET created_at=?,"
+            " source=COALESCE(source, ?) WHERE id=?",
             (_next_draft_stamp(conn, operator_user_id,
-                               message_id, kind), newest["id"]))
+                               message_id, kind), source,
+             newest["id"]))
         return 0
     conn.execute(
         "INSERT INTO support_drafts"
         " (operator_user_id, message_id, kind, body, final,"
-        " corrects_note_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " corrects_note_id, created_at, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (operator_user_id, message_id, kind, body, final_flag,
          corrects_note_id,
          _next_draft_stamp(conn, operator_user_id,
-                           message_id, kind)),
+                           message_id, kind), source),
     )
     # Evicted versions are not deleted outright: they move
     # to the discarded state, so the operator can undo the
@@ -885,7 +899,7 @@ def _draft_versions_left(conn, operator_user_id, message_id,
 
 
 def _park_displaced(conn, operator_user_id, message_id, kind,
-                    current_body):
+                    current_body, source=None):
     """Park unsaved form text before restore/undo (track BQ).
 
     Restoring a version replaces what the form shows, so
@@ -908,9 +922,21 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
         " AND discarded_at IS NULL",
         (operator_user_id, message_id, kind))]
     if redacted in live:
+        # Already stored: still note the rescue source on
+        # a version that has none, so the list can say
+        # where the text also turned up (track CD).
+        if source:
+            conn.execute(
+                "UPDATE support_drafts SET source=?"
+                " WHERE operator_user_id=? AND message_id=?"
+                " AND kind=? AND body=? AND source IS NULL"
+                " AND discarded_at IS NULL",
+                ("also-" + source, operator_user_id,
+                 message_id, kind, redacted))
         return "kept", 0
     evicted = _save_draft(
-        conn, operator_user_id, message_id, kind, body)
+        conn, operator_user_id, message_id, kind, body,
+        source=source)
     return "parked", evicted
 
 
@@ -920,6 +946,32 @@ def _park_displaced(conn, operator_user_id, message_id, kind,
 # park so a crafted form cannot evict real versions in
 # bulk.
 MAX_EXTRA_CARRY = 3
+# Where a rescued extra paste came from (track CD): the
+# browser names the section, the server only accepts
+# these codes and renders its own wording, so a crafted
+# form cannot put arbitrary text in the version list.
+DRAFT_SOURCES = {
+    "discarded": "Rescued from the discarded versions"
+                 " section.",
+    "older": "Rescued from the older versions section.",
+    "preserve": "Rescued from the keep-text box in"
+                " this section.",
+    "other": "Rescued from another part of this page.",
+    # A rescued paste identical to a stored version
+    # creates no duplicate; the label says the text was
+    # also found there, not that the version came from
+    # there (track CD review).
+    "also-discarded": "Also found in the discarded"
+                      " versions section; no duplicate"
+                      " was created.",
+    "also-older": "Also found in the older versions"
+                  " section; no duplicate was created.",
+    "also-preserve": "Also found in the keep-text box"
+                     " in this section; no duplicate"
+                     " was created.",
+    "also-other": "Also found in another part of this"
+                  " page; no duplicate was created.",
+}
 
 
 def _park_both_kinds(conn, operator_user_id, message_id, kind):
@@ -949,12 +1001,20 @@ def _park_both_kinds(conn, operator_user_id, message_id, kind):
         # extra simply parks as a new version.
         extras = request.form.getlist(
             "extra_" + field)[:MAX_EXTRA_CARRY]
+        extra_sources = request.form.getlist(
+            "extra_" + field + "_source")[:MAX_EXTRA_CARRY]
         bodies = extras + [request.form.get(field, "")]
         kind_states = []
         for index, body in enumerate(bodies):
+            source = None
+            if index < len(extras):
+                code = (extra_sources[index]
+                        if index < len(extra_sources) else "")
+                source = code if len(code) <= 32 and \
+                    code in DRAFT_SOURCES else "other"
             state, body_evicted = _park_displaced(
                 conn, operator_user_id, message_id,
-                park_kind, body)
+                park_kind, body, source=source)
             kind_states.append(state)
             evicted += body_evicted
             if index < len(extras) and state == "parked":
@@ -1034,6 +1094,7 @@ def _annotate_draft(d):
         d["expires"] = ""
     d["preview"], d["preview_truncated"] = _draft_preview(
         d["body"])
+    d["source_label"] = DRAFT_SOURCES.get(d.get("source"), "")
     return d
 
 
@@ -1053,7 +1114,7 @@ def _operator_drafts(conn, operator_user_id):
         (cutoff,))
     drafts = [dict(r) for r in conn.execute(
         "SELECT d.id, d.message_id, d.kind, d.body, d.final,"
-        " d.corrects_note_id, d.created_at,"
+        " d.corrects_note_id, d.created_at, d.source,"
         " COALESCE(m.subject, '') AS subject"
         " FROM support_drafts d"
         " LEFT JOIN support_messages m"
@@ -1080,7 +1141,7 @@ def _discarded_drafts(conn, operator_user_id):
     drafts = [dict(r) for r in conn.execute(
         "SELECT d.id, d.message_id, d.kind, d.body, d.final,"
         " d.corrects_note_id, d.created_at, d.discarded_at,"
-        " m.subject AS subject"
+        " d.source, m.subject AS subject"
         " FROM support_drafts d"
         " JOIN support_messages m ON m.id = d.message_id"
         " WHERE d.operator_user_id=?"
