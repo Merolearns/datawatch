@@ -144,7 +144,7 @@ on {{ beta_receipt.accepted_date }} (UTC)
 {% if beta_receipt.method == "registration" %}at sign-up{% elif beta_receipt.method == "accept_page" %}on the acceptance page{% else %}({{ beta_receipt.method }}){% endif %}.
 Terms reference code: <code>{{ beta_receipt.terms_hash_short }}</code>
 (this code identifies the exact
-<a href="/beta-terms">beta terms</a> and
+{% if beta_receipt.archive_url %}<a href="{{ beta_receipt.archive_url }}">beta terms version {{ beta_receipt.version }} (archived)</a>{% else %}beta terms version {{ beta_receipt.version }} (archived copy unavailable){% endif %} and
 <a href="/pilot-data-terms">pilot data terms</a> wording you
 accepted; it changes if the wording changes).
 This receipt is included in your account export.

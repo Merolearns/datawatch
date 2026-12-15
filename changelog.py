@@ -19,6 +19,11 @@ ENTRIES = [
             "that the 8 MB edge body cap is an "
             "operator step until applied and "
             "verified on the live server.",
+            "Pilot: past beta terms versions are now "
+            "kept as archived pages with their version, "
+            "date, and wording fingerprint, and your "
+            "acceptance receipt links to the exact "
+            "archived version you accepted.",
             "Pilot: your account page now shows a "
             "beta terms acceptance receipt (version, "
             "date, and terms fingerprint), the receipt "
