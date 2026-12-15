@@ -12,15 +12,15 @@ signal is claimed; none exists yet.
 
 | Gate | Dec 13 | Dec 15 | Move reason |
 | --- | --- | --- | --- |
-| Pen-test | 91 | 90 | Webhook signing, step-up, overlap purge |
-| Seven-point | 86 | 88 | Signing docs, ops visibility, focus proof |
+| Pen-test | 91 | 85 | Webhook signing, step-up, overlap purge |
+| Seven-point | 86 | 83 | Signing docs, ops visibility, focus proof |
 | Abuse and scale | 64 | 70 | Signing, purge heartbeat, CI speed fix |
-| Break tests | 78 | 82 | Two-conversation, same-minute, live region |
-| Network failure | 75 | 79 | Half-open probes, backfill, partial purge |
+| Break tests | 78 | 79 | Two-conversation, same-minute, live region |
+| Network failure | 75 | 73 | Half-open probes, backfill, partial purge |
 | Legal | 56 | 57 | Wording kept truthful, substance unchanged |
-| Readiness | 63 | 66 | Ops visibility, signing, purge recovery |
+| Readiness | 63 | 64 | Ops visibility, signing, purge recovery |
 
-## 1. Pen-test: 90
+## 1. Pen-test: 85
 
 Evidence: cross-user 404 matrix over every object route family;
 API keys, share tokens, and email tokens hashed and shown once;
@@ -38,7 +38,10 @@ and daily purge of expired overlap secrets with ops visibility.
 Gap: no independent external pen test has run. The score is
 self-assessed from tests and review, which caps it below the
 December 13 figure despite stronger controls: internal tests
-prove the controls the team remembered to build. An
+prove the controls the team remembered to build, and both
+checker reviewers capped this gate in the low-to-mid 80s
+until independent validation exists. Read this gate as an
+internal security review, not a pen-test result. An
 authenticated external scan of auth, upload parsing, and SSRF
 egress is a must-fix before public beta, not before a named
 closed pilot. Workflow
@@ -46,7 +49,7 @@ Actions are tag-pinned, not SHA-pinned; the paste-ready pins in
 docs/ci-hardening.md still wait on a web UI edit the current
 token cannot push.
 
-## 2. Seven-point: 88
+## 2. Seven-point: 83
 
 Evidence: truthful landing and pricing copy (free during beta,
 planned pricing labeled); public API docs verified against code
@@ -60,7 +63,9 @@ with version, seconds, and preview; focus returns to the
 restored box with a live-region announcement.
 
 Gap: no real screen-reader session and no real-phone pass;
-checks run in an emulated browser and the statement says so.
+checks run in an emulated browser and the statement says so,
+which caps this gate in the low 80s however complete the
+internal checklist is.
 Email-dependent flows (verification, reset, alert email) are
 built but dark, so the product cannot yet recover a locked-out
 user by email.
@@ -86,7 +91,7 @@ SQLite database, one worker process: vertical headroom is
 measured (load proof, December 12) but there is no horizontal
 path yet, and none is needed at pilot scale.
 
-## 4. Break tests: 82
+## 4. Break tests: 79
 
 Evidence: 1824 tests; rendered proof gate in CI with keyboard
 task proof, failure recovery scripts, crisis traversal forward
@@ -102,7 +107,7 @@ real phone hardware, and slow-network behavior remain
 unverified. Pin tests are partly syntactic; the rendered gate
 is the behavioral evidence and it runs one browser engine.
 
-## 5. Network failure: 79
+## 5. Network failure: 73
 
 Evidence: webhook fair queue with per-dataset and global caps,
 persisted circuit breakers, half-open probe with
@@ -116,8 +121,13 @@ Backups nightly with verify and restore drill tooling; uptime
 workflow opens a deduped issue and closes it on recovery.
 
 Gap: off-host backup copy is not configured; backups exist on
-the same host only and every run logs that warning. Dropped
-alerts are dropped, not replayed, by design and disclosed.
+the same host only, so there is no disaster recovery yet, and
+every run logs that warning. Dropped alerts are dropped, not
+replayed, by design and disclosed with exact counters; for a
+recurring-validation product alert delivery is core loop, so
+email dark plus no replay caps this gate in the low 70s.
+Pilot users must explicitly accept webhook or in-app alerts,
+or email flips on first.
 A restart during a database outage can forget pending fallback
 admissions, a stated bound in the audit doc.
 
@@ -140,7 +150,7 @@ brand spend. None of this blocks a closed pilot run under
 draft beta terms with named participants; all of it blocks
 paid launch.
 
-## 7. Readiness: 66
+## 7. Readiness: 64
 
 Evidence: deploy workflow with smoke test, healthz, uptime
 alerting, ops page covering secret rotation state, mail
@@ -162,11 +172,15 @@ Team-fixable, free, sequenced next:
 
 1. Caddy body-cap snippet: operator append, validate, reload,
    then verify live. Named in the audit doc since track CF.
+   Pilot blocker: a ready snippet left unapplied is a known
+   hole carried into the pilot for no benefit.
 2. Workflow SHA pins via web UI paste from docs/ci-hardening.md.
 3. Real-device pass plan executed on whatever hardware is on
    hand, with findings filed as tracks.
 4. Off-host backup destination wiring once the owner names one;
    the hook, warning, and restore drill tooling already exist.
+   Pilot blocker once other people's files are involved:
+   restore from the off-host copy, not only locally.
 5. Pilot data terms in the onboarding checklist: synthetic or
    anonymized files until attorney review, and a recorded
    acceptance of the beta terms per participant.
@@ -184,12 +198,17 @@ Owner-bound, money or identity, sequenced last:
 
 ## Recommendation
 
-Closed pilot first, then public free beta, then paid. The code
-gates no longer bind for a named pilot on synthetic or
-anonymized files with recorded beta-terms acceptance:
-pen-test, seven-point, break, and network scores support that
-step today. Real client files wait for attorney-reviewed data
-terms, and public beta waits for the external scan. The binding constraint is distribution
+Fix the pilot blockers, then closed pilot, then public free
+beta, then paid. Three engineering items still gate a credible
+pilot: off-host backup restored from off-host, the Caddy body
+cap applied and verified, and an explicit alert promise
+(webhook or in-app accepted in writing, or email on). With
+those closed, a named pilot on synthetic or anonymized files
+with recorded beta-terms acceptance is defensible; a neutral
+codename for invitations avoids building goodwill on a name
+that must be abandoned. Real client files wait for
+attorney-reviewed data terms, and public beta waits for the
+external scan, rename, domain, and email. The binding constraint is distribution
 and identity, not engineering: outreach approval starts the
 pilot; rename, domain, and email flip-on gate the public free
 beta; attorney review, business identity, and payment setup
@@ -198,8 +217,11 @@ deliveries on the same contract plus a stated price).
 
 ## Residuals
 
-Scores are self-assessed from repository evidence; no external
-pen test, screen-reader session, or real-device pass has run.
+Scores are self-assessed from repository evidence and describe
+internal checklist completion, not externally validated
+readiness; no external pen test, screen-reader session, or
+real-device pass has run. Abuse and scale 70 is a closed-pilot
+score; it is materially lower for public scale.
 Legal and readiness scores move only when owner decisions land.
 Abuse and scale stays capped until a CDN or WAF tier exists in
 front of the VPS, which needs the domain.
