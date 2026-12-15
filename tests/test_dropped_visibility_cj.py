@@ -83,6 +83,12 @@ def _record(db, dataset_id, error_type, attempts=0,
                 "UPDATE webhook_deliveries SET created_at = ?"
                 " WHERE id = (SELECT MAX(id)"
                 " FROM webhook_deliveries)", (when,))
+            # Track CK counts from daily counters, so move the
+            # counter row to the simulated day too.
+            conn.execute(
+                "UPDATE webhook_delivery_counters SET day = ?"
+                " WHERE dataset_id = ? AND kind = ?",
+                (when[:10], dataset_id, error_type))
 
 
 def test_dropped_counts_by_reason(db, client):
@@ -101,7 +107,8 @@ def test_dropped_counts_by_reason(db, client):
         "dataset_capped": 1}
     body = client.get(
         f"/datasets/{dataset_id}").get_data(as_text=True)
-    assert "At least these webhook alerts were dropped" in body
+    assert "These webhook alerts were dropped" in body
+    assert "At least" not in body
     assert "2 while paused after repeated failures" in body
     assert "1 because the delivery queue was full" in body
     assert "Dropped: paused after repeated failures" in body

@@ -356,6 +356,7 @@ def init_db(db_path) -> None:
         _init_email(conn)
         _init_fetch_auth(conn)
         _init_webhook_log(conn)
+        _init_user_timezone(conn)
         _init_tags(conn)
         events.init_schema(conn)
 
@@ -642,7 +643,7 @@ def get_user(db_path, username):
     username = normalize_identity(username)
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at"
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at, timezone"
             " FROM users WHERE username = ?",
             (username,),
         ).fetchone()
@@ -652,7 +653,7 @@ def get_user(db_path, username):
 def get_user_by_id(db_path, user_id):
     with _connect(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at"
+            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at, timezone"
             " FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
@@ -8671,6 +8672,17 @@ def _delete_dataset_rows(conn, dataset_id):
             "DELETE FROM webhook_circuit WHERE dataset_id = ?",
             (dataset_id,),
         )
+    # Exact dropped counters go with the dataset (track CK);
+    # guarded like the breaker for pre-counter databases.
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'webhook_delivery_counters'"
+    ).fetchone():
+        conn.execute(
+            "DELETE FROM webhook_delivery_counters"
+            " WHERE dataset_id = ?",
+            (dataset_id,),
+        )
     for table in (
         "alerts",
         "alert_rules",
@@ -10231,6 +10243,36 @@ def _init_fetch_auth(conn):
 WEBHOOK_LOG_KEEP_PER_DATASET = 50
 WEBHOOK_LOG_MAX_AGE_DAYS = 90
 
+# Exact daily counters (track CK). The delivery log keeps only the
+# newest 50 rows per dataset, so counts read from it undercount a
+# busy dataset. These counters increment in the same transaction
+# that logs each outcome, one row per dataset, UTC day, and kind:
+# a drop reason below, or attempted_failed for an alert that was
+# sent and failed. Test sends never count. Counters are kept for
+# 90 days and deleted with the dataset. Counting starts when the
+# counter tables first appear in a database; drops from before
+# that day are not in the counters, and the dataset page says so
+# while the counting start is inside the shown window.
+WEBHOOK_COUNTER_RETENTION_DAYS = 90
+WEBHOOK_ATTEMPTED_FAILED = "attempted_failed"
+
+# Stop reasons recorded with zero attempts: the alert was
+# dropped before any network send, not attempted and failed.
+WEBHOOK_DROP_REASONS = (
+    "circuit_open",
+    "dataset_capped",
+    "host_capped",
+    "global_capped",
+    "queue_full",
+)
+
+
+def _counter_cutoff_day(today=None):
+    today = today or datetime.now(timezone.utc).date()
+    return (
+        today - timedelta(days=WEBHOOK_COUNTER_RETENTION_DAYS)
+    ).isoformat()
+
 
 def _init_webhook_log(conn):
     conn.executescript(
@@ -10248,8 +10290,91 @@ def _init_webhook_log(conn):
         );
         CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_dataset
             ON webhook_deliveries (dataset_id, id);
+        CREATE TABLE IF NOT EXISTS webhook_delivery_counters (
+            dataset_id INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (dataset_id, day, kind)
+        );
+        CREATE TABLE IF NOT EXISTS webhook_counter_meta (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            counting_since TEXT NOT NULL
+        );
         """
     )
+    conn.execute(
+        "INSERT OR IGNORE INTO webhook_counter_meta"
+        " (id, counting_since) VALUES (1, ?)",
+        (datetime.now(timezone.utc).date().isoformat(),),
+    )
+    conn.execute(
+        "DELETE FROM webhook_delivery_counters WHERE day < ?",
+        (_counter_cutoff_day(),),
+    )
+
+
+def _init_user_timezone(conn):
+    # Owner timezone (track CK): an IANA name such as
+    # America/Los_Angeles, or NULL for UTC-only display.
+    _add_column_if_missing(conn, "users", "timezone", "TEXT")
+
+
+def valid_timezone_name(name):
+    """True for a real IANA timezone name, checked with zoneinfo."""
+    if not name or len(name) > 64:
+        return False
+    from zoneinfo import available_timezones
+
+    return name in available_timezones()
+
+
+def set_user_timezone(db_path, user_id, name):
+    """Set or clear (name=None or blank) the owner's timezone.
+
+    Raises ValueError for a name zoneinfo does not know, so a
+    typo is reported instead of silently showing UTC.
+    """
+    name = (name or "").strip() or None
+    if name is not None and not valid_timezone_name(name):
+        raise ValueError("unknown timezone")
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET timezone = ? WHERE id = ?",
+            (name, user_id),
+        )
+    return name
+
+
+def format_timestamp_in_timezone(iso_utc, name):
+    """'YYYY-MM-DD HH:MM' for an ISO UTC time in the named zone.
+
+    Returns None when the zone is unset or unknown, so callers
+    fall back to stating UTC.
+    """
+    if not iso_utc or not valid_timezone_name(name or ""):
+        return None
+    from zoneinfo import ZoneInfo
+
+    try:
+        moment = datetime.fromisoformat(iso_utc)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(ZoneInfo(name)).strftime(
+        "%Y-%m-%d %H:%M")
+
+
+def _counter_kind(is_test, outcome, error_type, attempts):
+    """Counter kind for one logged outcome, or None to not count."""
+    if is_test or outcome != "failed":
+        return None
+    if attempts and attempts > 0:
+        return WEBHOOK_ATTEMPTED_FAILED
+    if error_type in WEBHOOK_DROP_REASONS:
+        return error_type
+    return None
 
 
 def record_webhook_delivery(
@@ -10289,6 +10414,23 @@ def record_webhook_delivery(
             "  ORDER BY id DESC LIMIT ?)",
             (dataset_id, dataset_id, WEBHOOK_LOG_KEEP_PER_DATASET),
         )
+        # Exact counter, same transaction as the log row, so a
+        # drop or attempted failure is counted even after its
+        # log row is pruned past the newest 50 (track CK).
+        kind = _counter_kind(is_test, outcome, error_type, attempts)
+        if kind is not None:
+            conn.execute(
+                "INSERT INTO webhook_delivery_counters"
+                " (dataset_id, day, kind, count) VALUES (?, ?, ?, 1)"
+                " ON CONFLICT(dataset_id, day, kind)"
+                " DO UPDATE SET count = count + 1",
+                (dataset_id, now[:10], kind),
+            )
+        conn.execute(
+            "DELETE FROM webhook_delivery_counters"
+            " WHERE dataset_id = ? AND day < ?",
+            (dataset_id, _counter_cutoff_day()),
+        )
 
 
 def list_webhook_deliveries(db_path, dataset_id, limit=10):
@@ -10303,41 +10445,57 @@ def list_webhook_deliveries(db_path, dataset_id, limit=10):
     return [dict(row) for row in rows]
 
 
-# Stop reasons recorded with zero attempts: the alert was
-# dropped before any network send, not attempted and failed.
-WEBHOOK_DROP_REASONS = (
-    "circuit_open",
-    "dataset_capped",
-    "host_capped",
-    "global_capped",
-    "queue_full",
-)
+def webhook_delivery_summary(db_path, dataset_id, days=7):
+    """Exact dropped and attempted-failed counts for the window.
+
+    The window is the last `days` UTC calendar days, today
+    included, summed from the daily counters, so the counts stay
+    exact no matter how far the 50-row delivery log has rolled.
+    Returns {"dropped": {reason: count}, "attempted_failed": int,
+    "window_start": "YYYY-MM-DD", "counting_since": "YYYY-MM-DD"
+    or None}. Drops before counting_since are not in the
+    counters; callers disclose that while it falls inside the
+    window. Test sends and delivered alerts never count, and
+    attempted failures are never part of the dropped total.
+    """
+    today = datetime.now(timezone.utc).date()
+    window_start = today - timedelta(days=max(days, 1) - 1)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT kind, SUM(count) AS n"
+            " FROM webhook_delivery_counters"
+            " WHERE dataset_id = ? AND day >= ? AND day <= ?"
+            " GROUP BY kind",
+            (dataset_id, window_start.isoformat(),
+             today.isoformat()),
+        ).fetchall()
+        meta = conn.execute(
+            "SELECT counting_since FROM webhook_counter_meta"
+            " WHERE id = 1"
+        ).fetchone()
+    dropped = {}
+    attempted_failed = 0
+    for row in rows:
+        if row["kind"] == WEBHOOK_ATTEMPTED_FAILED:
+            attempted_failed = row["n"]
+        elif row["kind"] in WEBHOOK_DROP_REASONS:
+            dropped[row["kind"]] = row["n"]
+    return {
+        "dropped": dropped,
+        "attempted_failed": attempted_failed,
+        "window_start": window_start.isoformat(),
+        "counting_since": meta["counting_since"] if meta else None,
+    }
 
 
 def webhook_dropped_counts(db_path, dataset_id, days=7):
     """Dropped alert counts by stop reason over the last days.
 
-    Test sends and attempted-but-failed deliveries are not
-    drops. Returns a dict of reason to count, only reasons
-    that happened. The delivery log keeps the newest 50 rows
-    per dataset, so a very busy dataset can undercount older
-    drops inside the window; the page wording says so.
+    Exact daily-counter totals (track CK); see
+    webhook_delivery_summary for the window definition.
     """
-    cutoff = (
-        datetime.now(timezone.utc) - timedelta(days=days)
-    ).isoformat()
-    marks = ", ".join("?" for _ in WEBHOOK_DROP_REASONS)
-    with _connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT error_type, COUNT(*) AS n"
-            " FROM webhook_deliveries"
-            " WHERE dataset_id = ? AND is_test = 0"
-            " AND attempts = 0 AND created_at >= ?"
-            f" AND error_type IN ({marks})"
-            " GROUP BY error_type",
-            (dataset_id, cutoff, *WEBHOOK_DROP_REASONS),
-        ).fetchall()
-    return {row["error_type"]: row["n"] for row in rows}
+    return webhook_delivery_summary(
+        db_path, dataset_id, days=days)["dropped"]
 
 
 def get_user_by_email(db_path, email):
@@ -10345,7 +10503,7 @@ def get_user_by_email(db_path, email):
         row = conn.execute(
             "SELECT id, username, password_hash, created_at, session_version,"
             " session_epoch, measurement_source, is_admin, email,"
-            " email_verified_at FROM users WHERE email = ?",
+            " email_verified_at, timezone FROM users WHERE email = ?",
             (email,),
         ).fetchone()
         return dict(row) if row else None

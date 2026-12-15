@@ -91,6 +91,16 @@
   </fieldset>
 
   <fieldset>
+    <legend>Account timezone (applies to all datasets)</legend>
+    <p class="muted small">
+      Used to show times such as when paused webhook sending resumes, next to the UTC time.
+      This applies to your whole account, not just this dataset. Leave blank to see UTC only.
+    </p>
+    <label for="owner_timezone">IANA timezone name</label>
+    <input type="text" name="owner_timezone" id="owner_timezone" value="{{ rv.owner_timezone }}" placeholder="America/Los_Angeles" autocomplete="off" spellcheck="false">
+  </fieldset>
+
+  <fieldset>
     <legend>Email alerts</legend>
     {% if rv.mail_enabled and rv.email_verified %}
     <label class="inline"><input type="checkbox" name="email_alerts" {% if rv.email_alerts %}checked{% endif %}> Email me each new alert for this dataset (score, error, row-count, and freshness alerts) at my verified account email.</label>
@@ -125,12 +135,13 @@
 <p class="error" role="alert">Too many test webhooks for this dataset. Try again later.</p>
 {% endif %}
 {% if rv.webhook_pause_until %}
-<p class="error" role="alert">Webhook alerts are paused after repeated delivery failures. Sending resumes at {{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC, or sooner if a test webhook succeeds. Alerts raised while paused are dropped, not queued.</p>
+<p class="error" role="alert">Webhook alerts are paused after repeated delivery failures. Sending resumes at {% if rv.webhook_pause_local %}{{ rv.webhook_pause_local }} {{ rv.owner_timezone }} ({{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC){% else %}{{ rv.webhook_pause_until[:16]|replace('T', ' ') }} UTC (no timezone is set above, so UTC is shown){% endif %}, or sooner if a test webhook succeeds. Alerts raised while paused are dropped, not queued.</p>
 {% endif %}
-{% if rv.webhook_dropped %}
-<p class="muted small">At least these webhook alerts were dropped in the last 7 days (stopped before sending, not retried):
-{% for reason, count in rv.webhook_dropped|dictsort %}{{ count }} {% if reason == "circuit_open" %}while paused after repeated failures{% elif reason == "dataset_capped" %}over this dataset's hourly limit{% elif reason == "host_capped" %}over the hourly limit for the receiving host{% elif reason == "global_capped" %}over the app-wide hourly limit{% elif reason == "queue_full" %}because the delivery queue was full{% else %}{{ reason }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.
-Counts come from the delivery log below, which keeps the newest 50 attempts, so a very busy dataset may have dropped more than shown.</p>
+{% if rv.webhook_dropped or rv.webhook_attempted_failed %}
+<p class="muted small">{% if rv.webhook_dropped %}These webhook alerts were dropped in the last 7 UTC days (stopped before sending, not retried):
+{% for reason, count in rv.webhook_dropped|dictsort %}{{ count }} {% if reason == "circuit_open" %}while paused after repeated failures{% elif reason == "dataset_capped" %}over this dataset's hourly limit{% elif reason == "host_capped" %}over the hourly limit for the receiving host{% elif reason == "global_capped" %}over the app-wide hourly limit{% elif reason == "queue_full" %}because the delivery queue was full{% else %}{{ reason }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.{% else %}No webhook alerts were dropped in the last 7 UTC days.{% endif %}
+{% if rv.webhook_attempted_failed %} {{ rv.webhook_attempted_failed }}{% if rv.webhook_dropped %} more{% endif %} {{ "alert was" if rv.webhook_attempted_failed == 1 else "alerts were" }} sent in the last 7 UTC days but delivery failed after trying; those are not counted as dropped.{% endif %}
+Counts are exact daily totals by UTC day, kept for 90 days, so they stay complete even though the delivery log below keeps only the newest 50 attempts.{% if rv.webhook_counting_since %} Exact counting began during {{ rv.webhook_counting_since }} UTC, so that first day is partial and earlier drops and failures are not included.{% endif %}</p>
 {% endif %}
 {% if rv.webhook_deliveries %}
 <h3>Webhook delivery log</h3>

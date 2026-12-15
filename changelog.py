@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Visibility: dropped webhook alert counts "
+            "on the dataset page are now exact daily "
+            "totals kept for 90 days, with alerts that "
+            "were sent but failed counted beside them, "
+            "and a pause resume time also shows in "
+            "your timezone when you set one.",
             "Visibility: dropped webhook alerts are "
             "now counted by reason on the dataset page, "
             "and a pause after repeated delivery "

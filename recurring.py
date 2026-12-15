@@ -122,6 +122,35 @@ def _host(url):
 # read their data through these, so app.py's views stay unchanged. ---
 
 
+def _webhook_counts_view(dataset_id, owner):
+    """Exact dropped and attempted-failed counts, the pause
+    resume time in UTC and in the owner's timezone when one is
+    set, and the counting-start disclosure inputs (track CK)."""
+    summary = store.webhook_delivery_summary(
+        _db(), dataset_id, days=7)
+    pause_until = monitor.webhook_circuit_resume(
+        _db(), dataset_id)
+    owner_timezone = owner.get("timezone") if owner else None
+    counting_since = summary["counting_since"]
+    return {
+        "webhook_dropped": summary["dropped"],
+        "webhook_attempted_failed": summary["attempted_failed"],
+        "webhook_window_start": summary["window_start"],
+        # Only disclose while exact counting began inside the
+        # shown window; after that the counts cover it fully.
+        "webhook_counting_since": (
+            counting_since
+            if counting_since
+            and counting_since > summary["window_start"]
+            else None
+        ),
+        "webhook_pause_until": pause_until,
+        "webhook_pause_local": store.format_timestamp_in_timezone(
+            pause_until, owner_timezone),
+        "owner_timezone": owner_timezone or "",
+    }
+
+
 @bp.app_context_processor
 def _partials():
     def recurring_view(dataset_id):
@@ -157,12 +186,7 @@ def _partials():
             "webhook_deliveries": store.list_webhook_deliveries(
                 _db(), dataset_id, limit=10
             ),
-            "webhook_dropped": store.webhook_dropped_counts(
-                _db(), dataset_id, days=7
-            ),
-            "webhook_pause_until": monitor.webhook_circuit_resume(
-                _db(), dataset_id
-            ),
+            **_webhook_counts_view(dataset_id, owner),
             "webhook_test": (
                 request.args.get("webhook_test")
                 if request.args.get("webhook_test")
@@ -753,7 +777,25 @@ def recurring_settings(dataset_id):
     elif not (settings["email_alerts"] and not email_eligible):
         settings["email_alerts"] = 0
 
+    # Owner timezone (track CK): account-wide, edited here beside
+    # the pause banner it affects. Absent field keeps the saved
+    # value; blank clears it back to UTC-only display. A name
+    # zoneinfo does not know is an error, never a silent UTC.
+    timezone_present = "owner_timezone" in form
+    timezone_value = (form.get("owner_timezone") or "").strip()
+    if timezone_present and timezone_value and not (
+        store.valid_timezone_name(timezone_value)
+    ):
+        return _dataset_page_with_error(
+            dataset_id,
+            "Timezone must be an IANA name such as "
+            "America/Los_Angeles, or blank for UTC.",
+        )
+
     store.upsert_dataset_settings(_db(), dataset_id, settings)
+    if timezone_present:
+        store.set_user_timezone(
+            _db(), session["user_id"], timezone_value or None)
     if settings.get("webhook_url") != old_webhook_url:
         # A new endpoint does not inherit the old one's
         # circuit-breaker pause.
