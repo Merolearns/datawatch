@@ -1780,6 +1780,43 @@ def _measurement_hooks(app):
         # (track BX), so restarting the app cannot
         # reset it.
         db_path = app.config["DB_PATH"]
+        # Same hashed client-address key as the login
+        # throttle (track BY): trusted forwarded address
+        # handling lives in edge.client_ip.
+        ip_key = hashlib.sha256(
+            ("ops-ip:" + edge.client_ip()).encode(
+                "utf-8")).hexdigest()
+        spray_scope, spray_unlock = \
+            store.ops_reauth_spray_locked(db_path, ip_key)
+        if spray_scope:
+            store.audit_ops_reauth_spray_lock(
+                db_path, user["id"], action, spray_scope)
+            where = (
+                "from this network address"
+                if spray_scope == "ip" else
+                "across all admin accounts")
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                "Too many failed password checks "
+                + where
+                + ". Password confirmation for snooze "
+                "and correction is locked until "
+                + (spray_unlock or "15 minutes from the "
+                   "first failure")
+                + "; attempts during the lock do not "
+                "extend it. Your session and signing in "
+                "are not affected. If you did not make "
+                "these attempts, review recent account "
+                "activity. Your entries are kept below; "
+                "refresh this page once the lock ends, "
+                "check them, and resubmit.</pre>"
+                + _ops_retry_form(action, locked=True)
+                + '<p><a href="/admin/ops">Back to the '
+                "ops page</a></p>",
+                mimetype="text/html", status=429)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Retry-After"] = "900"
+            return response
         if store.ops_reauth_locked(db_path, user["id"]):
             _count, unlock = \
                 store.ops_reauth_failures_in_window(
@@ -1807,11 +1844,35 @@ def _measurement_hooks(app):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Retry-After"] = "900"
             return response
+        # Reserve an attempt slot before verification
+        # (track BY review): the reservation counts
+        # toward every cap while the password check
+        # runs, so parallel guesses cannot burst past
+        # the limits before failures are recorded.
+        reserved = store.record_ops_reauth_failure(
+            db_path, user["id"], ip_key=ip_key)
+        if reserved is None:
+            response = Response(
+                "<!doctype html><title>Ops</title><pre>"
+                "Too many failed password checks. "
+                "Password confirmation for snooze and "
+                "correction is locked for up to "
+                "15 minutes; attempts during the lock "
+                "do not extend it. Your session and "
+                "signing in are not affected. Your "
+                "entries are kept below; refresh this "
+                "page once the lock ends, check them, "
+                "and resubmit.</pre>"
+                + _ops_retry_form(action, locked=True)
+                + '<p><a href="/admin/ops">Back to the '
+                "ops page</a></p>",
+                mimetype="text/html", status=429)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Retry-After"] = "900"
+            return response
         if not auth.verify_password(
                 request.form.get("password", ""),
                 user["password_hash"]):
-            store.record_ops_reauth_failure(
-                db_path, user["id"])
             store.audit_ops_reauth_failure(
                 db_path, user["id"], action)
             failures, _unlock = \
@@ -1839,6 +1900,8 @@ def _measurement_hooks(app):
                 mimetype="text/html", status=403)
             response.headers["Cache-Control"] = "no-store"
             return response
+        store.release_ops_reauth_attempt(
+            db_path, reserved)
         store.reset_ops_reauth_failures(
             db_path, user["id"])
         return None

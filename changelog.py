@@ -12,6 +12,13 @@ ENTRIES = [
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
             "Operator safety: failed admin password "
+            "checks on the ops page now also cap per "
+            "network address and across all admin "
+            "accounts, so spraying many accounts locks "
+            "the check without affecting signing in, "
+            "and failure records go with a deleted "
+            "account.",
+            "Operator safety: failed admin password "
             "checks on the ops page are now counted in "
             "the database, so restarting the app cannot "
             "reset the limit, a failed check hands the "

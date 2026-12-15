@@ -1021,6 +1021,20 @@ def _ensure_sighting_tables(conn):
         "CREATE INDEX IF NOT EXISTS "
         "ops_reauth_failures_user_time "
         "ON ops_reauth_failures (user_id, failed_at)")
+    # Track BY: hashed client address per failure, so
+    # spraying many admins from one address, or many
+    # addresses at once, hits its own cap. Hash only,
+    # same keying as the login throttle.
+    reauth_columns = [row[1] for row in conn.execute(
+        "PRAGMA table_info(ops_reauth_failures)")]
+    if "ip_key" not in reauth_columns:
+        conn.execute(
+            "ALTER TABLE ops_reauth_failures "
+            "ADD COLUMN ip_key TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS "
+        "ops_reauth_failures_ip_time "
+        "ON ops_reauth_failures (ip_key, failed_at)")
     columns = [row[1] for row in conn.execute(
         "PRAGMA table_info(previous_secret_alerts)")]
     if "sent" not in columns:
@@ -1402,6 +1416,8 @@ def corrected_previous_secret_since(db_path,
 
 
 OPS_REAUTH_LIMIT = 5
+OPS_REAUTH_IP_LIMIT = 15
+OPS_REAUTH_GLOBAL_LIMIT = 30
 OPS_REAUTH_WINDOW_SECONDS = 900
 
 
@@ -1453,10 +1469,44 @@ def ops_reauth_failures_in_window(db_path, user_id,
     return len(rows), unlock
 
 
+def ops_reauth_spray_locked(db_path, ip_key, now=None):
+    """Spray caps across admins (track BY): one client
+    address failing against many admins, or failures
+    from everywhere at once, lock step-up checks even
+    when no single admin reached the per-admin limit.
+    Returns (scope, unlock) with scope "ip", "global",
+    or "" when neither cap is hit. Signing in is never
+    affected; this only gates the ops password check."""
+    stamp = _ops_reauth_moment(now)
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE failed_at <= ?",
+            (stamp - OPS_REAUTH_WINDOW_SECONDS,))
+        ip_rows = conn.execute(
+            "SELECT failed_at FROM ops_reauth_failures "
+            "WHERE ip_key = ? ORDER BY failed_at",
+            (ip_key or "",)).fetchall() if ip_key else []
+        all_rows = conn.execute(
+            "SELECT failed_at FROM ops_reauth_failures "
+            "ORDER BY failed_at").fetchall()
+    for scope, rows, limit in (
+            ("ip", ip_rows, OPS_REAUTH_IP_LIMIT),
+            ("global", all_rows,
+             OPS_REAUTH_GLOBAL_LIMIT)):
+        if len(rows) >= limit:
+            unlock = datetime.fromtimestamp(
+                rows[0][0] + OPS_REAUTH_WINDOW_SECONDS,
+                timezone.utc).strftime("%H:%M UTC")
+            return scope, unlock
+    return "", ""
+
+
 def record_ops_reauth_failure(db_path, user_id,
-                              now=None):
+                              now=None, ip_key=""):
     """Record one failed step-up check (track BX).
-    Failures past the limit are not recorded, so
+    Failures past any limit are not recorded, so
     retrying while locked never extends the wait."""
     stamp = _ops_reauth_moment(now)
     with _connect(db_path) as conn:
@@ -1469,14 +1519,38 @@ def record_ops_reauth_failure(db_path, user_id,
             "DELETE FROM ops_reauth_failures "
             "WHERE failed_at <= ?",
             (stamp - OPS_REAUTH_WINDOW_SECONDS,))
-        row = conn.execute(
-            "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ?", (user_id,)).fetchone()
-        if row and row[0] < OPS_REAUTH_LIMIT:
-            conn.execute(
+        counts = conn.execute(
+            "SELECT "
+            "SUM(user_id = ?), SUM(ip_key = ?), COUNT(*) "
+            "FROM ops_reauth_failures",
+            (user_id, ip_key or "")).fetchone()
+        user_count, ip_count, total = (
+            counts[0] or 0, counts[1] or 0, counts[2] or 0)
+        if (user_count < OPS_REAUTH_LIMIT
+                and (not ip_key
+                     or ip_count < OPS_REAUTH_IP_LIMIT)
+                and total < OPS_REAUTH_GLOBAL_LIMIT):
+            cursor = conn.execute(
                 "INSERT INTO ops_reauth_failures "
-                "(user_id, failed_at) VALUES (?, ?)",
-                (user_id, stamp))
+                "(user_id, failed_at, ip_key) "
+                "VALUES (?, ?, ?)",
+                (user_id, stamp, ip_key or ""))
+            return cursor.lastrowid
+    return None
+
+
+def release_ops_reauth_attempt(db_path, row_id):
+    """Drop a reserved attempt row after a successful
+    check (track BY review): the reservation counts
+    toward every cap while verification runs, so a
+    parallel burst cannot guess past the caps."""
+    if not row_id:
+        return
+    with _connect(db_path) as conn:
+        _ensure_sighting_tables(conn)
+        conn.execute(
+            "DELETE FROM ops_reauth_failures "
+            "WHERE rowid = ?", (row_id,))
 
 
 def reset_ops_reauth_failures(db_path, user_id):
@@ -1500,6 +1574,31 @@ def audit_ops_reauth_failure(db_path, actor_user_id,
             conn, "previous_secret_ops_reauth_failed",
             "Admin ops step-up password check failed",
             actor_user_id=actor_user_id, action=action)
+
+
+def audit_ops_reauth_spray_lock(db_path, actor_user_id,
+                                action, scope):
+    """Audit a spray-cap refusal (track BY). Scope and
+    action names only, never the address or password."""
+    with _connect(db_path) as conn:
+        _ensure_audit_table(conn)
+        # One audit per scope per window (track BY
+        # review): locked refusals are cheap to trigger
+        # and must not flood the audit log.
+        recent = conn.execute(
+            "SELECT 1 FROM audit_log WHERE event_type = "
+            "'previous_secret_ops_reauth_spray_locked' "
+            "AND metadata_json LIKE ? "
+            "AND created_at >= datetime('now', "
+            "'-15 minutes') LIMIT 1",
+            ('%"scope": "' + scope + '"%',)).fetchone()
+        if recent:
+            return
+        _audit(
+            conn, "previous_secret_ops_reauth_spray_locked",
+            "Admin ops step-up locked by spray limit",
+            actor_user_id=actor_user_id, action=action,
+            scope=scope)
 
 
 def recent_overdue_previous_secrets(db_path, now=None,
@@ -9267,6 +9366,17 @@ def delete_account(db_path, user_id) -> bool:
                 (user_id,),
             )
         conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
+        # Step-up failure rows go with the account (track
+        # BY), so a reused numeric id inherits no lock.
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='ops_reauth_failures'"
+        ).fetchone():
+            conn.execute(
+                "DELETE FROM ops_reauth_failures"
+                " WHERE user_id = ?",
+                (user_id,),
+            )
         if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table'"
             " AND name='support_messages'"
