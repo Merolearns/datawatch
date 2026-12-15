@@ -102,7 +102,7 @@ def test_ops_reauth_success_failure_and_limit(
     app = _start(tmp_path, monkeypatch, **_env(10))
     client = _admin_client(app)
     body = client.get("/admin/ops").get_data(as_text=True)
-    assert body.count("Confirm your password") == 2
+    assert body.count("Confirm your password") == 3
     # Wrong password: refused, nothing saved, audited.
     response = client.post(
         "/admin/ops/snooze",
