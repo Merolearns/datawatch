@@ -155,6 +155,39 @@ X-API-Key: dw_your_key_here</code></pre>
   if it ever leaks.
 </p>
 
+<h3>Verifying webhook signatures</h3>
+<p>
+  Generate a signing secret on the dataset page and every delivery,
+  including test and recovery test deliveries, carries two extra
+  headers: <code>X-DataWatch-Timestamp</code> (Unix seconds) and
+  <code>X-DataWatch-Signature: v1=&lt;hex&gt;</code>. The signature is
+  HMAC-SHA256 keyed with your secret over the timestamp, a dot, and
+  the exact request body bytes. Verify against the raw body, never a
+  re-serialized copy, compare in constant time, and reject
+  timestamps more than five minutes from your clock so a captured
+  delivery cannot be replayed later. Inside that window a
+  captured delivery could still be resent, so dedupe on the
+  alert id in the payload before acting twice:
+</p>
+<pre><code>import hashlib, hmac, time
+
+def verify(secret, timestamp, signature, raw_body):
+    if abs(time.time() - int(timestamp)) &gt; 300:
+        return False
+    expected = "v1=" + hmac.new(
+        secret.encode(), timestamp.encode() + b"." + raw_body,
+        hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)</code></pre>
+<p>
+  The secret is shown once when generated, stored encrypted on the
+  server, and never included in exports or the delivery log.
+  Rotating replaces it at once and the old secret stops verifying
+  immediately; revoking turns signing off and deliveries go
+  unsigned. The recovery-test header above stays an unauthenticated
+  marker: it is not part of the signed material, so use the
+  signature, not the marker, for any trust decision.
+</p>
+
 <h2>Scheduled fetch</h2>
 <p>
   Instead of pushing files, a dataset can pull a CSV, XLSX, JSON, or NDJSON file from an HTTPS URL

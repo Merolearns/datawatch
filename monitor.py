@@ -5,6 +5,9 @@ re-check behaves exactly like a manual run.
 """
 
 import collections
+import hashlib
+import hmac
+import json
 import datetime
 import ipaddress
 import logging
@@ -1812,7 +1815,57 @@ def webhook_payload(dataset, alert, run=None):
     return payload
 
 
-def _deliver_webhook(url, payload, is_probe=False):
+def webhook_signature_headers(secret, body, timestamp=None):
+    """Signature headers for one delivery (track DA).
+
+    The signature is HMAC-SHA256 keyed with the dataset
+    signing secret over the ASCII timestamp, a dot, and
+    the exact body bytes. Receivers verify with a
+    constant-time compare and reject timestamps more
+    than five minutes from their clock, which bounds
+    replay. The recovery-test probe header is not part
+    of the signed material and stays a marker only.
+    """
+    stamp = str(int(time.time()) if timestamp is None
+                else int(timestamp))
+    digest = hmac.new(
+        secret.encode("utf-8"),
+        stamp.encode("ascii") + b"." + body,
+        hashlib.sha256).hexdigest()
+    return {
+        "X-DataWatch-Timestamp": stamp,
+        "X-DataWatch-Signature": "v1=" + digest,
+    }
+
+
+def _signing_secret_for(db_path, dataset_id):
+    """(secret, blocked): blocked is True when a secret
+    exists but cannot be used. Signing fails closed: a
+    dataset with signing on never sends unsigned, so a
+    server-secret change cannot silently downgrade the
+    receiver trust check (track DA review)."""
+    try:
+        secret = store.get_webhook_signing_secret(
+            db_path, dataset_id)
+        if secret is not None:
+            return secret, False
+        if store.webhook_signing_status(
+                db_path, dataset_id) is None:
+            return None, False
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_signing_unavailable "
+            "dataset_id=%s error_type=%s",
+            dataset_id, type(exc).__name__)
+        return None, True
+    logger.warning(
+        "event=webhook_signing_unusable dataset_id=%s",
+        dataset_id)
+    return None, True
+
+
+def _deliver_webhook(url, payload, is_probe=False,
+                     signing_secret=None):
     """Two attempts at most. Returns the outcome dict for the delivery
     log: ok, http_status, error_type, attempts. Logs only the error
     type or status, never the URL."""
@@ -1833,10 +1886,17 @@ def _deliver_webhook(url, payload, is_probe=False):
             # recovery test from a normal alert by this
             # header alone.
             extra = ({"X-DataWatch-Recovery-Test": "1"}
-                     if is_probe else None)
+                     if is_probe else {})
+            body = json.dumps(payload).encode("utf-8")
+            if signing_secret:
+                # Fresh timestamp per attempt, so a retry
+                # never carries a stale signature.
+                extra.update(webhook_signature_headers(
+                    signing_secret, body))
             status = netguard.post_https_json(
                 url, payload, timeout=remaining,
-                extra_headers=extra)
+                extra_headers=extra or None,
+                body_bytes=body)
             result["http_status"] = status
             result["error_type"] = None
             if 200 <= status < 300:
@@ -1900,9 +1960,18 @@ def _webhook_worker():
                      "error_type": "circuit_probe",
                      "attempts": 0})
             else:
-                result = _deliver_webhook(
-                    url, payload,
-                    is_probe=probe_claim is not None)
+                secret, blocked = _signing_secret_for(
+                    db_path, dataset_id)
+                if blocked:
+                    result = {
+                        "ok": False, "http_status": None,
+                        "error_type": "signing_unavailable",
+                        "attempts": 0}
+                else:
+                    result = _deliver_webhook(
+                        url, payload,
+                        is_probe=probe_claim is not None,
+                        signing_secret=secret)
                 _note_webhook_outcome(
                     db_path, dataset_id, result,
                     probe_claim=probe_claim)
@@ -1954,9 +2023,17 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             return result
         payload = webhook_payload(dataset, alert, run)
         if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
-            result = _deliver_webhook(
-                url, payload,
-                is_probe=probe_claim is not None)
+            secret, blocked = _signing_secret_for(
+                db_path, dataset["id"])
+            if blocked:
+                result = {"ok": False, "http_status": None,
+                          "error_type": "signing_unavailable",
+                          "attempts": 0}
+            else:
+                result = _deliver_webhook(
+                    url, payload,
+                    is_probe=probe_claim is not None,
+                    signing_secret=secret)
             _note_webhook_outcome(
                 db_path, dataset["id"], result,
                 probe_claim=probe_claim)
@@ -2033,7 +2110,16 @@ def send_test_webhook(db_path, dataset):
                   "error_type": blocked, "attempts": 0}
         _record_delivery(db_path, dataset["id"], None, True, result)
         return result
-    result = _deliver_webhook(url, webhook_test_payload(dataset))
+    secret, blocked = _signing_secret_for(
+        db_path, dataset["id"])
+    if blocked:
+        result = {"ok": False, "http_status": None,
+                  "error_type": "signing_unavailable",
+                  "attempts": 0}
+    else:
+        result = _deliver_webhook(
+            url, webhook_test_payload(dataset),
+            signing_secret=secret)
     _note_webhook_outcome(
         db_path, dataset["id"], result, bypass=True)
     _record_delivery(db_path, dataset["id"], None, True, result)

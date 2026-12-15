@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: webhook deliveries can now be "
+            "signed. Generate a per-dataset signing "
+            "secret and each delivery carries a "
+            "timestamp and HMAC signature your "
+            "receiver can verify, with rotation and "
+            "revoke taking effect at once.",
             "Visibility: the ops page now shows the "
             "lifetime total of hourly-cap backfills "
             "beside the last ten events, so pruning "

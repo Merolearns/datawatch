@@ -123,7 +123,8 @@ def test_probe_header_present_body_unchanged(
             (time.time() - 1, dataset["id"]))
     seen = []
 
-    def fake(url, payload, timeout=5, extra_headers=None):
+    def fake(url, payload, timeout=5, extra_headers=None,
+             body_bytes=None):
         seen.append((payload, extra_headers))
         return 200
 

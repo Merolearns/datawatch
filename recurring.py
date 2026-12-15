@@ -184,6 +184,12 @@ def _partials():
             "webhook_host": _host(settings["webhook_url"])
             if settings["webhook_url"]
             else None,
+            "webhook_signing": store.webhook_signing_status(
+                _db(), dataset_id),
+            # Shown once, only in the response that
+            # generated it; never stored in the session.
+            "webhook_signing_secret": g.get(
+                "webhook_signing_secret"),
             "freshness_time": settings["freshness_time"] or "",
             "offset": settings["freshness_utc_offset_minutes"],
             "row_pct": settings["row_count_change_pct"],
@@ -885,6 +891,46 @@ def webhook_test(dataset_id):
         url_for("dataset_detail", dataset_id=dataset_id)
         + f"?webhook_test={outcome}#recurring"
     )
+
+
+# Signing secret generation is owner-triggered; cap it so
+# a stuck client cannot rotate in a loop and break the
+# receiver (track DA).
+webhook_signing_limiter = KeyRateLimiter(limit=10, window=3600)
+
+
+@bp.route("/datasets/<int:dataset_id>/webhook-signing",
+          methods=["POST"])
+@_login_required
+def webhook_signing_generate(dataset_id):
+    _owned_dataset(dataset_id)
+    if webhook_signing_limiter.hit(dataset_id):
+        return _dataset_page_with_error(
+            dataset_id,
+            "Too many signing secret changes for this "
+            "dataset. Try again later.", 429)
+    raw = "whsec_" + secrets.token_urlsafe(32)
+    store.set_webhook_signing_secret(
+        _db(), dataset_id, raw,
+        actor_user_id=session["user_id"])
+    g.webhook_signing_secret = raw
+    resp = current_app.view_functions["dataset_detail"](
+        dataset_id=dataset_id)
+    if not isinstance(resp, Response):
+        resp = Response(resp)
+    return _no_store(resp)
+
+
+@bp.route("/datasets/<int:dataset_id>/webhook-signing/revoke",
+          methods=["POST"])
+@_login_required
+def webhook_signing_revoke(dataset_id):
+    _owned_dataset(dataset_id)
+    store.revoke_webhook_signing_secret(
+        _db(), dataset_id, actor_user_id=session["user_id"])
+    return redirect(
+        url_for("dataset_detail", dataset_id=dataset_id)
+        + "#recurring")
 
 
 # --- Share links ---
