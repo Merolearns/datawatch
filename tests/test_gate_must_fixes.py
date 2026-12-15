@@ -373,6 +373,12 @@ def test_legacy_header_binds_on_migration(client, db, public_dns):
 # --- F3: PBKDF2 hardening ---
 
 
+@pytest.fixture
+def real_iterations(monkeypatch):
+    """Restore production PBKDF2 cost (conftest lowers it)."""
+    monkeypatch.setattr(auth, "ITERATIONS", 600_000)
+
+
 def legacy_hash(password="password123"):
     salt = b"\x01" * 16
     digest = hashlib.pbkdf2_hmac(
@@ -381,7 +387,7 @@ def legacy_hash(password="password123"):
     return f"pbkdf2_sha256${salt.hex()}${digest.hex()}"
 
 
-def test_new_hash_format_carries_iterations():
+def test_new_hash_format_carries_iterations(real_iterations):
     stored = auth.hash_password("password123")
     parts = stored.split("$")
     assert parts[0] == "pbkdf2_sha256"
@@ -391,14 +397,14 @@ def test_new_hash_format_carries_iterations():
     assert auth.needs_rehash(stored) is False
 
 
-def test_legacy_hash_verifies_and_needs_rehash():
+def test_legacy_hash_verifies_and_needs_rehash(real_iterations):
     stored = legacy_hash()
     assert auth.verify_password("password123", stored) is True
     assert auth.verify_password("wrong-password", stored) is False
     assert auth.needs_rehash(stored) is True
 
 
-def test_malformed_hashes_return_false():
+def test_malformed_hashes_return_false(real_iterations):
     for stored in (
         "",
         "not-a-hash",
@@ -411,7 +417,7 @@ def test_malformed_hashes_return_false():
         assert auth.needs_rehash(stored) is True
 
 
-def test_login_rehashes_legacy_hash(app, db):
+def test_login_rehashes_legacy_hash(app, db, real_iterations):
     store.create_user(db, "legacy", legacy_hash())
     c = app.test_client()
     resp = c.post(
