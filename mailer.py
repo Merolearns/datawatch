@@ -294,6 +294,16 @@ def _record_outcome(ok):
             )
 
 
+def usage():
+    """(attempts today, daily cap) for the ops page warning."""
+    with _guard_lock:
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        attempts = (
+            _guard["pools"].get("total", 0)
+            if _guard["day"] == today else 0)
+        return attempts, daily_cap()
+
+
 def _reset_send_guards():
     """Test hook: clear cap and circuit state between cases."""
     with _guard_lock:
