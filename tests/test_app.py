@@ -33,7 +33,7 @@ def client(tmp_path):
 def authed_client(client):
     client.post(
         "/register",
-        data={"username": "tester", "password": "password123"},
+        data={"username": "tester", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     return client
@@ -52,7 +52,7 @@ def test_dashboard_requires_login(client):
 def test_register_and_dashboard(client):
     resp = client.post(
         "/register",
-        data={"username": "newbie", "password": "password123"},
+        data={"username": "newbie", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
@@ -60,10 +60,10 @@ def test_register_and_dashboard(client):
 
 
 def test_register_same_username_shows_taken(client):
-    client.post("/register", data={"username": "dup", "password": "password123"})
+    client.post("/register", data={"username": "dup", "password": "password123", "accept_beta": "1", "accept_limits": "1"})
     resp = client.post(
         "/register",
-        data={"username": "dup", "password": "different123"},
+        data={"username": "dup", "password": "different123", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     assert b"taken" in resp.data.lower()
@@ -72,7 +72,7 @@ def test_register_same_username_shows_taken(client):
 def test_register_short_password_no_login(client):
     resp = client.post(
         "/register",
-        data={"username": "shortpass", "password": "short"},
+        data={"username": "shortpass", "password": "short", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
@@ -84,7 +84,7 @@ def test_logout_and_login(authed_client):
     authed_client.post("/logout")
     resp = authed_client.post(
         "/login",
-        data={"username": "tester", "password": "password123"},
+        data={"username": "tester", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     assert b"Your datasets" in resp.data
@@ -92,7 +92,7 @@ def test_logout_and_login(authed_client):
     authed_client.post("/logout")
     bad = authed_client.post(
         "/login",
-        data={"username": "tester", "password": "wrongpass"},
+        data={"username": "tester", "password": "wrongpass", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     assert b"Wrong username or password." in bad.data
@@ -179,7 +179,7 @@ def test_other_user_cannot_view_dataset(authed_client, tmp_path):
     other = other_app.test_client()
     other.post(
         "/register",
-        data={"username": "other", "password": "password123"},
+        data={"username": "other", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
         follow_redirects=True,
     )
     resp = other.get(f"/datasets/{dataset_id}")

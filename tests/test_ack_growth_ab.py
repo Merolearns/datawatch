@@ -65,7 +65,7 @@ def db(app):
 @pytest.fixture
 def client(app):
     c = app.test_client()
-    c.post("/register", data={"username": "owner", "password": "password123"})
+    c.post("/register", data={"username": "owner", "password": "password123", "accept_beta": "1", "accept_limits": "1"})
     return c
 
 
@@ -266,7 +266,7 @@ def test_raise_ceiling_rejects_invalid_and_non_owner(db, client, app):
     other = app.test_client()
     other.post(
         "/register",
-        data={"username": "intruder", "password": "password123"},
+        data={"username": "intruder", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     resp = other.post(url, data={"ceiling": "50"})
     assert resp.status_code == 404

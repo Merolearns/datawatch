@@ -28,7 +28,7 @@ def client(db):
 def authed_client(client):
     client.post(
         "/register",
-        data={"username": "onboarding-user", "password": "password123"},
+        data={"username": "onboarding-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     return client
 
@@ -147,7 +147,7 @@ def test_sample_delete_refuses_real_and_other_users_datasets(
     other = other_app.test_client()
     other.post(
         "/register",
-        data={"username": "other-user", "password": "password123"},
+        data={"username": "other-user", "password": "password123", "accept_beta": "1", "accept_limits": "1"},
     )
     assert other.post(f"/datasets/{sample_id}/sample-delete").status_code == 404
     assert store.get_dataset(db, sample_id) is not None

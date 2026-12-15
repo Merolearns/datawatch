@@ -57,7 +57,7 @@ def db(app):
 @pytest.fixture
 def client(app):
     c = app.test_client()
-    c.post("/register", data={"username": "owner", "password": "password123"})
+    c.post("/register", data={"username": "owner", "password": "password123", "accept_beta": "1", "accept_limits": "1"})
     return c
 
 
@@ -497,7 +497,7 @@ def test_add_value_guards(db, client):
     # Not the owner.
     client.post("/logout")
     client.post(
-        "/register", data={"username": "other", "password": "password123"}
+        "/register", data={"username": "other", "password": "password123", "accept_beta": "1", "accept_limits": "1"}
     )
     resp = client.post(
         f"/datasets/{dataset_id}/allowed-values",

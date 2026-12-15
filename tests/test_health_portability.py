@@ -62,7 +62,7 @@ def db(app):
 @pytest.fixture
 def client(app):
     c = app.test_client()
-    c.post("/register", data={"username": "owner", "password": "password123"})
+    c.post("/register", data={"username": "owner", "password": "password123", "accept_beta": "1", "accept_limits": "1"})
     return c
 
 
@@ -351,7 +351,7 @@ def test_contract_export_owner_only(app, client, db):
     dataset_id = make_dataset(db)
     other = app.test_client()
     other.post(
-        "/register", data={"username": "intruder", "password": "password123"}
+        "/register", data={"username": "intruder", "password": "password123", "accept_beta": "1", "accept_limits": "1"}
     )
     assert other.get(f"/datasets/{dataset_id}/contract.json").status_code == 404
     anon = app.test_client()

@@ -225,6 +225,7 @@ def test_builder_save_flash_clears_draft_once(app):
     client = app.test_client()
     assert client.post("/register", data={
         "username": "bc-saver", "password": PASSWORD,
+        "accept_beta": "1", "accept_limits": "1",
     }).status_code == 302
     response = client.post("/datasets/new", data={
         "dataset_name": "Saved flash",

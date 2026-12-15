@@ -49,7 +49,7 @@ def upload(
 
 def register(client, username="measurement-user"):
     return client.post(
-        "/register", data={"username": username, "password": "password123"}
+        "/register", data={"username": username, "password": "password123", "accept_beta": "1", "accept_limits": "1"}
     )
 
 
@@ -358,7 +358,7 @@ def test_download_csrf(client, db):
 
 
 def test_signup_direct_and_failed(client, db):
-    client.post("/register", data={"username": "bad", "password": "x"})
+    client.post("/register", data={"username": "bad", "password": "x", "accept_beta": "1", "accept_limits": "1"})
     assert not saved(db, "signup_completed")
     client.get("/register")
     h = saved(db, "checker_page_view")
