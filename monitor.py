@@ -1540,6 +1540,19 @@ def purge_support_drafts(db_path):
     return count
 
 
+def purge_ops_reauth_failures(db_path, now=None):
+    """Daily limiter housekeeping (track CA): expired
+    re-auth failure rows and stale reservations are
+    deleted on schedule instead of lingering until the
+    next password check, logging the count only."""
+    count = store.purge_ops_reauth_failures(
+        db_path, now=now)
+    if count:
+        logger.info(
+            "event=ops_reauth_purge count=%s", count)
+    return count
+
+
 def purge_previous_secret_sightings(
         db_path, now=None, environ=None):
     """Daily sighting retention (track BR): rows for
@@ -1795,6 +1808,12 @@ def start_scheduler(db_path, interval_seconds=60):
                 except Exception as exc:
                     logger.warning(
                         "event=support_draft_purge_error"
+                        " error_type=%s", type(exc).__name__)
+                try:
+                    purge_ops_reauth_failures(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=ops_reauth_purge_error"
                         " error_type=%s", type(exc).__name__)
                 try:
                     purge_previous_secret_sightings(db_path)

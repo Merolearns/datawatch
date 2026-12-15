@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-14",
         "title": "Expired sessions, stale forms, and lockouts",
         "items": [
+            "Operator safety: expired admin password "
+            "check limit records are now cleaned up on "
+            "schedule, an interrupted check stops "
+            "counting within a minute, and a successful "
+            "check no longer erases the shared spray "
+            "history for the window.",
             "Operator safety: failed admin password "
             "checks on the ops page now also cap per "
             "network address and across all admin "
