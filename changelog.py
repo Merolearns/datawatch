@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Reliability: the nightly backup job "
+            "now records each run and its result, "
+            "the ops page warns when the last run "
+            "failed, and a failure alert webhook "
+            "hook is ready to wire once a backup "
+            "destination is approved.",
             "Safety: the 8 MB edge body cap is now "
             "applied on the live server and verified, "
             "behind the app cap that refuses oversize "
