@@ -44,7 +44,7 @@
       var restoreInteracted = false;
       var restoreApplied = false;
       var restoreLoadedAt = Date.now();
-      var applyRestore = function () {
+      var applyRestore = function (deferred) {
         if (restoreApplied) { return; }
         restoreApplied = true;
         if (restoreBox && !restoreInteracted &&
@@ -57,7 +57,9 @@
             restoreBox.setSelectionRange(end, end);
           } catch (err) { /* ignore */ }
         }
-        if (restoreLive) {
+        if (restoreLive && !(deferred &&
+            (restoreInteracted ||
+             Date.now() - restoreLoadedAt > 120000))) {
           var sourceId = restoreLive.id.replace(
             "restore-live-", "restore-focus-status-");
           var source = document.getElementById(sourceId);
@@ -82,12 +84,18 @@
           document.addEventListener(
             "focusin", markInteracted, true);
           document.addEventListener(
+            "wheel", markInteracted, true);
+          document.addEventListener(
+            "touchmove", markInteracted, true);
+          document.addEventListener(
+            "scroll", markInteracted, true);
+          document.addEventListener(
             "visibilitychange", function onVisible() {
               if (document.visibilityState !==
                   "visible") { return; }
               document.removeEventListener(
                 "visibilitychange", onVisible);
-              applyRestore();
+              applyRestore(true);
             });
         }
       }
