@@ -75,7 +75,8 @@ def test_discarded_grouped_one_disclosure_per_kind(app_client):
     page = client.get("/admin/support").get_data(as_text=True)
     # One preserve disclosure per conversation+kind group,
     # not one per discarded version.
-    assert page.count("Before restoring: preserve text") == 2
+    assert page.count(
+        "currently in the reply and note boxes") == 2
     assert page.count("draft-undiscard") == 2
     labels = re.findall(
         r'aria-label="Undo discard of [^"]+"', page)

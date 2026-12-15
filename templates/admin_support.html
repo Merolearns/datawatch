@@ -52,11 +52,14 @@ to see the latest order from the first page.</p>
     <summary>Show full text ({{ d.body|length }} characters)</summary>
     <p>{{ d.body }}</p>
   </details>{% endif %}{% endmacro %}
-{% macro carry_field(kind) %}
+{% macro carry_field(kind, subject="",
+    action="restoring an older version", message_id="") %}
   {% set other = "note" if kind == "reply" else "reply" %}
   <details>
-    <summary>Before restoring: preserve text currently in
-    the reply and note boxes</summary>
+    <summary>Before {{ action }}{% if subject %} in
+    &ldquo;{{ subject }}&rdquo;{% if message_id %}
+    (#{{ message_id }}){% endif %}{% endif %}: preserve text
+    currently in the reply and note boxes</summary>
     <p class="muted">Restoring replaces what the {{ kind }}
     box shows and reloads the page, which would also lose
     unsaved text in the {{ other }} box. It sends nothing.
@@ -70,7 +73,13 @@ to see the latest order from the first page.</p>
     user. If you edit or clear a box after pasting its
     text here, update or clear the matching field below
     too, or the older pasted text will be saved again as
-    a version.</p>
+    a version. Paste into the boxes directly below, then
+    click restore or undo in this same section: without
+    JavaScript, text pasted in another section will not
+    be kept. With JavaScript on, a paste in another
+    section is rescued only when the matching box here
+    is empty, and clearing one preserve field clears the
+    same kind in other sections too.</p>
     <p><label>Unsaved {% if kind == "reply" %}reply{% else %}internal-note{% endif %} text to keep{% if kind == "note" %} (never shown to the user){% endif %}
     <textarea name="current_body" rows="3" maxlength="4000" autocomplete="off"
       data-current-body="{{ kind }}"></textarea></label></p>
@@ -88,7 +97,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_undiscard', message_id=g.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ g.kind }}">
-    {{ carry_field(g.kind) }}
+    {{ carry_field(g.kind, g.subject, "undoing the discard", g.message_id) }}
   <p class="muted">Discarded {{ g.kind }} versions for
   the conversation &ldquo;{{ g.subject }}&rdquo;:</p>
   {% for d in g.drafts %}
@@ -126,7 +135,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=d.message_id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ d.kind }}">
-    {{ carry_field(d.kind) }}
+    {{ carry_field(d.kind, d.subject, message_id=d.message_id) }}
   {% for old in d.older %}
   <p class="muted">Other parked unsent
   {% if d.kind == "reply" %}reply version (would be sent to
@@ -246,7 +255,7 @@ to see the latest order from the first page.</p>
   <form method="post" action="{{ url_for('pilot.admin_support_draft_restore', message_id=m.id, cursor=cursor, snap=snap) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="kind" value="{{ kind }}">
-    {{ carry_field(kind) }}
+    {{ carry_field(kind, m.subject, message_id=m.id) }}
   {% for old in m.draft_older.get(kind, []) %}
   <p class="muted">Other parked unsent
   {% if kind == "reply" %}reply version (would be sent to
