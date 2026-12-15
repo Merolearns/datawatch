@@ -10260,6 +10260,7 @@ WEBHOOK_ATTEMPTED_FAILED = "attempted_failed"
 # dropped before any network send, not attempted and failed.
 WEBHOOK_DROP_REASONS = (
     "circuit_open",
+    "circuit_probe",
     "dataset_capped",
     "host_capped",
     "global_capped",

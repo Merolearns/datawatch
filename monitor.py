@@ -160,12 +160,24 @@ WEBHOOK_HOST_HOURLY_CAP = 120
 WEBHOOK_CIRCUIT_FAILURES = 5
 WEBHOOK_CIRCUIT_OPEN_SECONDS = 900
 WEBHOOK_CIRCUIT_DECAY_SECONDS = 3600
+# Half-open probe (track CN): when a pause expires, one
+# probe delivery is admitted to prove the endpoint again;
+# other alerts drop until the probe resolves. A probe
+# that never resolves releases its claim after this long
+# so a crash cannot wedge the breaker half-open forever.
+WEBHOOK_CIRCUIT_PROBE_SECONDS = 60
 _webhook_guard_lock = threading.Lock()
 _webhook_hits = {}
 _webhook_global_hits = {}
 _webhook_host_hits = {}
 _webhook_failures = {}
 _webhook_open_until = {}
+_webhook_probe_until = {}
+# Admissions granted by the in-process fallback during a
+# database outage, waiting to be backfilled into the
+# persisted hourly guard on recovery (track CN):
+# db path -> [(dataset_id, host, wall time)].
+_webhook_pending_backfill = {}
 _webhook_circuit_dbs = set()
 
 
@@ -178,7 +190,8 @@ def _circuit_conn(db_path):
         "dataset_id INTEGER PRIMARY KEY, "
         "failures INTEGER NOT NULL DEFAULT 0, "
         "open_until REAL NOT NULL DEFAULT 0, "
-        "last_failure_at REAL NOT NULL DEFAULT 0)")
+        "last_failure_at REAL NOT NULL DEFAULT 0, "
+        "probe_until REAL NOT NULL DEFAULT 0)")
     columns = {
         row[1] for row in conn.execute(
             "PRAGMA table_info(webhook_circuit)")}
@@ -189,6 +202,12 @@ def _circuit_conn(db_path):
         conn.execute(
             "ALTER TABLE webhook_circuit ADD COLUMN "
             "last_failure_at REAL NOT NULL DEFAULT 0")
+    if "probe_until" not in columns:
+        # Pre-half-open table (track CN). Existing rows
+        # get 0: no probe claimed.
+        conn.execute(
+            "ALTER TABLE webhook_circuit ADD COLUMN "
+            "probe_until REAL NOT NULL DEFAULT 0")
     return conn
 
 
@@ -212,20 +231,71 @@ def _hourly_guard_conn(db_path):
     return conn
 
 
-def _circuit_open_persisted(db_path, dataset_id):
-    """True/False from the database, None when unreadable."""
+def _circuit_state_persisted(db_path, dataset_id):
+    """(open_until, probe_until) from the database, (0, 0)
+    when no row exists, None when unreadable."""
     try:
         conn = _circuit_conn(db_path)
         try:
             row = conn.execute(
-                "SELECT open_until FROM webhook_circuit "
+                "SELECT open_until, probe_until "
+                "FROM webhook_circuit "
                 "WHERE dataset_id = ?", (dataset_id,)).fetchone()
             conn.commit()
-            return bool(row and row[0] > time.time())
+            if not row:
+                return (0.0, 0.0)
+            return (row[0] or 0.0, row[1] or 0.0)
         finally:
             conn.close()
     except Exception:
         return None
+
+
+def _claim_probe_persisted(db_path, dataset_id):
+    """Atomically claim the half-open probe slot after a
+    pause expires. Returns the claim expiry, or None when
+    another delivery already holds the probe (or the row
+    changed under us)."""
+    now = time.time()
+    claim_until = now + WEBHOOK_CIRCUIT_PROBE_SECONDS
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            cur = conn.execute(
+                "UPDATE webhook_circuit "
+                "SET probe_until = ? "
+                "WHERE dataset_id = ? "
+                "AND open_until > 0 AND open_until <= ? "
+                "AND probe_until <= ?",
+                (claim_until, dataset_id, now, now))
+            conn.commit()
+            if cur.rowcount == 1:
+                return claim_until
+            return None
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def _release_probe_persisted(db_path, dataset_id,
+                             claim_until):
+    """Give back a probe claim this admission took but did
+    not use (an hourly cap stopped the dispatch), so the
+    next alert can probe instead of waiting out the
+    claim. Only the exact claim is released."""
+    try:
+        conn = _circuit_conn(db_path)
+        try:
+            conn.execute(
+                "UPDATE webhook_circuit SET probe_until = 0 "
+                "WHERE dataset_id = ? AND probe_until = ?",
+                (dataset_id, claim_until))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
 
 
 def _hourly_scopes(dataset_id, host):
@@ -256,16 +326,49 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
     capped, or False when the database cannot be used
     (caller falls back to the in-process counters).
     Admissions made through the fallback during a
-    database outage are not backfilled on recovery, so
-    caps can overshoot by at most the admissions made
-    during the outage; the in-process mirror still
-    bounds volume between restarts. The transaction is
-    short and never spans network I/O."""
+    database outage are backfilled here on recovery
+    (track CN) before counting, so the persisted caps
+    include them; the
+    pending list is only cleared once the backfill
+    commits, in its own transaction before counting, so
+    even a capped dispatch leaves the persisted counts
+    truthful. The transactions are short and never span
+    network I/O."""
     now = time.time()
     scopes = _hourly_scopes(dataset_id, host)
+    with _webhook_guard_lock:
+        # Claim the pending rows atomically: concurrent
+        # reserves on other threads must not backfill the
+        # same admissions twice. They are restored if the
+        # backfill transaction fails.
+        pending = _webhook_pending_backfill.pop(
+            str(db_path), [])
+    backfilled = False
     try:
         conn = _hourly_guard_conn(db_path)
         try:
+            if pending:
+                conn.execute("BEGIN IMMEDIATE")
+                for p_dataset, p_host, p_ts in pending:
+                    if p_ts <= now - 3600:
+                        continue
+                    for scope, guard_key, _cap, _r in \
+                            _hourly_scopes(
+                                p_dataset, p_host):
+                        conn.execute(
+                            "INSERT INTO "
+                            "webhook_hourly_guard "
+                            "(scope, guard_key, ts) "
+                            "VALUES (?, ?, ?)",
+                            (scope, guard_key, p_ts))
+                conn.commit()
+                # Backfill landed: drop exactly the rows
+                # written, keeping any appended while it
+                # ran.
+                backfilled = True
+                logger.warning(
+                    "event=webhook_hourly_backfill "
+                    "admissions=%s", len(pending))
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "DELETE FROM webhook_hourly_guard "
@@ -289,6 +392,14 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
         finally:
             conn.close()
     except Exception as exc:
+        if pending and not backfilled:
+            # Backfill did not land: restore the claimed
+            # rows ahead of any appended meanwhile, so a
+            # later reserve retries them exactly once.
+            with _webhook_guard_lock:
+                queue = _webhook_pending_backfill.setdefault(
+                    str(db_path), [])
+                queue[:0] = pending
         logger.warning(
             "event=webhook_hourly_persist_failed "
             "error_type=%s", type(exc).__name__)
@@ -316,19 +427,52 @@ def _webhook_admit(db_path, dataset_id, url=None,
                 host = host.encode("idna").decode("ascii")
             except (UnicodeError, ValueError):
                 pass
+    # Half-open probe (track CN): an expired pause admits
+    # one probe delivery; while that probe is unresolved
+    # other alerts drop as circuit_probe. The claim is
+    # taken before the hourly reserve and handed back if
+    # a cap stops this dispatch, so a capped probe does
+    # not wedge the breaker until the claim expires.
+    probe_claim = None
+    probe_mirror = False
     if not bypass_circuit:
-        persisted = _circuit_open_persisted(db_path, dataset_id)
-        if persisted:
-            return "circuit_open"
-        if persisted is None:
+        state = _circuit_state_persisted(db_path, dataset_id)
+        wall = time.time()
+        if state is not None:
+            open_until, probe_until = state
+            if open_until > wall:
+                return "circuit_open"
+            if open_until > 0:
+                if probe_until > wall:
+                    return "circuit_probe"
+                probe_claim = _claim_probe_persisted(
+                    db_path, dataset_id)
+                if probe_claim is None:
+                    return "circuit_probe"
+        else:
             with _webhook_guard_lock:
-                if now < _webhook_open_until.get(key, 0.0):
+                open_until = _webhook_open_until.get(
+                    key, 0.0)
+                if now < open_until:
                     return "circuit_open"
+                if open_until > 0:
+                    if now < _webhook_probe_until.get(
+                            key, 0.0):
+                        return "circuit_probe"
+                    _webhook_probe_until[key] = (
+                        now + WEBHOOK_CIRCUIT_PROBE_SECONDS)
+                    probe_mirror = True
     with _webhook_guard_lock:
         _webhook_circuit_dbs.add(str(db_path))
     reserved = _hourly_reserve_persisted(
         db_path, dataset_id, host)
     if isinstance(reserved, str):
+        if probe_claim is not None:
+            _release_probe_persisted(
+                db_path, dataset_id, probe_claim)
+        if probe_mirror:
+            with _webhook_guard_lock:
+                _webhook_probe_until.pop(key, None)
         return reserved
     with _webhook_guard_lock:
         hits = _webhook_hits.setdefault(key, collections.deque())
@@ -342,13 +486,31 @@ def _webhook_admit(db_path, dataset_id, url=None,
         if reserved is False:
             # Database unusable: the in-process counters
             # still stop volume until the next restart.
+            capped = None
             if len(hits) >= WEBHOOK_DATASET_HOURLY_CAP:
-                return "dataset_capped"
-            if host and len(host_hits) >= \
+                capped = "dataset_capped"
+            elif host and len(host_hits) >= \
                     WEBHOOK_HOST_HOURLY_CAP:
-                return "host_capped"
-            if len(global_hits) >= WEBHOOK_GLOBAL_HOURLY_CAP:
-                return "global_capped"
+                capped = "host_capped"
+            elif len(global_hits) >= \
+                    WEBHOOK_GLOBAL_HOURLY_CAP:
+                capped = "global_capped"
+            if capped:
+                if probe_mirror:
+                    _webhook_probe_until.pop(key, None)
+                return capped
+            # Remember the fallback admission so the
+            # persisted hourly guard can be backfilled
+            # on recovery (track CN). Bounded by the
+            # same caps that admitted it; entries older
+            # than the window are pruned here.
+            wall = time.time()
+            pending = _webhook_pending_backfill.setdefault(
+                str(db_path), [])
+            pending[:] = [
+                row for row in pending
+                if row[2] > wall - 3600]
+            pending.append((dataset_id, host, wall))
         # Mirror every admission in-process so a later
         # database failure falls back to real state.
         hits.append(now)
@@ -394,6 +556,37 @@ def _note_webhook_outcome(db_path, dataset_id, result):
                     with _webhook_guard_lock:
                         _webhook_failures.pop(key, None)
                     return
+                if row and row[2] > 0:
+                    # Half-open probe failed (track CN):
+                    # the pause had expired and this
+                    # delivery was proving the endpoint.
+                    # Reopen for a full pause instead of
+                    # counting one failure and letting
+                    # the next alert straight through.
+                    conn.execute(
+                        "UPDATE webhook_circuit SET "
+                        "failures = 0, open_until = ?, "
+                        "probe_until = 0, "
+                        "last_failure_at = ? "
+                        "WHERE dataset_id = ?",
+                        (now + WEBHOOK_CIRCUIT_OPEN_SECONDS,
+                         now, dataset_id))
+                    conn.commit()
+                    opened = True
+                    with _webhook_guard_lock:
+                        _webhook_circuit_dbs.add(
+                            str(db_path))
+                        _webhook_failures.pop(key, None)
+                        _webhook_probe_until.pop(key, None)
+                        _webhook_open_until[key] = (
+                            time.monotonic()
+                            + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                    logger.warning(
+                        "event=webhook_circuit_open "
+                        "dataset_id=%s seconds=%s",
+                        dataset_id,
+                        WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                    return
                 # Decay (track CL): only failures inside
                 # the last hour count as consecutive. A
                 # stored count with no failure time
@@ -412,6 +605,7 @@ def _note_webhook_outcome(db_path, dataset_id, result):
                         "ON CONFLICT(dataset_id) "
                         "DO UPDATE SET failures = 0, "
                         "open_until = excluded.open_until, "
+                        "probe_until = 0, "
                         "last_failure_at = "
                         "excluded.last_failure_at",
                         (dataset_id,
@@ -441,22 +635,40 @@ def _note_webhook_outcome(db_path, dataset_id, result):
             if result.get("ok"):
                 _webhook_failures.pop(key, None)
                 _webhook_open_until.pop(key, None)
+                _webhook_probe_until.pop(key, None)
                 return
-            count, last = _webhook_failures.get(
-                key, (0, 0.0))
-            if last and time.monotonic() - last <= \
-                    WEBHOOK_CIRCUIT_DECAY_SECONDS:
-                failures = count + 1
-            else:
-                failures = 1
-            if failures >= WEBHOOK_CIRCUIT_FAILURES:
+            if _webhook_open_until.get(key, 0.0) > 0 and \
+                    time.monotonic() >= \
+                    _webhook_open_until[key]:
+                # Half-open probe failed with the
+                # database unreadable: reopen in the
+                # mirror for a full pause (track CN).
                 _webhook_open_until[key] = (
-                    time.monotonic() + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                    time.monotonic()
+                    + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                _webhook_probe_until.pop(key, None)
                 _webhook_failures.pop(key, None)
                 opened = True
+                failures = None
+                count = None
             else:
-                _webhook_failures[key] = (
-                    failures, time.monotonic())
+                count, last = _webhook_failures.get(
+                    key, (0, 0.0))
+            if count is not None:
+                if last and time.monotonic() - last <= \
+                        WEBHOOK_CIRCUIT_DECAY_SECONDS:
+                    failures = count + 1
+                else:
+                    failures = 1
+                if failures >= WEBHOOK_CIRCUIT_FAILURES:
+                    _webhook_open_until[key] = (
+                        time.monotonic()
+                        + WEBHOOK_CIRCUIT_OPEN_SECONDS)
+                    _webhook_failures.pop(key, None)
+                    opened = True
+                else:
+                    _webhook_failures[key] = (
+                        failures, time.monotonic())
     with _webhook_guard_lock:
         _webhook_circuit_dbs.add(str(db_path))
         # Mirror every outcome in-process so a later database
@@ -464,6 +676,7 @@ def _note_webhook_outcome(db_path, dataset_id, result):
         if result.get("ok"):
             _webhook_failures.pop(key, None)
             _webhook_open_until.pop(key, None)
+            _webhook_probe_until.pop(key, None)
         elif opened:
             _webhook_failures.pop(key, None)
             _webhook_open_until[key] = (
@@ -490,7 +703,8 @@ def webhook_circuit_resume(db_path, dataset_id):
         conn = _circuit_conn(db_path)
         try:
             row = conn.execute(
-                "SELECT open_until FROM webhook_circuit "
+                "SELECT open_until, probe_until "
+                "FROM webhook_circuit "
                 "WHERE dataset_id = ?", (dataset_id,)).fetchone()
             conn.commit()
         finally:
@@ -513,6 +727,34 @@ def webhook_circuit_resume(db_path, dataset_id):
         + datetime.timedelta(seconds=remaining)).isoformat()
 
 
+def webhook_circuit_probe_until(db_path, dataset_id):
+    """ISO UTC time the half-open probe claim ends, or
+    None when no probe is in flight (track CN). Separate
+    from the pause resume time so the dataset page can
+    say a recovery test is running instead of implying
+    sending resumes at that time."""
+    import datetime
+
+    state = _circuit_state_persisted(db_path, dataset_id)
+    if state is not None:
+        open_until, probe_until = state
+        if open_until > 0 and open_until <= time.time() \
+                and probe_until > time.time():
+            return datetime.datetime.fromtimestamp(
+                probe_until,
+                datetime.timezone.utc).isoformat()
+        return None
+    with _webhook_guard_lock:
+        until = _webhook_probe_until.get(
+            (str(db_path), dataset_id), 0.0)
+    remaining = until - time.monotonic()
+    if remaining <= 0:
+        return None
+    return (
+        datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(seconds=remaining)).isoformat()
+
+
 def reset_webhook_circuit(db_path, dataset_id):
     """Clear one dataset's breaker, e.g. after its webhook URL
     changes: a new endpoint must not inherit the old one's
@@ -520,6 +762,7 @@ def reset_webhook_circuit(db_path, dataset_id):
     with _webhook_guard_lock:
         _webhook_failures.pop((str(db_path), dataset_id), None)
         _webhook_open_until.pop((str(db_path), dataset_id), None)
+        _webhook_probe_until.pop((str(db_path), dataset_id), None)
     try:
         conn = _circuit_conn(db_path)
         try:
@@ -543,6 +786,8 @@ def _reset_webhook_guards():
         _webhook_host_hits.clear()
         _webhook_failures.clear()
         _webhook_open_until.clear()
+        _webhook_probe_until.clear()
+        _webhook_pending_backfill.clear()
         dbs = list(_webhook_circuit_dbs)
         _webhook_circuit_dbs.clear()
     for db_path in dbs:

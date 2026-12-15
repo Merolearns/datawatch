@@ -197,7 +197,9 @@ def test_mail_breaker_operator_reset_audited(
     assert "Mail sending: paused until" in page
     assert "does not resend dropped mail" in page
     assert "Reset mail pause" in page
-    resp = client.post("/admin/ops/reset-mail-circuit")
+    resp = client.post(
+        "/admin/ops/reset-mail-circuit",
+        data={"password": "password123"})
     assert resp.status_code in (302, 303)
     assert mailer.circuit_state()["open"] is False
     # Sending resumes without waiting out the pause.
