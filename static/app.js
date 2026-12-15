@@ -77,8 +77,18 @@
           // settled (two animation frames, then a short
           // delay), so the live-region change is not
           // coalesced with the focus move and lost.
+          var interactedBefore = restoreInteracted;
           var announce = function () {
             window.setTimeout(function () {
+              // Pending announcement is cancelled if
+              // the operator interacted, hid the tab,
+              // or the restore went stale meanwhile.
+              if ((restoreInteracted &&
+                   !interactedBefore) ||
+                  document.visibilityState !== "visible" ||
+                  Date.now() - restoreLoadedAt > 120000) {
+                return;
+              }
               restoreLive.textContent = text;
               if (window.performance) {
                 restoreLive.setAttribute(
@@ -97,24 +107,29 @@
         }
       };
       if (restoreBox || restoreLive) {
+        var markInteracted = function (event) {
+          // Our own focus move is not interaction.
+          if (event && event.type === "focusin" &&
+              event.target === restoreBox) { return; }
+          restoreInteracted = true;
+        };
+        document.addEventListener(
+          "pointerdown", markInteracted, true);
+        document.addEventListener(
+          "keydown", markInteracted, true);
+        document.addEventListener(
+          "focusin", markInteracted, true);
+        document.addEventListener(
+          "wheel", markInteracted, true);
+        document.addEventListener(
+          "touchmove", markInteracted, true);
+        // No scroll listener here: the focus move
+        // itself can scroll the box into view, and
+        // that must not cancel the announcement.
+        // Wheel and touchmove cover user scrolling.
         if (document.visibilityState === "visible") {
           applyRestore();
         } else {
-          var markInteracted = function () {
-            restoreInteracted = true;
-          };
-          document.addEventListener(
-            "pointerdown", markInteracted, true);
-          document.addEventListener(
-            "keydown", markInteracted, true);
-          document.addEventListener(
-            "focusin", markInteracted, true);
-          document.addEventListener(
-            "wheel", markInteracted, true);
-          document.addEventListener(
-            "touchmove", markInteracted, true);
-          document.addEventListener(
-            "scroll", markInteracted, true);
           document.addEventListener(
             "visibilitychange", function onVisible() {
               if (document.visibilityState !==

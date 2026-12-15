@@ -97,3 +97,22 @@ def test_no_js_and_reduced_motion_unchanged(app_client):
     block = block.split("if (restoreBox || restoreLive)")[0]
     assert "matchMedia" not in block
     assert "prefers-reduced-motion" not in block
+
+
+def test_pending_announcement_cancellable():
+    js = (ROOT / "static" / "app.js").read_text()
+    block = js.split("var applyRestore")[1]
+    assert "interactedBefore" in block
+    assert 'document.visibilityState !== "visible"' in block
+    assert "restoreLoadedAt > 120000" in block
+    # Own focus move is not interaction, and no scroll
+    # listener cancels on the focus scroll itself.
+    assert 'event.target === restoreBox' in js
+    restore = js.split("if (restoreBox || restoreLive)")[1]
+    restore = restore.split("var notice")[0]
+    assert '"scroll", markInteracted' not in restore
+    # Live region is polite role=status, never assertive.
+    template = (ROOT / "templates"
+                / "admin_support.html").read_text()
+    assert 'role="status"' in template
+    assert 'aria-live="assertive"' not in template
