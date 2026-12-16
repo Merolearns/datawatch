@@ -86,6 +86,20 @@ def check(condition, detail):
     return detail
 
 
+def freshness_evaluation_time(now):
+    """Three days later, after that day's 09:00 UTC deadline.
+
+    A plain now-plus-three-days keeps the current clock time, so
+    a rehearsal run before 09:00 UTC evaluated freshness before
+    the deadline and no alert was due yet. Pinning the clock to
+    10:00 UTC makes the late-delivery step prove the same thing
+    at every time of day.
+    """
+    utc_now = now.astimezone(datetime.timezone.utc)
+    return (utc_now + datetime.timedelta(days=3)).replace(
+        hour=10, minute=0, second=0, microsecond=0)
+
+
 class Rehearsal:
     def __init__(self, db_path):
         import store
@@ -292,15 +306,16 @@ class Rehearsal:
             follow_redirects=True)
         check(resp.status_code == 200,
               f"freshness setting returned {resp.status_code}")
-        later = (datetime.datetime.now(datetime.timezone.utc)
-                 + datetime.timedelta(days=3))
+        later = freshness_evaluation_time(
+            datetime.datetime.now(datetime.timezone.utc))
         created = monitor.evaluate_freshness(self.db_path, now=later)
         check(any(a["rule"] == "freshness_missed" for a in created),
               "no freshness alert three days after the last delivery")
         page = self.client.get("/alerts").get_data(as_text=True)
         check("No new data arrived" in page,
               "freshness alert is not on the alerts page")
-        return "late delivery raised a freshness alert"
+        return ("late delivery raised a freshness alert "
+                "(evaluated 10:00 UTC, three days on)")
 
     def step_export(self):
         user = self.store.get_user(self.db_path, "rehearsal-pilot")

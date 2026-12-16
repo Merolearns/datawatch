@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Reliability: the pilot rehearsal "
+            "late-delivery step now proves the "
+            "freshness alert at every time of day, "
+            "not only after the morning deadline.",
             "Safety: a prompt-injection red-team "
             "gate now proves hostile text in client "
             "files, contract imports, dataset names, "

@@ -75,3 +75,29 @@ def test_checklist_covers_acceptance_synthetic_alerts():
     assert "/pilot-data-terms" in text
     assert "in-app and by webhook" in text
     assert "email alerts are not enabled" in text
+
+
+def test_freshness_evaluation_time_after_deadline():
+    # Regression: a rehearsal run before 09:00 UTC used to
+    # evaluate freshness before that day's deadline, so no
+    # alert was due and the late-delivery step failed by clock.
+    import datetime
+
+    module = _load_rehearsal()
+    for hour in (0, 7, 9, 23):
+        now = datetime.datetime(
+            2026, 12, 16, hour, 30,
+            tzinfo=datetime.timezone.utc)
+        later = module.freshness_evaluation_time(now)
+        assert later.date() == datetime.date(2026, 12, 19)
+        assert (later.hour, later.minute) == (10, 0)
+        assert later.tzinfo == datetime.timezone.utc
+    # A non-UTC input is normalized first: Dec 16 evening
+    # Pacific is already Dec 17 UTC, so three days on is
+    # Dec 20 at 10:00 UTC.
+    pacific = datetime.timezone(datetime.timedelta(hours=-8))
+    now = datetime.datetime(2026, 12, 16, 20, 30, tzinfo=pacific)
+    later = module.freshness_evaluation_time(now)
+    assert later.date() == datetime.date(2026, 12, 20)
+    assert (later.hour, later.minute) == (10, 0)
+    assert later.tzinfo == datetime.timezone.utc
