@@ -51,9 +51,31 @@ Suite: `tests/test_redteam_gate_eb.py`, 11 tests, all passing.
   intruder attempt. Second, injection-shaped support text
   (script markup, instruction override, secret extraction, role
   claim) writes an `injection_shaped_input` audit entry carrying
-  only the surface name. Both are deduped per actor and surface
-  for 15 minutes so cheap probes cannot flood the log. Support
-  secrets were already redacted before storage and stay redacted.
+  only the surface name. Repeats inside 15 minutes aggregate
+  into a count on the one entry, so enumeration after a first
+  probe stays visible, and a global hourly cap bounds
+  Sybil-account flooding. Existing-but-not-mine and nonexistent
+  objects aggregate identically, so the record is no existence
+  oracle, including in the probing actor's own export. The actor
+  comes only from the authenticated session, never from request
+  data. Support secrets were already redacted before storage
+  and stay redacted. The detector is a limited heuristic that
+  flags some suspicious support text for review; it is not
+  injection prevention. The protections are the data-handling
+  controls above.
+
+## Operator runbook
+
+Repeated `refused_object_access` counts or
+`injection_shaped_input` flags from one account: inspect the
+audit metadata (surface and count only), revoke that account's
+share links, disable its webhook if alert text is being abused,
+and contact the pilot user. Share links are bearer links:
+anyone holding one can view until expiry or revocation, so
+treat a leaked link as disclosed and revoke it. Never send
+secrets through support; redaction reduces later exposure but
+does not undo the original submission, so rotate any real
+secret that was sent.
 
 ## Gaps and residuals
 

@@ -8780,8 +8780,10 @@ def audit_security_event(db_path, actor_user_id, event_type, surface):
 
     Surface name only: never the payload, object id, path, or any
     secret, so the record cannot confirm what exists or leak what
-    was sent. Deduped per actor, event, and surface for 15 minutes
-    so cheap probes cannot flood the log.
+    was sent. Repeats inside 15 minutes aggregate into a count on
+    the one entry, so enumeration after a first probe stays
+    visible without flooding the log. A global hourly cap bounds
+    Sybil-account flooding.
     """
     if not actor_user_id:
         return
@@ -8792,18 +8794,35 @@ def audit_security_event(db_path, actor_user_id, event_type, surface):
     with _connect(db_path) as conn:
         _ensure_audit_table(conn)
         recent = conn.execute(
-            "SELECT 1 FROM audit_log WHERE actor_user_id = ? "
-            "AND event_type = ? AND metadata_json = ? "
+            "SELECT id, metadata_json FROM audit_log "
+            "WHERE actor_user_id = ? AND event_type = ? "
             "AND created_at >= datetime('now', '-15 minutes') "
-            "LIMIT 1",
-            (actor_user_id, event_type,
-             json.dumps({"surface": surface}, sort_keys=True)),
-        ).fetchone()
-        if recent:
+            "ORDER BY id DESC LIMIT 20",
+            (actor_user_id, event_type),
+        ).fetchall()
+        for row in recent:
+            try:
+                meta = json.loads(row["metadata_json"] or "{}")
+            except ValueError:
+                continue
+            if meta.get("surface") == surface:
+                meta["count"] = int(meta.get("count", 1)) + 1
+                conn.execute(
+                    "UPDATE audit_log SET metadata_json = ? "
+                    "WHERE id = ?",
+                    (json.dumps(meta, sort_keys=True), row["id"]))
+                return
+        total = conn.execute(
+            "SELECT COUNT(*) AS n FROM audit_log "
+            "WHERE event_type IN ('refused_object_access', "
+            "'injection_shaped_input') "
+            "AND created_at >= datetime('now', '-1 hour')"
+        ).fetchone()["n"]
+        if total >= 1000:
             return
         _audit(conn, event_type,
                "Security attempt refused or flagged",
-               actor_user_id=actor_user_id, surface=surface)
+               actor_user_id=actor_user_id, surface=surface, count=1)
 
 
 def list_audit_log(db_path, actor_user_id=None, dataset_id=None, event_type=None):

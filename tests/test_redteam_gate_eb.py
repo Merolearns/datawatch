@@ -182,7 +182,7 @@ def test_support_payload_redacted_escaped_and_audited(app, client, db):
         db, actor_user_id=user["id"],
         event_type="injection_shaped_input")
     assert len(events) == 1
-    assert events[0]["metadata"] == {"surface": "support"}
+    assert events[0]["metadata"] == {"surface": "support", "count": 1}
     assert secret not in json.dumps(events)
     assert INSTRUCTION not in json.dumps(events)
 
@@ -203,20 +203,26 @@ def test_cross_user_refused_and_audited_without_payload(app, client, db):
     events = store.list_audit_log(
         db, actor_user_id=intruder["id"],
         event_type="refused_object_access")
-    # Deduped per endpoint inside the window: four endpoints, and
-    # a repeat probe adds nothing.
+    # Aggregated per endpoint inside the window: four endpoints,
+    # and a repeat probe increments the count, never a new row.
     assert len(events) == 4
     other.get(f"/datasets/{dataset_id}")
+    other.get("/datasets/999999")
     events = store.list_audit_log(
         db, actor_user_id=intruder["id"],
         event_type="refused_object_access")
     assert len(events) == 4
+    counts = {e["metadata"]["surface"]: e["metadata"]["count"]
+              for e in events}
+    # Existing-but-not-mine and nonexistent aggregate identically:
+    # the record is no existence oracle.
+    assert max(counts.values()) == 3
     blob = json.dumps(events)
     assert "private-orders" not in blob
     assert token not in blob
     for event in events:
         assert event["dataset_id"] is None
-        assert set(event["metadata"]) == {"surface"}
+        assert set(event["metadata"]) == {"surface", "count"}
     # The owner export carries none of the intruder attempt.
     export = client.get("/account/export").get_data(as_text=True)
     assert "refused_object_access" not in export
