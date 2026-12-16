@@ -13,6 +13,8 @@ import sqlite3
 
 import dbconn
 import events
+import mailer
+import monitor
 import pilot
 import store
 
@@ -64,12 +66,16 @@ def test_factory_tuple_rows_preserved(tmp_path):
 def test_store_events_pilot_connections_all_guarded(tmp_path):
     db = str(tmp_path / "c.db")
     store.init_db(db)
-    for opener in (store._connect, events.connect, pilot._connect):
+    # store/events keep synchronous NORMAL under WAL; pilot keeps
+    # the FULL default it ran with before the refactor.
+    expected = {
+        store._connect: 1, events.connect: 1, pilot._connect: 2}
+    for opener, synchronous in expected.items():
         conn = opener(db)
         try:
             assert _pragmas(conn) == {
                 "busy_timeout": 5000, "foreign_keys": 1,
-                "synchronous": 1}, opener
+                "synchronous": synchronous}, opener
         finally:
             conn.close()
 
@@ -100,3 +106,32 @@ def test_no_application_module_opens_sqlite_directly():
         text = (ROOT / name).read_text()
         assert "sqlite3.connect" not in text, name
     assert "sqlite3.connect" in (ROOT / "dbconn.py").read_text()
+
+
+def test_mailer_monitor_connections_guarded_tuple_rows(tmp_path):
+    db = str(tmp_path / "e.db")
+    mailer.set_db_path(db)
+    try:
+        conns = [mailer._circuit_conn(),
+                 monitor._circuit_conn(db),
+                 monitor._hourly_guard_conn(db)]
+        for conn in conns:
+            try:
+                assert _pragmas(conn) == {
+                    "busy_timeout": 5000, "foreign_keys": 1,
+                    "synchronous": 2}
+                row = conn.execute("SELECT 1, 2").fetchone()
+                assert type(row) is tuple
+            finally:
+                conn.close()
+    finally:
+        mailer.set_db_path(None)
+
+
+def test_factory_rejects_unknown_synchronous(tmp_path):
+    try:
+        dbconn.connect(str(tmp_path / "f.db"), synchronous="OFF")
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised

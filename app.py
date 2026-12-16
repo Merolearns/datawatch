@@ -2903,7 +2903,7 @@ def create_app(db_path=None):
         # App up + SQLite readable. No login: the deploy health check and
         # the container HEALTHCHECK hit this. A DB failure is a 503.
         try:
-            conn = dbconn.connect(db_path, rows=False)
+            conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
             try:
                 conn.execute(
                     "SELECT name FROM sqlite_master "

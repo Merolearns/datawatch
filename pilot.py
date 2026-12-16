@@ -52,7 +52,7 @@ def _db():
 
 
 def _connect(db_path):
-    conn = dbconn.connect(db_path)
+    conn = dbconn.connect(db_path, synchronous="FULL")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS support_messages (
