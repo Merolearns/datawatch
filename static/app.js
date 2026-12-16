@@ -753,6 +753,7 @@
     if (!skeleton) return;
     skeleton.classList.add("is-active");
     if (main) main.setAttribute("aria-busy", "true");
+    window.setTimeout(hideSkeleton, 15000);
   }
   function hideSkeleton() {
     var skeleton = document.querySelector("[data-skeleton]");
@@ -895,6 +896,11 @@
       button.addEventListener("pointerup", cancel);
       button.addEventListener("pointerleave", cancel);
       button.addEventListener("pointercancel", cancel);
+      button.addEventListener("blur", cancel);
+      button.addEventListener("contextmenu", function (event) {
+        event.preventDefault();
+        cancel();
+      });
       button.addEventListener("keydown", function (event) {
         if ((event.key === "Enter" || event.key === " ") &&
             !event.repeat && !timer) start(event);

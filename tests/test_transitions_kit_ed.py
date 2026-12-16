@@ -38,9 +38,9 @@ def test_button_to_progress_live_and_no_shift():
 def test_origin_aware_menu_escape_return_focus():
     dataset = TEMPLATES["dataset.html"]
     assert "data-menu-button" in dataset
-    assert 'aria-haspopup="menu"' in dataset
+    assert "aria-controls" in dataset
+    assert 'role="menu"' not in dataset
     assert 'aria-expanded="false"' in dataset
-    assert 'role="menu"' in dataset
     assert "transformOrigin" in JS
     assert '"Escape"' in JS
     assert "close(true)" in JS  # return focus to button
