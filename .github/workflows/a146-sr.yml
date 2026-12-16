@@ -1,0 +1,49 @@
+name: A146 SR probe
+on:
+  push:
+    branches: [a146-sr-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: sr-probe
+jobs:
+  nvda:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install chromium
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - run: npm test
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvda-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
+  voiceover:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install webkit
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - run: npm test
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voiceover-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
