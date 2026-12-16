@@ -856,9 +856,16 @@
       var started = 0;
       var HOLD_MS = 1200;
       function cancel() {
-        if (timer) window.cancelAnimationFrame(timer);
+        if (!timer) return;
+        window.cancelAnimationFrame(timer);
         timer = null;
         bar.style.transform = "scaleX(0)";
+        var live = document.querySelector(
+          "[data-progress-live]");
+        if (live) {
+          live.textContent =
+            "Hold released early, nothing was deleted.";
+        }
       }
       function tick(now) {
         var fraction = Math.min((now - started) / HOLD_MS, 1);
