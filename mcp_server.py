@@ -116,10 +116,12 @@ MAX_CALLS_PER_MINUTE = 60
 
 
 class DataWatchMCP:
-    def __init__(self, db_path, api_key, readonly=False):
+    def __init__(self, db_path, api_key, readonly=False,
+                 allow_writes=False):
         self.db_path = db_path
         self.api_key = api_key
         self.readonly = readonly
+        self.allow_writes = allow_writes
         self._key = None
         self._call_times = []
 
@@ -179,6 +181,16 @@ class DataWatchMCP:
                 "Rate limit reached (60 MCP calls per "
                 "minute). Try again shortly.")
         self._call_times.append(now)
+        if name in WRITE_TOOLS and not self.allow_writes:
+            # Write tools need a separately scoped opt-in
+            # so untrusted file content in a conversation
+            # cannot induce a delivery or a share link
+            # silently (adversarial review, track EC).
+            raise ToolError(
+                "Write tools are off by default. Set "
+                "DATAWATCH_MCP_ALLOW_WRITES=1 in the MCP "
+                "server environment to enable "
+                + str(name) + ".")
         if self.readonly and name in WRITE_TOOLS:
             raise ToolError(
                 "Read-only MCP mode: " + str(name)
@@ -202,6 +214,11 @@ class DataWatchMCP:
         if not rows:
             raise ToolError("CSV has no header row.")
         header, data_rows = rows[0], rows[1:]
+        if len(data_rows) > 20000 or \
+                len(header) > 200:
+            raise ToolError(
+                "File is over the checker row/column "
+                "cap (20000 rows, 200 columns).")
         slug = arguments.get("template_slug") or "infer"
         filename = arguments.get("filename") or "mcp-check.csv"
         _contract, result, info = checker.run_check(
@@ -391,8 +408,21 @@ def main():
     server = DataWatchMCP(
         db_path, api_key,
         readonly=os.environ.get(
-            "DATAWATCH_MCP_READONLY") == "1")
+            "DATAWATCH_MCP_READONLY") == "1",
+        allow_writes=os.environ.get(
+            "DATAWATCH_MCP_ALLOW_WRITES") == "1")
     for line in sys.stdin:
+        # Cap the raw message before decoding so a
+        # hostile client cannot exhaust memory with one
+        # giant JSON-RPC line.
+        if len(line.encode("utf-8")) > 6 * 1024 * 1024:
+            sys.stdout.write(json.dumps({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": -32600,
+                          "message": "Message too large."},
+            }) + "\n")
+            sys.stdout.flush()
+            continue
         line = line.strip()
         if not line:
             continue

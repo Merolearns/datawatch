@@ -127,3 +127,10 @@ still evaluating an agent. Calls are capped at 60 per
 minute per server process, and write actions are
 recorded in the account audit log (ids only, never
 file contents).
+
+Write tools are off by default: set
+`DATAWATCH_MCP_ALLOW_WRITES=1` in the server
+environment to enable `ingest_delivery` and
+`create_share_link`. This is a separate opt-in so
+untrusted file content in a conversation cannot
+induce a delivery or a share link silently.

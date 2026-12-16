@@ -1996,9 +1996,31 @@ def _execute_webhook_job(db_path, job):
                 payload["url"], payload["payload"],
                 signing_secret=secrets)
         _note_webhook_outcome(db_path, dataset_id, result)
+        status = result.get("http_status")
+        retryable = not result["ok"] and (
+            status is None or status == 429
+            or (isinstance(status, int) and status >= 500))
+        if retryable and result.get("error_type") \
+                != "signing_unavailable":
+            # Network, timeout, 429, and 5xx failures
+            # retry through the queue with backoff;
+            # permanent 4xx dead-letters below. The
+            # delivery log records only the final
+            # outcome, so retries do not double-count.
+            outcome = jobqueue.fail(
+                db_path, job,
+                result.get("error_type")
+                or ("http_" + str(status)))
+            if outcome == "dead":
+                _record_delivery(
+                    db_path, dataset_id, alert_id,
+                    False, result)
+            return
         _record_delivery(
             db_path, dataset_id, alert_id, False, result)
-        jobqueue.complete(db_path, job["id"])
+        jobqueue.complete(
+            db_path, job["id"],
+            claimed_at=job.get("claimed_at"))
     except Exception as exc:
         logger.warning(
             "event=webhook_worker_failed "
@@ -2032,7 +2054,9 @@ def drain_job_queue(db_path, limit=20):
                 run_due_checks(
                     db_path,
                     only_dataset_id=job["dataset_id"])
-                jobqueue.complete(db_path, job["id"])
+                jobqueue.complete(
+                    db_path, job["id"],
+                    claimed_at=job.get("claimed_at"))
             except Exception as exc:
                 logger.warning(
                     "event=fetch_job_failed "
