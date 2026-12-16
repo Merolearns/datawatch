@@ -282,7 +282,7 @@ def _persistent_reserve(pools, today, recipient=None):
         return None
     try:
 
-        conn = dbconn.connect(db_path, rows=False)
+        conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -350,7 +350,7 @@ def _circuit_conn():
     db_path = _guard_db_path()
     if not db_path:
         return None
-    conn = dbconn.connect(db_path, rows=False)
+    conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS mail_circuit ("
         "id INTEGER PRIMARY KEY CHECK (id = 1), "
@@ -956,7 +956,7 @@ def usage():
     if db_path:
         try:
 
-            conn = dbconn.connect(db_path, rows=False)
+            conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
             try:
                 row = conn.execute(
                     "SELECT attempts FROM mail_send_guard "
@@ -992,7 +992,7 @@ def pool_usage():
     if db_path:
         try:
 
-            conn = dbconn.connect(db_path, rows=False)
+            conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
             try:
                 rows = conn.execute(
                     "SELECT pool, attempts FROM mail_send_guard "

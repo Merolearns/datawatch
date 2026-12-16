@@ -188,7 +188,7 @@ _webhook_circuit_dbs = set()
 
 def _circuit_conn(db_path):
 
-    conn = dbconn.connect(str(db_path), rows=False)
+    conn = dbconn.connect(str(db_path), rows=False, synchronous="FULL")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS webhook_circuit ("
         "dataset_id INTEGER PRIMARY KEY, "
@@ -217,7 +217,7 @@ def _circuit_conn(db_path):
 
 def _hourly_guard_conn(db_path):
 
-    conn = dbconn.connect(str(db_path), rows=False)
+    conn = dbconn.connect(str(db_path), rows=False, synchronous="FULL")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS webhook_hourly_guard ("
         "scope TEXT NOT NULL, "

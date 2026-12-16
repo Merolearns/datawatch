@@ -20,18 +20,25 @@ in the single-worker deployment.
 import sqlite3
 
 
-def connect(db_path, rows=True):
+def connect(db_path, rows=True, synchronous="NORMAL"):
     """Open a connection with the standard per-connection settings.
 
     rows=True (default) returns sqlite3.Row rows, matching store,
     events, and pilot. rows=False keeps plain tuple rows for callers
     that rely on tuple behavior (mailer, monitor, app health check),
     so their behavior is unchanged.
+
+    synchronous defaults to NORMAL, matching store and events under
+    WAL. Callers that previously ran with the SQLite default pass
+    synchronous="FULL" so this refactor does not weaken their
+    durability setting; unifying that is a separate decision.
     """
+    if synchronous not in ("NORMAL", "FULL"):
+        raise ValueError("synchronous must be NORMAL or FULL")
     conn = sqlite3.connect(db_path, timeout=5)
     if rows:
         conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA synchronous = " + synchronous)
     return conn
