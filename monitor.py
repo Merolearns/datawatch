@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 import dbconn
 import engine
+import jobqueue
 import mailer
 import netguard
 import redos
@@ -51,8 +52,11 @@ _webhook_lock = threading.Lock()
 # dataset delivers at most one at a time. This is drain
 # fairness: two datasets at their queued caps still fill the
 # queue for a third, and a lone dataset uses one worker by
-# design. Delivery is best effort: queued work is lost on
-# restart, excess drops are logged, and deliveries already
+# design. Track EC: the payload persists in the durable
+# job queue (jobqueue.py), so queued work survives a
+# restart and the scheduler drains it; the in-memory
+# queue is only the fairness/wakeup shim. Excess drops
+# are logged, and deliveries already
 # queued when the breaker opens still attempt (admission, not
 # dequeue, is where the breaker stops work).
 WEBHOOK_QUEUE_MAX = 100
@@ -1969,25 +1973,97 @@ def _record_delivery(db_path, dataset_id, alert_id, is_test,
         )
 
 
+def _execute_webhook_job(db_path, job):
+    """Deliver one durable webhook job. Delivery outcome
+    is final for the job (the delivery itself retries
+    internally); only an unexpected worker error sends
+    the job back for a backed-off retry, and exhausted
+    jobs dead-letter (track EC)."""
+    payload = job["payload"]
+    dataset_id = job["dataset_id"]
+    alert_id = payload.get("alert_id")
+    try:
+        secrets, blocked = _signing_secret_for(
+            db_path, dataset_id)
+        if blocked:
+            result = {
+                "ok": False, "http_status": None,
+                "error_type": "signing_unavailable",
+                "attempts": 0}
+        else:
+            result = _deliver_webhook(
+                payload["url"], payload["payload"],
+                signing_secret=secrets)
+        _note_webhook_outcome(db_path, dataset_id, result)
+        _record_delivery(
+            db_path, dataset_id, alert_id, False, result)
+        jobqueue.complete(db_path, job["id"])
+    except Exception as exc:
+        logger.warning(
+            "event=webhook_worker_failed "
+            "dataset_id=%s error_type=%s",
+            dataset_id, type(exc).__name__)
+        outcome = jobqueue.fail(
+            db_path, job, type(exc).__name__)
+        if outcome == "dead":
+            _record_delivery(
+                db_path, dataset_id, alert_id, False,
+                {"ok": False, "http_status": None,
+                 "error_type": type(exc).__name__,
+                 "attempts": 0})
+
+
+def drain_job_queue(db_path, limit=20):
+    """Claim and run due durable jobs (webhook + fetch).
+    Called by the scheduler tick, which is also the
+    restart-recovery path: jobs queued before a deploy
+    drain on the next tick. Returns jobs executed."""
+    executed = 0
+    for _ in range(limit):
+        job = jobqueue.claim(db_path)
+        if job is None:
+            break
+        executed += 1
+        if job["kind"] == "webhook":
+            _execute_webhook_job(db_path, job)
+        elif job["kind"] == "fetch":
+            try:
+                run_due_checks(
+                    db_path,
+                    only_dataset_id=job["dataset_id"])
+                jobqueue.complete(db_path, job["id"])
+            except Exception as exc:
+                logger.warning(
+                    "event=fetch_job_failed "
+                    "dataset_id=%s error_type=%s",
+                    job["dataset_id"], type(exc).__name__)
+                jobqueue.fail(
+                    db_path, job, type(exc).__name__)
+        else:
+            jobqueue.fail(db_path, job, "unknown_kind")
+    return executed
+
+
 def _webhook_worker():
     while True:
         item = _webhook_queue.get()
         (db_path, dataset_id, alert_id, url, payload,
          probe_claim) = item
         try:
-            if probe_claim is not None:
-                probe_claim = _renew_probe_claim(
-                    db_path, dataset_id, probe_claim)
-            if probe_claim is None and item[5] is not None:
-                # Successor probe owns the breaker: drop
-                # instead of delivering as a second
-                # probe.
-                _record_delivery(
-                    db_path, dataset_id, alert_id, False,
-                    {"ok": False, "http_status": None,
-                     "error_type": "circuit_probe",
-                     "attempts": 0})
+            job = None
+            if isinstance(payload, dict) and \
+                    payload.get("_job_id") is not None:
+                job = jobqueue.claim_id(
+                    db_path, payload["_job_id"])
+                if job is None:
+                    # Scheduler drain already ran it.
+                    continue
+            if job is not None:
+                _execute_webhook_job(db_path, job)
             else:
+                # Legacy in-memory item (probe claims are
+                # not serializable, so they stay inline
+                # in dispatch; this path is defensive).
                 secrets, blocked = _signing_secret_for(
                     db_path, dataset_id)
                 if blocked:
@@ -2008,10 +2084,6 @@ def _webhook_worker():
                     result,
                     is_probe=probe_claim is not None)
         except Exception as exc:
-            # A delivery bug must never kill the worker:
-            # a dead worker strands every queued alert
-            # behind it and hangs queue joins. Record
-            # the failure and keep draining (track CU).
             logger.warning(
                 "event=webhook_worker_failed "
                 "dataset_id=%s error_type=%s",
@@ -2050,7 +2122,8 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
                 db_path, dataset["id"], alert["id"], False, result)
             return result
         payload = webhook_payload(dataset, alert, run)
-        if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1":
+        if os.environ.get("DATAWATCH_WEBHOOK_SYNC") == "1" \
+                or probe_claim is not None:
             secrets, blocked = _signing_secret_for(
                 db_path, dataset["id"])
             if blocked:
@@ -2069,15 +2142,31 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
                 db_path, dataset["id"], alert["id"], False,
                 result, is_probe=probe_claim is not None)
             return result
+        job_id = jobqueue.enqueue(
+            db_path, "webhook", dataset["id"],
+            {"url": url, "payload": payload,
+             "alert_id": alert["id"]},
+            max_pending_total=WEBHOOK_QUEUE_MAX,
+            max_pending_per_dataset=(
+                WEBHOOK_DATASET_QUEUE_CAP))
+        if job_id is None:
+            raise queue.Full
         with _webhook_lock:
             while len(_webhook_workers) < 2:
                 worker = threading.Thread(target=_webhook_worker, daemon=True)
                 worker.start()
                 _webhook_workers.append(worker)
-        _webhook_queue.put_nowait(
-            (db_path, dataset["id"], alert["id"], url,
-             payload, probe_claim)
-        )
+        try:
+            _webhook_queue.put_nowait(
+                (db_path, dataset["id"], alert["id"], url,
+                 {"_job_id": job_id}, None)
+            )
+        except queue.Full:
+            # Durable job stays pending; the scheduler
+            # tick drains it. Not a drop.
+            logger.warning(
+                "event=webhook_wakeup_full "
+                "dataset_id=%s", dataset["id"])
     except queue.Full:
         if probe_claim and probe_claim[0] == "db":
             _release_probe_persisted(
@@ -2712,13 +2801,19 @@ def _add_minutes(iso, minutes):
     return (when + datetime.timedelta(minutes=minutes)).isoformat()
 
 
-def run_due_checks(db_path, now=None):
-    """Run every due schedule once. Returns the runs actually made."""
+def run_due_checks(db_path, now=None, only_dataset_id=None):
+    """Run every due schedule once. Returns the runs actually made.
+
+    only_dataset_id scopes the run to one dataset: the
+    durable fetch job path (track EC)."""
     if now is None:
         now = store._utc_now()
     made = []
 
     for schedule in store.list_due_schedules(db_path, now):
+        if only_dataset_id is not None and \
+                schedule["dataset_id"] != only_dataset_id:
+            continue
         dataset_id = schedule["dataset_id"]
         interval = schedule["interval_minutes"]
         next_run_at = _add_minutes(now, interval)
@@ -3255,7 +3350,32 @@ def start_scheduler(db_path, interval_seconds=60):
             except Exception as exc:
                 logger.warning("event=rename_transition_tick_error error_type=%s", type(exc).__name__)
             try:
-                run_due_checks(db_path)
+                # Durable queue (track EC): due fetches
+                # enqueue with a per-schedule dedupe key
+                # and the drain runs them; the same drain
+                # recovers webhook/fetch jobs queued
+                # before a restart. Direct run stays the
+                # fallback if enqueue itself fails.
+                try:
+                    for schedule in store.list_due_schedules(
+                            db_path, store._utc_now()):
+                        jobqueue.enqueue(
+                            db_path, "fetch",
+                            schedule["dataset_id"],
+                            {"schedule_id": schedule["id"]},
+                            dedupe_key=(
+                                "fetch:"
+                                + str(schedule["dataset_id"])
+                                + ":"
+                                + str(schedule["next_run_at"])),
+                            max_pending_per_dataset=5)
+                    drain_job_queue(db_path)
+                    jobqueue.purge(db_path)
+                except Exception as exc:
+                    logger.warning(
+                        "event=job_queue_tick_error "
+                        "error_type=%s", type(exc).__name__)
+                    run_due_checks(db_path)
             except Exception as exc:
                 logger.warning("event=scheduler_tick_error error_type=%s", type(exc).__name__)
             time.sleep(interval_seconds)
