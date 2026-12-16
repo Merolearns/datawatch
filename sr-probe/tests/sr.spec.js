@@ -4,73 +4,64 @@ import fs from "node:fs";
 
 const URL = "https://smartpark-preview.pages.dev/";
 const ev = { platform: process.platform, url: URL, steps: [], phrases: [] };
-const log = (step, data) => {
-  ev.steps.push({ step, ...data });
-  console.log(`SR-EVIDENCE ${step} ${JSON.stringify(data)}`);
-};
+const log = (step, data) => { ev.steps.push({ step, ...data }); console.log(`SR-EVIDENCE ${step} ${JSON.stringify(data)}`); };
+const active = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  return a ? { tag: a.tagName, label: a.getAttribute("aria-label") || a.textContent?.trim().slice(0, 120), role: a.getAttribute("role") } : null;
+});
 
-test("A146 real screen reader probe (NVDA/Windows or VoiceOver/macOS)", async ({ page, screenReader }) => {
+test("A146 real screen reader probe v2", async ({ page, screenReader }) => {
   test.setTimeout(5 * 60 * 1000);
+  const delta = async (fn) => {
+    const before = (await screenReader.spokenPhraseLog()).length;
+    const cap = await screenReader.capture(fn).catch((e) => ({ error: String(e).slice(0, 300) }));
+    await page.waitForTimeout(2000);
+    const all = await screenReader.spokenPhraseLog();
+    return { capture: cap, newPhrases: all.slice(before) };
+  };
   try {
     await page.goto(URL, { waitUntil: "load", timeout: 60000 });
     const combo = page.getByRole("combobox", { name: /search places/i }).first();
     await combo.waitFor({ state: "visible", timeout: 30000 });
     log("landing", { title: await page.title() });
-
     await screenReader.navigateToWebContent();
     const headings = [];
-    for (let i = 0; i < 6; i++) {
-      await screenReader.nextHeading();
-      headings.push(await screenReader.lastSpokenPhrase());
-    }
+    for (let i = 0; i < 4; i++) { await screenReader.nextHeading(); headings.push(await screenReader.lastSpokenPhrase()); }
     log("headings", { headings });
 
-    // Flow 1: search destination
     try {
-      await combo.click();
+      log("search-focus", await delta(() => combo.focus()));
       await combo.fill("lib");
       await page.waitForTimeout(2000);
-      log("search-typed", { phrases: await screenReader.spokenPhraseLog() });
-      await combo.press("ArrowDown");
-      await page.waitForTimeout(1500);
-      log("search-arrow", { last: await screenReader.lastSpokenPhrase() });
-      await combo.press("Enter");
-      await page.waitForTimeout(3000);
-      log("search-enter", { phrases: await screenReader.spokenPhraseLog() });
+      const opts = page.getByRole("option");
+      log("search-typed", { optionCount: await opts.count(), options: (await opts.allTextContents()).slice(0, 5), phrases: await screenReader.spokenPhraseLog() });
+      await combo.press("ArrowDown"); await page.waitForTimeout(1500);
+      log("search-arrow", { activeDescendant: await combo.getAttribute("aria-activedescendant"), last: await screenReader.lastSpokenPhrase() });
+      log("search-enter", await delta(() => combo.press("Enter")));
+      log("search-result-dom", { bodyHasBest: /best|Pollak/i.test(await page.locator("body").innerText()) });
     } catch (e) { log("search-error", { error: String(e).slice(0, 500) }); }
 
-    // Flow 2: lot detail dialog + Escape focus return
     try {
       const card = page.getByRole("button", { name: /spaces free/i }).first();
       await card.scrollIntoViewIfNeeded();
-      const cap = await screenReader.capture(() => card.click());
-      await page.waitForTimeout(2000);
+      const d = await delta(() => card.click());
       const close = page.getByRole("button", { name: /close lot details/i }).first();
-      const dialogOpen = await close.isVisible().catch(() => false);
-      log("lot-dialog", { dialogOpen, capture: cap, last: await screenReader.lastSpokenPhrase() });
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(1500);
-      log("lot-escape", { dialogStillOpen: await close.isVisible().catch(() => false), last: await screenReader.lastSpokenPhrase() });
+      log("lot-dialog", { dialogOpen: await close.isVisible().catch(() => false), active: await active(page), ...d });
+      log("lot-escape", { ...(await delta(() => page.keyboard.press("Escape"))), dialogStillOpen: await close.isVisible().catch(() => false), active: await active(page) });
     } catch (e) { log("lot-error", { error: String(e).slice(0, 500) }); }
 
-    // Flow 5: More menu
     try {
       const more = page.getByRole("button", { name: /^more/i }).first();
-      const cap = await screenReader.capture(() => more.click());
-      await page.waitForTimeout(1500);
-      log("more-menu", { capture: cap, last: await screenReader.lastSpokenPhrase() });
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(1000);
-      log("more-escape", { last: await screenReader.lastSpokenPhrase() });
+      const d = await delta(() => more.click());
+      log("more-menu", { expanded: await more.getAttribute("aria-expanded"), active: await active(page), ...d });
+      log("more-escape", { ...(await delta(() => page.keyboard.press("Escape"))), expanded: await more.getAttribute("aria-expanded"), active: await active(page) });
     } catch (e) { log("more-error", { error: String(e).slice(0, 500) }); }
 
     ev.phrases = await screenReader.spokenPhraseLog();
   } finally {
     fs.mkdirSync("test-results", { recursive: true });
     fs.writeFileSync("test-results/sr-evidence.json", JSON.stringify(ev, null, 2));
-    console.log(`SR-EVIDENCE-ALL ${JSON.stringify(ev.phrases)}`);
   }
-  const joined = JSON.stringify(ev);
-  expect(joined).toMatch(/SmartPark|Where are you headed|Search places/i);
+  expect(JSON.stringify(ev)).toMatch(/SmartPark|Where are you headed/i);
   expect(ev.phrases.length).toBeGreaterThan(0);
 });
