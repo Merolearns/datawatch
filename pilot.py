@@ -604,6 +604,23 @@ _SECRET_PATTERNS = (
 )
 
 
+_INJECTION_SHAPED = re.compile(
+    r"<\s*(?:script|iframe|svg|img)\b|javascript\s*:|"
+    r"ignore\s+(?:all\s+)?previous\s+instructions|"
+    r"reveal\s+(?:the\s+)?(?:system\s+prompt|secret)|"
+    r"you\s+are\s+now\s+(?:an?\s+)?(?:admin|system)",
+    re.I)
+
+
+def _flag_injection_shaped(db_path, user_id, *texts):
+    # Track EB: injection-shaped support text is stored as data
+    # (redacted, escaped on render) and flagged in the audit log
+    # by surface only, never with the payload itself.
+    if any(_INJECTION_SHAPED.search(t or "") for t in texts):
+        store.audit_security_event(
+            db_path, user_id, "injection_shaped_input", "support")
+
+
 def redact_secrets(text):
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub("[redacted]", text)
@@ -1872,6 +1889,8 @@ def support():
                          redact_secrets(body), _now().isoformat()),
                     )
                     conn.commit()
+                    _flag_injection_shaped(
+                        _db(), session["user_id"], subject, body)
             if error is None:
                 return redirect(url_for("pilot.support", sent=1))
     with _connect(_db()) as conn:

@@ -8775,6 +8775,37 @@ def delete_dataset(db_path, dataset_id, user_id) -> bool:
         return True
 
 
+def audit_security_event(db_path, actor_user_id, event_type, surface):
+    """Audit a refused or injection-shaped attempt (track EB).
+
+    Surface name only: never the payload, object id, path, or any
+    secret, so the record cannot confirm what exists or leak what
+    was sent. Deduped per actor, event, and surface for 15 minutes
+    so cheap probes cannot flood the log.
+    """
+    if not actor_user_id:
+        return
+    surface = "".join(
+        c for c in str(surface) if c.isalnum() or c in "._-")[:80]
+    if not surface:
+        return
+    with _connect(db_path) as conn:
+        _ensure_audit_table(conn)
+        recent = conn.execute(
+            "SELECT 1 FROM audit_log WHERE actor_user_id = ? "
+            "AND event_type = ? AND metadata_json = ? "
+            "AND created_at >= datetime('now', '-15 minutes') "
+            "LIMIT 1",
+            (actor_user_id, event_type,
+             json.dumps({"surface": surface}, sort_keys=True)),
+        ).fetchone()
+        if recent:
+            return
+        _audit(conn, event_type,
+               "Security attempt refused or flagged",
+               actor_user_id=actor_user_id, surface=surface)
+
+
 def list_audit_log(db_path, actor_user_id=None, dataset_id=None, event_type=None):
     """Audit rows, oldest first, optionally filtered. Not exposed in the UI."""
     clauses, params = [], []

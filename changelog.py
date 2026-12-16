@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Safety: a prompt-injection red-team "
+            "gate now proves hostile text in client "
+            "files, contract imports, dataset names, "
+            "and support messages is treated as data "
+            "only: escaped on every page, neutralized "
+            "in exports, never fetched, and refused "
+            "cross-account access is now recorded in "
+            "the audit log without the payload.",
             "Pilot: a rehearsal script now walks the "
             "whole first-pilot journey on synthetic "
             "data (checker, sign-up acceptance, "

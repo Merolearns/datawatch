@@ -42,7 +42,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from flask import g, redirect, render_template, request
+from flask import g, redirect, render_template, request, session
 
 _DEFAULT_PUBLIC_HOSTS = "datawatch.40.160.149.104.nip.io"
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -367,6 +367,23 @@ def register_edge(app):
 
     @app.errorhandler(404)
     def _not_found(error):
+        # Track EB: a signed-in probe of an object route that is
+        # not theirs (or does not exist) is audited by endpoint
+        # name only, never path, id, or payload, so the record
+        # cannot confirm what exists. Plain unknown URLs and
+        # anonymous hits are not audited.
+        try:
+            actor = session.get("user_id")
+            rule = request.url_rule
+            if actor and rule is not None and request.view_args:
+                if {"dataset_id", "run_id", "message_id",
+                        "link_id", "alert_id"} & set(request.view_args):
+                    import store as _store
+                    _store.audit_security_event(
+                        app.config["DB_PATH"], actor,
+                        "refused_object_access", rule.endpoint)
+        except Exception:
+            pass
         return render_error(
             404,
             "Page not found",
