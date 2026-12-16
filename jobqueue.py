@@ -18,9 +18,10 @@ import sqlite3
 MAX_PENDING_TOTAL = 500
 MAX_PENDING_PER_DATASET = 50
 MAX_ATTEMPTS = 5
-LEASE_SECONDS = 600
+LEASE_SECONDS = 1800
 DONE_RETENTION_DAYS = 7
 DEAD_RETENTION_DAYS = 30
+MAX_PAYLOAD_BYTES = 256 * 1024
 
 
 def _now():
@@ -78,6 +79,9 @@ def enqueue(db_path, kind, dataset_id, payload,
     """Add a job. Returns the job id, the existing id for
     a dedupe hit, or None when a bound is full (the
     caller records the drop, same as the old queue)."""
+    if len(json.dumps(payload).encode("utf-8")) \
+            > MAX_PAYLOAD_BYTES:
+        return None
     now = _now()
     due = run_after or now
     with _connect(db_path) as conn:
@@ -86,13 +90,19 @@ def enqueue(db_path, kind, dataset_id, payload,
         try:
             if dedupe_key is not None:
                 row = conn.execute(
-                    "SELECT id FROM job_queue"
+                    "SELECT id, payload_json FROM job_queue"
                     " WHERE dedupe_key = ?"
                     " AND status IN ('pending', 'running')",
                     (dedupe_key,),
                 ).fetchone()
                 if row is not None:
                     conn.execute("COMMIT")
+                    # Same key, different payload is a
+                    # caller bug: refuse rather than
+                    # silently run the first payload.
+                    if json.loads(row["payload_json"]) \
+                            != payload:
+                        return None
                     return row["id"]
             total = conn.execute(
                 "SELECT COUNT(*) AS n FROM job_queue"
@@ -194,6 +204,7 @@ def claim(db_path, kinds=None, now=None):
             job.pop("running_for_dataset", None)
             job["attempts"] += 1
             job["status"] = "running"
+            job["claimed_at"] = _iso(now)
             job["payload"] = json.loads(job.pop("payload_json"))
             return job
         except Exception:
@@ -201,7 +212,7 @@ def claim(db_path, kinds=None, now=None):
             raise
 
 
-def complete(db_path, job_id):
+def complete(db_path, job_id, claimed_at=None):
     now = _iso(_now())
     with _connect(db_path) as conn:
         ensure_table(conn)
@@ -212,8 +223,10 @@ def complete(db_path, job_id):
             "UPDATE job_queue SET status = 'done',"
             " payload_json = '{}',"
             " claimed_at = NULL, last_error = NULL,"
-            " updated_at = ? WHERE id = ?",
-            (now, job_id),
+            " updated_at = ? WHERE id = ?"
+            " AND status = 'running'"
+            " AND (? IS NULL OR claimed_at = ?)",
+            (now, job_id, claimed_at, claimed_at),
         )
         conn.commit()
 
@@ -238,10 +251,12 @@ def fail(db_path, job, error_type):
             " THEN '{}' ELSE payload_json END,"
             " claimed_at = NULL, run_after = ?,"
             " last_error = ?, updated_at = ?"
-            " WHERE id = ?",
+            " WHERE id = ? AND status = 'running'"
+            " AND (? IS NULL OR claimed_at = ?)",
             (status, status, run_after,
              str(error_type)[:200],
-             _iso(now), job["id"]),
+             _iso(now), job["id"],
+             job.get("claimed_at"), job.get("claimed_at")),
         )
         conn.commit()
     return outcome
@@ -324,6 +339,7 @@ def claim_id(db_path, job_id, now=None):
             job = dict(row)
             job["attempts"] += 1
             job["status"] = "running"
+            job["claimed_at"] = _iso(now)
             job["payload"] = json.loads(job.pop("payload_json"))
             return job
         except Exception:

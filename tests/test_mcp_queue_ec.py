@@ -42,7 +42,8 @@ def _account(db, username="owner"):
 
 def test_mcp_tools_end_to_end(db):
     _user_id, dataset_id, raw_key = _account(db)
-    server = mcp_server.DataWatchMCP(db, raw_key)
+    server = mcp_server.DataWatchMCP(
+        db, raw_key, allow_writes=True)
 
     listed = server.call("list_datasets", {})
     assert [d["id"] for d in listed["datasets"]] == [dataset_id]
@@ -98,8 +99,13 @@ def test_mcp_account_scope_and_key(db):
     with pytest.raises(mcp_server.ToolError) as exc:
         no_key.call("list_datasets", {})
     assert "no AI provider key" in str(exc.value)
+    writes_off = mcp_server.DataWatchMCP(db, raw_key)
+    with pytest.raises(mcp_server.ToolError):
+        writes_off.call(
+            "ingest_delivery",
+            {"dataset_id": dataset_id, "csv_text": CLEAN})
     readonly = mcp_server.DataWatchMCP(
-        db, raw_key, readonly=True)
+        db, raw_key, readonly=True, allow_writes=True)
     assert readonly.call("list_datasets", {})["datasets"]
     with pytest.raises(mcp_server.ToolError):
         readonly.call(
