@@ -22,9 +22,11 @@
 {% endif %}
 <div class="skeleton" data-skeleton>
   <p class="muted small">Loading, please wait.</p>
+  <div aria-hidden="true">
   <div class="skeleton-bar skeleton-bar-wide"></div>
   <div class="skeleton-bar skeleton-bar-mid"></div>
   <div class="skeleton-bar skeleton-bar-card"></div>
+  </div>
 </div>
 <p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }} &middot; current contract version {{ dataset.current_contract_version_no }}</p>
 <p><a href="/">Back to dashboard</a></p>
@@ -87,10 +89,10 @@
 <h2>Contract</h2>
 <p>
   <span class="menu-wrap" data-menu>
-    <button type="button" class="btn" aria-haspopup="menu" aria-expanded="false" data-menu-button>Dataset actions</button>
-    <span class="menu-panel" role="menu" data-menu-panel>
-      <a href="/datasets/{{ dataset.id }}/edit" role="menuitem">Edit contract</a>
-      <a href="/datasets/{{ dataset.id }}/delete" role="menuitem">Delete dataset</a>
+    <button type="button" class="btn" aria-expanded="false" aria-controls="dataset-actions-panel" data-menu-button>Dataset actions</button>
+    <span class="menu-panel" id="dataset-actions-panel" data-menu-panel>
+      <a href="/datasets/{{ dataset.id }}/edit">Edit contract</a>
+      <a href="/datasets/{{ dataset.id }}/delete">Delete dataset</a>
     </span>
   </span>
 </p>

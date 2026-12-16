@@ -1395,6 +1395,10 @@ button[aria-busy="true"] .btn-progress-bar {
 /* Tab pill glide: section links on the dataset page share one
    pill that glides behind the active, hovered, or focused link
    by transform only. Without JS the links are plain. */
+h2[id] {
+  scroll-margin-top: 1rem;
+}
+
 .tab-pill-nav {
   position: relative;
   display: flex;

@@ -8,7 +8,7 @@
 <form method="post" action="/datasets/{{ dataset.id }}/delete">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>
-    <label><input type="checkbox" name="confirm" value="yes" data-hold-alternative> I understand this cannot be undone.</label>
+    <label><input type="checkbox" name="confirm" value="yes" required data-hold-alternative> I understand this cannot be undone.</label>
   </p>
   <p>
     <button type="button" class="btn hold-confirm" data-hold-confirm aria-describedby="hold-delete-hint">Hold to delete dataset<span class="hold-confirm-bar" data-hold-bar aria-hidden="true"></span></button>
