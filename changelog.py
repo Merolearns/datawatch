@@ -11,6 +11,18 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Agents: a zero-key MCP server lets your "
+            "own agent check files, list datasets, "
+            "read runs, create share links, and "
+            "ingest deliveries with only your "
+            "DataWatch API key. No AI provider key "
+            "is needed.",
+            "Reliability: webhook deliveries and "
+            "scheduled fetches now persist in a "
+            "durable in-house job queue, so queued "
+            "work survives restarts, retries with "
+            "backoff, and dead-letter jobs show on "
+            "the ops page.",
             "Pilot: a rehearsal script now walks the "
             "whole first-pilot journey on synthetic "
             "data (checker, sign-up acceptance, "

@@ -35,6 +35,7 @@ import checker
 import digest
 import edge
 import engine
+import jobqueue
 import events
 import health
 import mailer
@@ -1417,6 +1418,32 @@ def _measurement_hooks(app):
         # Hidden-cost guards (track CF): blocked outbound
         # work must be visible, not silent. Counts only,
         # never recipients, URLs, or secret values.
+        queue_stats = jobqueue.stats(
+            app.config["DB_PATH"])
+        lines.append(
+            "Durable job queue: "
+            + str(queue_stats["pending"]) + " pending, "
+            + str(queue_stats["running"]) + " running, "
+            + str(queue_stats["dead"]) + " dead-letter"
+            + (", oldest pending "
+               + str(queue_stats["oldest_pending_seconds"])
+               + " seconds"
+               if queue_stats["oldest_pending_seconds"]
+               is not None else "")
+            + (". Dead-letter reasons: "
+               + ", ".join(
+                   name + " x" + str(count)
+                   for name, count in sorted(
+                       queue_stats["dead_errors"].items()))
+               if queue_stats["dead_errors"] else "")
+            + ". Webhook and scheduled-fetch jobs "
+            "persist across restarts; dead-letter jobs "
+            "exhausted their retries and need the "
+            "endpoint or source fixed, then a fresh "
+            "alert or schedule runs again. There is "
+            "no manual retry button yet: fix the "
+            "cause and let the next alert or schedule "
+            "create a fresh job.")
         mail_counts = mailer.counters()
         lines.append(
             "Mail this process: sent "
