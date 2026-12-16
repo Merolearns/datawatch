@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Reliability: every part of the app "
+            "now opens the database through one "
+            "shared connection setup, so support "
+            "and alert writes wait out brief locks "
+            "and respect data links like the rest "
+            "of the system instead of failing "
+            "instantly under load.",
             "Safety: a prompt-injection red-team "
             "gate now proves hostile text in client "
             "files, contract imports, dataset names, "

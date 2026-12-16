@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+import dbconn
+
 context = contextvars.ContextVar("measurement", default={})
 STAGES = ("recruited", "activated", "repeat", "forwarded", "priced", "paid", "churned")
 SOURCES = ("organic", "pilot")
@@ -114,14 +116,7 @@ def now():
 
 
 def connect(path):
-    conn = sqlite3.connect(path, timeout=5)
-    conn.row_factory = sqlite3.Row
-    # Same per-connection settings as store._connect (duplicated because
-    # store imports this module). WAL is persistent and set by init_db.
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    return conn
+    return dbconn.connect(path)
 
 
 def init_schema(conn):

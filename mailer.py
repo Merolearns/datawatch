@@ -69,6 +69,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+import dbconn
+
 logger = logging.getLogger(__name__)
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
@@ -279,9 +281,8 @@ def _persistent_reserve(pools, today, recipient=None):
     if not db_path:
         return None
     try:
-        import sqlite3
 
-        conn = sqlite3.connect(db_path, timeout=5)
+        conn = dbconn.connect(db_path, rows=False)
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -345,12 +346,11 @@ def _persistent_reserve(pools, today, recipient=None):
 
 
 def _circuit_conn():
-    import sqlite3
 
     db_path = _guard_db_path()
     if not db_path:
         return None
-    conn = sqlite3.connect(db_path, timeout=5)
+    conn = dbconn.connect(db_path, rows=False)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS mail_circuit ("
         "id INTEGER PRIMARY KEY CHECK (id = 1), "
@@ -955,9 +955,8 @@ def usage():
     db_path = _guard_db_path()
     if db_path:
         try:
-            import sqlite3
 
-            conn = sqlite3.connect(db_path, timeout=5)
+            conn = dbconn.connect(db_path, rows=False)
             try:
                 row = conn.execute(
                     "SELECT attempts FROM mail_send_guard "
@@ -992,9 +991,8 @@ def pool_usage():
     db_path = _guard_db_path()
     if db_path:
         try:
-            import sqlite3
 
-            conn = sqlite3.connect(db_path, timeout=5)
+            conn = dbconn.connect(db_path, rows=False)
             try:
                 rows = conn.execute(
                     "SELECT pool, attempts FROM mail_send_guard "

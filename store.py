@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from urllib.parse import urlsplit
 
+import dbconn
 import engine
 import events
 
@@ -84,17 +85,7 @@ class QuotaExceeded(ValueError):
 
 
 def _connect(db_path):
-    conn = sqlite3.connect(db_path, timeout=5)
-    conn.row_factory = sqlite3.Row
-    # Per-connection settings. WAL journal mode is a persistent property
-    # of the database file and is set once in init_db; these three are
-    # per-connection and must be applied on every connect. busy_timeout
-    # lets a writer wait out the scheduler instead of failing instantly
-    # with "database is locked" in the single-worker deployment.
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    return conn
+    return dbconn.connect(db_path)
 
 
 def init_db(db_path) -> None:

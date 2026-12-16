@@ -9,7 +9,6 @@ import math
 import os
 import re
 import secrets
-import sqlite3
 import threading
 import time
 import urllib.parse
@@ -34,6 +33,7 @@ import charts
 import checker
 import digest
 import edge
+import dbconn
 import engine
 import events
 import health
@@ -2903,9 +2903,8 @@ def create_app(db_path=None):
         # App up + SQLite readable. No login: the deploy health check and
         # the container HEALTHCHECK hit this. A DB failure is a 503.
         try:
-            conn = sqlite3.connect(db_path, timeout=5)
+            conn = dbconn.connect(db_path, rows=False)
             try:
-                conn.execute("PRAGMA busy_timeout = 5000")
                 conn.execute(
                     "SELECT name FROM sqlite_master "
                     "WHERE type='table' AND name='users'"
