@@ -12,7 +12,6 @@ import json
 import hmac
 import re
 import secrets
-import sqlite3
 
 from flask import (
     Blueprint,
@@ -26,6 +25,7 @@ from flask import (
 )
 
 import checker
+import dbconn
 import store
 
 bp = Blueprint("pilot", __name__)
@@ -52,8 +52,7 @@ def _db():
 
 
 def _connect(db_path):
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
+    conn = dbconn.connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS support_messages (

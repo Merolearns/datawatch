@@ -21,6 +21,7 @@ import uuid
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
+import dbconn
 import engine
 import mailer
 import netguard
@@ -186,9 +187,8 @@ _webhook_circuit_dbs = set()
 
 
 def _circuit_conn(db_path):
-    import sqlite3
 
-    conn = sqlite3.connect(str(db_path), timeout=5)
+    conn = dbconn.connect(str(db_path), rows=False)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS webhook_circuit ("
         "dataset_id INTEGER PRIMARY KEY, "
@@ -216,9 +216,8 @@ def _circuit_conn(db_path):
 
 
 def _hourly_guard_conn(db_path):
-    import sqlite3
 
-    conn = sqlite3.connect(str(db_path), timeout=5)
+    conn = dbconn.connect(str(db_path), rows=False)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS webhook_hourly_guard ("
         "scope TEXT NOT NULL, "
