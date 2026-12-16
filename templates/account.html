@@ -189,8 +189,12 @@ first dataset.</p>
     <input type="password" id="delete_password" name="password" autocomplete="current-password" required>
   </p>
   <p>
-    <label><input type="checkbox" name="confirm" value="yes" required> I understand this cannot be undone.</label>
+    <label><input type="checkbox" name="confirm" value="yes" required data-hold-alternative> I understand this cannot be undone.</label>
   </p>
-  <p><button type="submit" class="btn">Delete my account</button></p>
+  <p>
+    <button type="button" class="btn hold-confirm" data-hold-confirm aria-describedby="hold-account-hint">Hold to delete my account<span class="hold-confirm-bar" data-hold-bar aria-hidden="true"></span></button>
+    <button type="submit" class="btn">Delete my account</button>
+  </p>
+  <p class="muted small" id="hold-account-hint">Press and hold the hold button for about a second, or tick the box above and use the Delete my account button. Both do the same thing.</p>
 </form>
 {% endblock %}

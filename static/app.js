@@ -739,4 +739,211 @@
       }
     });
   });
+  // Transitions kit (track ED): skeleton handoff,
+  // button-to-progress, origin-aware menu, hold-to-confirm,
+  // tab pill glide. Transform and opacity only. Reduced
+  // motion makes every change instant via the stylesheet;
+  // focus, Escape, and aria-live carry the meaning.
+  var reducedMotion = window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function showSkeleton() {
+    var skeleton = document.querySelector("[data-skeleton]");
+    var main = document.getElementById("main");
+    if (!skeleton) return;
+    skeleton.classList.add("is-active");
+    if (main) main.setAttribute("aria-busy", "true");
+  }
+  function hideSkeleton() {
+    var skeleton = document.querySelector("[data-skeleton]");
+    var main = document.getElementById("main");
+    if (skeleton) skeleton.classList.remove("is-active");
+    if (main) main.removeAttribute("aria-busy");
+  }
+  window.addEventListener("pageshow", hideSkeleton);
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest
+      ? event.target.closest("a[href]") : null;
+    if (!link || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey) return;
+    var href = link.getAttribute("href") || "";
+    if (href.charAt(0) === "#" || href.indexOf("http") === 0 &&
+        link.host !== window.location.host) return;
+    if (link.hasAttribute("download")) return;
+    showSkeleton();
+  });
+
+  // Button-to-progress: reserve the button width so nothing
+  // shifts, add the gliding bar, announce once.
+  document.querySelectorAll("form").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      var btn = form.querySelector(
+        'button[type="submit"], input[type="submit"]');
+      if (btn && btn.tagName === "BUTTON" &&
+          !btn.querySelector(".btn-progress-bar")) {
+        btn.style.minWidth = btn.offsetWidth + "px";
+        btn.classList.add("btn-progress");
+        var bar = document.createElement("span");
+        bar.className = "btn-progress-bar";
+        bar.setAttribute("aria-hidden", "true");
+        btn.appendChild(bar);
+      }
+      var live = document.querySelector("[data-progress-live]");
+      if (live) live.textContent = "Working, please wait.";
+      showSkeleton();
+    });
+  });
+
+  // Origin-aware menu: scale and fade from the opening
+  // button, Escape closes and returns focus, arrows move.
+  document.querySelectorAll("[data-menu]").forEach(
+    function (wrap) {
+      var button = wrap.querySelector("[data-menu-button]");
+      var panel = wrap.querySelector("[data-menu-panel]");
+      if (!button || !panel) return;
+      wrap.classList.add("menu-js");
+      var items = Array.prototype.slice.call(
+        panel.querySelectorAll("a[href]"));
+      function close(returnFocus) {
+        panel.classList.remove("is-open");
+        button.setAttribute("aria-expanded", "false");
+        if (returnFocus) button.focus();
+      }
+      function open() {
+        var rect = button.getBoundingClientRect();
+        panel.style.transformOrigin =
+          Math.round(rect.width / 2) + "px 0";
+        panel.classList.add("is-open");
+        button.setAttribute("aria-expanded", "true");
+        if (items.length) items[0].focus();
+      }
+      button.addEventListener("click", function () {
+        if (panel.classList.contains("is-open")) close(false);
+        else open();
+      });
+      wrap.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" &&
+            panel.classList.contains("is-open")) {
+          event.preventDefault();
+          close(true);
+        }
+        if ((event.key === "ArrowDown" ||
+             event.key === "ArrowUp") &&
+            panel.classList.contains("is-open")) {
+          event.preventDefault();
+          var index = items.indexOf(document.activeElement);
+          var next = event.key === "ArrowDown"
+            ? Math.min(index + 1, items.length - 1)
+            : Math.max(index - 1, 0);
+          if (items[next]) items[next].focus();
+        }
+      });
+      document.addEventListener("click", function (event) {
+        if (panel.classList.contains("is-open") &&
+            !wrap.contains(event.target)) close(false);
+      });
+    });
+
+  // Hold-to-confirm: destructive only. Holding fills the bar;
+  // releasing early cancels. The checkbox plus submit button
+  // beside it is the keyboard alternative and always works.
+  document.querySelectorAll("[data-hold-confirm]").forEach(
+    function (button) {
+      var form = button.closest("form");
+      var bar = button.querySelector("[data-hold-bar]");
+      if (!form || !bar) return;
+      var timer = null;
+      var started = 0;
+      var HOLD_MS = 1200;
+      function cancel() {
+        if (timer) window.cancelAnimationFrame(timer);
+        timer = null;
+        bar.style.transform = "scaleX(0)";
+      }
+      function tick(now) {
+        var fraction = Math.min((now - started) / HOLD_MS, 1);
+        bar.style.transform = "scaleX(" + fraction + ")";
+        if (fraction >= 1) {
+          timer = null;
+          var alternative = form.querySelector(
+            "[data-hold-alternative]");
+          if (alternative) alternative.checked = true;
+          if (form.requestSubmit) form.requestSubmit();
+          else form.submit();
+          return;
+        }
+        timer = window.requestAnimationFrame(tick);
+      }
+      function start(event) {
+        if (event.type === "pointerdown" &&
+            event.button !== 0) return;
+        event.preventDefault();
+        started = performance.now();
+        if (reducedMotion && reducedMotion.matches) {
+          bar.style.transform = "scaleX(1)";
+        }
+        timer = window.requestAnimationFrame(tick);
+      }
+      button.addEventListener("pointerdown", start);
+      button.addEventListener("pointerup", cancel);
+      button.addEventListener("pointerleave", cancel);
+      button.addEventListener("pointercancel", cancel);
+      button.addEventListener("keydown", function (event) {
+        if ((event.key === "Enter" || event.key === " ") &&
+            !event.repeat && !timer) start(event);
+      });
+      button.addEventListener("keyup", function (event) {
+        if (event.key === "Enter" || event.key === " ") cancel();
+      });
+    });
+
+  // Tab pill glide: one pill glides behind the hovered,
+  // focused, or current section link by transform only.
+  document.querySelectorAll("[data-tab-pill]").forEach(
+    function (nav) {
+      var pill = nav.querySelector("[data-tab-pill-indicator]");
+      var links = Array.prototype.slice.call(
+        nav.querySelectorAll("a[href]"));
+      if (!pill || !links.length) return;
+      function move(link) {
+        pill.style.width = link.offsetWidth + "px";
+        pill.style.height = link.offsetHeight + "px";
+        pill.style.transform =
+          "translate(" + link.offsetLeft + "px," +
+          link.offsetTop + "px)";
+        pill.style.opacity = "1";
+      }
+      function current() {
+        var hash = window.location.hash;
+        var match = links.filter(function (link) {
+          return link.getAttribute("href") === hash;
+        })[0] || links[0];
+        links.forEach(function (link) {
+          if (link === match) {
+            link.setAttribute("aria-current", "true");
+          } else {
+            link.removeAttribute("aria-current");
+          }
+        });
+        move(match);
+      }
+      links.forEach(function (link) {
+        link.addEventListener("mouseenter", function () {
+          move(link);
+        });
+        link.addEventListener("focus", function () {
+          move(link);
+        });
+        link.addEventListener("click", function () {
+          links.forEach(function (other) {
+            other.removeAttribute("aria-current");
+          });
+          link.setAttribute("aria-current", "true");
+          move(link);
+        });
+      });
+      nav.addEventListener("mouseleave", current);
+      window.addEventListener("resize", current);
+      current();
+    });
 })();

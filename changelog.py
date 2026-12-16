@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Polish: loading now hands off to a "
+            "skeleton placeholder, submit buttons "
+            "show progress in place, dataset "
+            "actions open in a menu from their "
+            "button, deleting asks for a press "
+            "and hold (with a tick-box alternative "
+            "that always works), and dataset "
+            "section links share a gliding pill. "
+            "Reduced-motion settings make every "
+            "change instant.",
             "Pilot: a rehearsal script now walks the "
             "whole first-pilot journey on synthetic "
             "data (checker, sign-up acceptance, "

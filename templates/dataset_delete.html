@@ -8,8 +8,13 @@
 <form method="post" action="/datasets/{{ dataset.id }}/delete">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <p>
+    <label><input type="checkbox" name="confirm" value="yes" data-hold-alternative> I understand this cannot be undone.</label>
+  </p>
+  <p>
+    <button type="button" class="btn hold-confirm" data-hold-confirm aria-describedby="hold-delete-hint">Hold to delete dataset<span class="hold-confirm-bar" data-hold-bar aria-hidden="true"></span></button>
     <button type="submit" class="btn btn-primary">Delete dataset</button>
     <a href="/datasets/{{ dataset.id }}" class="btn">Cancel</a>
   </p>
+  <p class="muted small" id="hold-delete-hint">Press and hold the hold button for about a second, or tick the box above and use the Delete dataset button. Both do the same thing.</p>
 </form>
 {% endblock %}
