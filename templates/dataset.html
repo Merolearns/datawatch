@@ -20,6 +20,12 @@
   <span class="muted small">for a dead client: stops scheduling, alerts, and review deadlines, keeps all data, one click to unarchive</span>
 </form>
 {% endif %}
+<div class="skeleton" data-skeleton>
+  <p class="muted small">Loading, please wait.</p>
+  <div class="skeleton-bar skeleton-bar-wide"></div>
+  <div class="skeleton-bar skeleton-bar-mid"></div>
+  <div class="skeleton-bar skeleton-bar-card"></div>
+</div>
 <p class="muted">Contract created {{ dataset.created_at[:16]|replace('T', ' ') }} &middot; current contract version {{ dataset.current_contract_version_no }}</p>
 <p><a href="/">Back to dashboard</a></p>
 
@@ -70,10 +76,23 @@
 <p class="muted small">Letters, numbers, and hyphens. Spaces become hyphens and tags are stored lowercase.</p>
 {% endif %}
 
+<nav class="tab-pill-nav" aria-label="Dataset sections" data-tab-pill>
+  <span class="tab-pill" data-tab-pill-indicator aria-hidden="true"></span>
+  {% if not dataset.is_sample %}<a href="#tags">Tags</a>{% endif %}
+  <a href="#run-check">Run a check</a>
+  <a href="#monitoring">Monitoring</a>
+  <a href="#alert-rules">Alert rules</a>
+  <a href="#run-history">Run history</a>
+</nav>
 <h2>Contract</h2>
 <p>
-  <a href="/datasets/{{ dataset.id }}/edit" class="btn">Edit contract</a>
-  <a href="/datasets/{{ dataset.id }}/delete" class="btn">Delete dataset</a>
+  <span class="menu-wrap" data-menu>
+    <button type="button" class="btn" aria-haspopup="menu" aria-expanded="false" data-menu-button>Dataset actions</button>
+    <span class="menu-panel" role="menu" data-menu-panel>
+      <a href="/datasets/{{ dataset.id }}/edit" role="menuitem">Edit contract</a>
+      <a href="/datasets/{{ dataset.id }}/delete" role="menuitem">Delete dataset</a>
+    </span>
+  </span>
 </p>
 <table class="table">
   <thead>
@@ -193,7 +212,7 @@
   </p>
 </form>
 
-<h2>Monitoring</h2>
+<h2 id="monitoring">Monitoring</h2>
 {% if schedule and schedule.enabled %}
 <p class="muted">
   On — re-checks the latest uploaded file

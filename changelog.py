@@ -23,6 +23,16 @@ ENTRIES = [
             "in exports, never fetched, and refused "
             "cross-account access is now recorded in "
             "the audit log without the payload.",
+            "Polish: loading now hands off to a "
+            "skeleton placeholder, submit buttons "
+            "show progress in place, dataset "
+            "actions open in a menu from their "
+            "button, deleting asks for a press "
+            "and hold (with a tick-box alternative "
+            "that always works), and dataset "
+            "section links share a gliding pill. "
+            "Reduced-motion settings make every "
+            "change instant.",
             "Pilot: a rehearsal script now walks the "
             "whole first-pilot journey on synthetic "
             "data (checker, sign-up acceptance, "

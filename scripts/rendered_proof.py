@@ -123,7 +123,7 @@ AX_DUPLICATE_ALLOWLIST = [
 # person decides the extra stops are worth it and raises it.
 TAB_STOP_BOUNDS = {
     "landing": 44, "checker": 42, "share": 8,
-    "dashboard": 32, "builder": 160, "dataset": 58,
+    "dashboard": 32, "builder": 160, "dataset": 64,
     "run": 22, "digest": 18, "not-found": 16, "login": 24,
     "expired-share": 4, "empty-dashboard": 27,
     "beta-accept": 26, "pilot-data-terms": 16,
