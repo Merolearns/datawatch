@@ -14,6 +14,7 @@ import pytest
 
 import mailer
 import monitor
+import webhook_guards
 import netguard
 import store
 from app import create_app
@@ -219,7 +220,7 @@ def test_mail_breaker_operator_reset_audited(
 def test_webhook_hourly_cap_persists_across_restart(
         client, db, monkeypatch):
     dataset = _dataset(db)
-    monkeypatch.setattr(monitor, "WEBHOOK_DATASET_HOURLY_CAP", 2)
+    monkeypatch.setattr(webhook_guards, "WEBHOOK_DATASET_HOURLY_CAP", 2)
     posts = []
     monkeypatch.setattr(
         netguard, "post_https_json",

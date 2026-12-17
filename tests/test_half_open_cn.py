@@ -16,6 +16,7 @@ import pytest
 
 import mailer
 import monitor
+import webhook_guards
 import netguard
 import store
 from app import create_app
@@ -159,14 +160,14 @@ def test_capped_probe_releases_claim(client, db, monkeypatch):
     _open_breaker(db, dataset, monkeypatch)
     _expire_pause(db, dataset)
     monkeypatch.setattr(
-        monitor, "WEBHOOK_DATASET_HOURLY_CAP", 0)
+        webhook_guards, "WEBHOOK_DATASET_HOURLY_CAP", 0)
     blocked = monitor.dispatch_webhook(db, dataset, ALERT)
     assert blocked["error_type"] == "dataset_capped"
     # The unused claim was handed back, so the next alert
     # can probe immediately once the cap allows it.
     assert _circuit_row(db, dataset)[2] == 0
     monkeypatch.setattr(
-        monitor, "WEBHOOK_DATASET_HOURLY_CAP", 120)
+        webhook_guards, "WEBHOOK_DATASET_HOURLY_CAP", 120)
     monkeypatch.setattr(
         netguard, "post_https_json",
         lambda *a, **k: 200)
@@ -216,21 +217,21 @@ def test_fallback_admissions_backfilled_on_recovery(
         lambda *a, **k: posts.append(1) or 200)
     # Hourly guard database unreachable: the in-process
     # fallback admits, and remembers the admission.
-    real_conn = monitor._hourly_guard_conn
+    real_conn = webhook_guards._hourly_guard_conn
 
     def down(db_path):
         raise sqlite3.OperationalError("down")
 
-    monkeypatch.setattr(monitor, "_hourly_guard_conn", down)
+    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", down)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
     assert len(monitor._webhook_pending_backfill[db]) == 1
     # Recovery: the fallback admission is backfilled
     # before counting, so a cap of one already stops the
     # next dispatch with no network call.
-    monkeypatch.setattr(monitor, "_hourly_guard_conn", real_conn)
+    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", real_conn)
     monkeypatch.setattr(
-        monitor, "WEBHOOK_DATASET_HOURLY_CAP", 1)
+        webhook_guards, "WEBHOOK_DATASET_HOURLY_CAP", 1)
     blocked = monitor.dispatch_webhook(db, dataset, ALERT)
     assert blocked["error_type"] == "dataset_capped"
     assert len(posts) == 1

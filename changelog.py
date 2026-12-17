@@ -15,6 +15,10 @@ ENTRIES = [
             "and aggregate rules moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: webhook "
+            "delivery guards moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the file "
             "parsers moved into their own focused "
             "module, with behavior unchanged.",

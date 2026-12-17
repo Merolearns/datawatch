@@ -16,6 +16,7 @@ import pytest
 
 import mailer
 import monitor
+import webhook_guards
 import netguard
 import store
 from app import create_app
@@ -70,16 +71,16 @@ def client(app):
 
 
 def _backfill_once(db, dataset, monkeypatch):
-    real_conn = monitor._hourly_guard_conn
+    real_conn = webhook_guards._hourly_guard_conn
 
     def down(db_path):
         raise sqlite3.OperationalError("down")
 
-    monkeypatch.setattr(monitor, "_hourly_guard_conn",
+    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn",
                         down)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
-    monkeypatch.setattr(monitor, "_hourly_guard_conn",
+    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn",
                         real_conn)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
