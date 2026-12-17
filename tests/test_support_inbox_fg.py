@@ -97,7 +97,15 @@ def test_admin_views_come_from_inbox_module(tmp_path):
     app = create_app(str(tmp_path / "fg.db"))
     for _, _, endpoint in ADMIN_ROUTES:
         view = app.view_functions[endpoint]
-        assert view.__module__ == "support_inbox", endpoint
+        # Track GU: draft actions live in support_admin_drafts.
+        expected = ("support_admin_drafts"
+                    if endpoint in (
+                        "pilot.admin_support_stale_back",
+                        "pilot.admin_support_draft_discard",
+                        "pilot.admin_support_draft_undiscard",
+                        "pilot.admin_support_draft_restore")
+                    else "support_inbox")
+        assert view.__module__ == expected, endpoint
 
 
 def test_moved_names_reexported_identically():

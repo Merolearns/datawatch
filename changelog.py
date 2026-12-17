@@ -16,6 +16,10 @@ ENTRIES = [
             "bookkeeping moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: support "
+            "inbox draft actions moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the weekly "
             "measurement report moved into its "
             "own focused module, with behavior "

@@ -75,9 +75,17 @@ def test_support_views_come_from_new_module(tmp_path):
     for _, _, endpoint in SUPPORT_ROUTES:
         view = app.view_functions[endpoint]
         # Track FG: admin inbox views live in support_inbox.
-        expected = ("support_inbox"
-                    if endpoint.startswith("pilot.admin_")
-                    else "support_routes")
+        # Track GU: draft actions live in support_admin_drafts.
+        if endpoint in (
+                "pilot.admin_support_stale_back",
+                "pilot.admin_support_draft_discard",
+                "pilot.admin_support_draft_undiscard",
+                "pilot.admin_support_draft_restore"):
+            expected = "support_admin_drafts"
+        elif endpoint.startswith("pilot.admin_"):
+            expected = "support_inbox"
+        else:
+            expected = "support_routes"
         assert view.__module__ == expected, endpoint
     assert pilot._connect is support_routes._connect
     assert pilot.redact_secrets is support_routes.redact_secrets
