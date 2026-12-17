@@ -15,6 +15,10 @@ ENTRIES = [
             "rotation and form-token helpers "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: sign-in, "
+            "registration, and sign-out pages moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: shared "
             "form and measurement helpers moved "
             "into their own focused module, with "
