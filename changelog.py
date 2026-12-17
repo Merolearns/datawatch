@@ -34,6 +34,9 @@ ENTRIES = [
             "largest module into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: reorganized "
+            "the support pages. No change to your "
+            "file checks, and no action needed.",
         ],
     },
     {
