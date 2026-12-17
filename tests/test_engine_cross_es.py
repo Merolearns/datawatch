@@ -76,3 +76,26 @@ def test_aggregate_round_trip_through_engine():
     assert result["score"] == 100
     assert engine.describe_cross_rule(
         contract["cross_rules"][0], contract)
+
+
+def test_exact_decimal_context_restores_on_error():
+    from decimal import Decimal, getcontext
+
+    before = getcontext().prec
+    try:
+        with cross_rules._exact_decimal(Decimal(1)):
+            raise RuntimeError("boom")
+    except RuntimeError:
+        pass
+    assert getcontext().prec == before
+    with cross_rules._exact_decimal(Decimal(1)):
+        with cross_rules._exact_decimal(Decimal(2)):
+            pass
+
+
+def test_no_pickle_or_star_surface():
+    # None of the moved names is persisted or queued; the
+    # only class, _RuleViolations, is an in-process tally.
+    # engine defines no __all__, so there is no star-import
+    # surface to preserve beyond the identity pins above.
+    assert not hasattr(engine, "__all__")
