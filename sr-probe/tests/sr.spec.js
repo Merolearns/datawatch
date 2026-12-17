@@ -1,4 +1,4 @@
-// D300 row-52 SR automation attempt (Guidepup real NVDA/VoiceOver,
+// D300 run2 row-52 SR automation attempt (Guidepup real NVDA/VoiceOver,
 // GitHub Actions temp branch a161-sr-probe, $0, probe-only, public
 // preview URL only, throwaway demo sign-in).
 // New vs D161/D185/D205: (1) current live bundle after D281
@@ -32,9 +32,9 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
     l.assert = (n, pass, detail) => { l.assertions.push({ name: n, pass: !!pass, detail: String(detail ?? "") }); l.log(`assert:${n}`, { pass: !!pass, detail: String(detail ?? "") }); return !!pass; };
     ev.legs.push(l); return l;
   }
-  async function gotoLang(l, lang, tag) {
+  async function gotoLang(l, lang, tag, keepAuth=false) {
     await page.goto(`${URL}?d300=${tag}-${Date.now()}`, { waitUntil: "load", timeout: 60000 });
-    await page.evaluate((v) => { try { localStorage.setItem("smartpark-lang", v); } catch {} }, lang);
+    await page.evaluate(([v,keep]) => { try { if(!keep) localStorage.clear(); localStorage.setItem("smartpark-lang", v); } catch {} }, [lang, keepAuth]);
     await page.reload({ waitUntil: "load", timeout: 60000 });
     await page.locator("#place-search").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForTimeout(3000);
@@ -98,9 +98,7 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
           l.assert("option-spaced-dom", optionTexts.includes(EXPECT[lang].optionText), optionTexts.join(" | "));
           await page.waitForTimeout(7000);
           l.log("regions-before", await regions());
-          await screenReader.clearSpokenPhraseLog().catch((e) => l.log("clear-log-err", { error: String(e).slice(0, 160) }));
-          await screenReader.clearItemTextLog?.().catch(() => {});
-          const np = await captureWait(l, "enter-capture-12s-cleared-log", () => combo.press("Enter"), 12000);
+          const np = await captureWait(l, "enter-capture-12s", () => combo.press("Enter"), 12000);
           const after = await regions(); l.log("regions-after", after);
           l.assert("headed-to-dom-text", after.headedText === EXPECT[lang].headed, after.headedText);
           l.spoken.headedAtEnter = np.find((p) => EXPECT[lang].headedPhrase.test(p)) ?? null;
@@ -134,7 +132,6 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
             page.waitForTimeout(10000).then(() => "timeout-10s"),
           ]);
           l.log("interact", { result: interactRes, lastSpoken: await screenReader.lastSpokenPhrase().catch(() => null) });
-          await screenReader.clearSpokenPhraseLog().catch(() => {});
           const np = await captureWait(l, "enter-after-interact-12s", () => combo.press("Enter"), 12000);
           const after = await regions(); l.log("regions-after", after);
           l.assert("headed-titan-dom", /Headed to Titan/.test(after.headedText ?? ""), after.headedText);
@@ -149,15 +146,14 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
         const l = leg(`${lang}-signin-error`);
         try {
           await gotoLang(l, lang, `${lang}-signin`);
-          await page.getByRole("button", { name: SIGNIN_RE }).first().click();
+          await page.getByRole("button", { name: SIGNIN_RE }).first().click({ timeout: 15000 });
           await page.locator("#auth-email").waitFor({ state: "visible", timeout: 15000 });
           await page.waitForTimeout(2500);
           l.assert("no-bot-check-visible", !(await page.evaluate(() => /turnstile|captcha|verify you are human/i.test(document.body.innerHTML))), "body scan");
           await page.locator("#auth-email").fill("not-an-email");
           await page.locator("#auth-password").fill("whatever12345");
           await page.waitForTimeout(3000);
-          await screenReader.clearSpokenPhraseLog().catch(() => {});
-          const np = await captureWait(l, "invalid-email-submit-10s", () => page.getByRole("button", { name: SIGNIN_RE }).last().click(), 10000);
+          const np = await captureWait(l, "invalid-email-submit-10s", () => page.getByRole("button", { name: SIGNIN_RE }).last().click({ timeout: 15000 }), 10000);
           const s = await page.evaluate(() => ({
             focusId: document.activeElement?.id ?? null,
             ariaInvalid: document.getElementById("auth-email")?.getAttribute("aria-invalid"),
@@ -176,12 +172,11 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
         try {
           await gotoLang(l, lang, `${lang}-checkin`);
           const card = page.getByRole("button", { name: /Nutwood Structure/ }).first();
-          await card.scrollIntoViewIfNeeded(); await card.click();
+          await card.scrollIntoViewIfNeeded(); await card.click({ timeout: 15000 });
           await page.waitForTimeout(2500);
           const btnNames = await page.evaluate(() => [...document.querySelectorAll("button")].map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim()).filter(Boolean));
           l.log("lot-dialog-buttons", { btnNames });
-          await screenReader.clearSpokenPhraseLog().catch(() => {});
-          const np1 = await captureWait(l, "unauth-save-click-10s", () => page.getByRole("button", { name: SAVE_RE }).first().click(), 10000);
+          const np1 = await captureWait(l, "unauth-save-click-10s", () => page.getByRole("button", { name: SAVE_RE }).first().click({ timeout: 15000 }), 10000);
           const s1 = await page.evaluate(() => ({
             hasEmailField: !!document.getElementById("auth-email"),
             activeTag: document.activeElement?.tagName,
@@ -194,25 +189,24 @@ test("D300 SR EN/ES/AR home/signin/checkin + VO headed-to settle v3", async ({ p
 
           await page.locator("#auth-email").fill("d300-probe@example.com");
           await page.locator("#auth-password").fill("probe-pass-12345");
-          await page.getByRole("button", { name: SIGNIN_RE }).last().click();
+          await page.getByRole("button", { name: SIGNIN_RE }).last().click({ timeout: 15000 });
           await page.waitForTimeout(3000);
           try {
             await page.context().grantPermissions(["geolocation"], { origin: URL });
             await page.context().setGeolocation({ latitude: 34.0522, longitude: -118.2437 });
           } catch (e) { l.log("geo-grant-error", { error: String(e).slice(0, 200) }); }
-          await gotoLang(l, lang, `${lang}-checkin2`);
+          await gotoLang(l, lang, `${lang}-checkin2`, true);
           const card2 = page.getByRole("button", { name: /Nutwood Structure/ }).first();
-          await card2.scrollIntoViewIfNeeded(); await card2.click();
+          await card2.scrollIntoViewIfNeeded(); await card2.click({ timeout: 15000 });
           await page.waitForTimeout(2500);
-          await page.getByRole("button", { name: SAVE_RE }).first().click();
+          await page.getByRole("button", { name: SAVE_RE }).first().click({ timeout: 15000 });
           await page.waitForTimeout(3000);
           const dlgBtns = await page.evaluate(() => [...document.querySelectorAll("button")].map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim()).filter(Boolean));
           l.log("checkin-dialog-buttons", { dlgBtns });
           await page.waitForTimeout(3000);
-          await screenReader.clearSpokenPhraseLog().catch(() => {});
           // confirm button = last save-matching button (Save my spot at <lot>)
           const saveBtns = page.getByRole("button", { name: SAVE_RE });
-          const np2 = await captureWait(l, "save-confirm-12s", () => saveBtns.last().click(), 12000);
+          const np2 = await captureWait(l, "save-confirm-12s", () => saveBtns.last().click({ timeout: 15000 }), 12000);
           const s2 = await page.evaluate(() => {
             const alert = document.querySelector('[role="alert"]');
             return { alertText: alert?.textContent?.trim() ?? null, focusIsAlert: document.activeElement === alert,
