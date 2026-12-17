@@ -49,7 +49,10 @@ def test_route_map_total_matches_baseline(tmp_path):
 
 def test_ops_views_come_from_blueprint_module(tmp_path):
     app = create_app(str(tmp_path / "ej.db"))
-    for endpoint in ("ops_note", "ops_reset_mail_circuit",
-                     "ops_snooze", "ops_correct_since"):
-        assert app.view_functions[endpoint].__module__ == "admin_ops"
+    assert app.view_functions["ops_note"].__module__ == "admin_ops"
+    # Track GJ: the three POST actions moved to admin_ops_actions.
+    for endpoint in ("ops_reset_mail_circuit", "ops_snooze",
+                     "ops_correct_since"):
+        assert (app.view_functions[endpoint].__module__
+                == "admin_ops_actions")
     assert admin_ops.bp.name == "admin_ops"
