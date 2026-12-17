@@ -74,3 +74,23 @@ def test_admit_and_outcome_round_trip_through_monitor(tmp_path):
     assert monitor.webhook_circuit_resume(db, 1) is None
     assert monitor.last_webhook_backfill(db) is None
     monitor._reset_webhook_guards()
+
+
+def test_state_visible_across_modules_after_reset():
+    monitor._reset_webhook_guards()
+    monitor._webhook_hits[("x", 1)] = [1.0]
+    assert webhook_guards._webhook_hits[("x", 1)] == [1.0]
+    webhook_guards._reset_webhook_guards()
+    assert monitor._webhook_hits == {}
+    assert monitor._webhook_queue is webhook_guards._webhook_queue
+
+
+def test_queue_caps_single_source_of_truth(monkeypatch):
+    # monitor-resident enqueue reads caps through webhook_guards,
+    # so one knob moves both (track ER precedent).
+    import inspect
+
+    source = inspect.getsource(monitor.dispatch_webhook)
+    assert "_webhook_guards_module.WEBHOOK_QUEUE_MAX" in source
+    assert "_webhook_guards_module" in source
+    assert "WEBHOOK_DATASET_QUEUE_CAP" in source
