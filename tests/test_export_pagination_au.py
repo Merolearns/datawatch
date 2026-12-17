@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import account_export
+import export_caps
 import monitor
 import store
 from app import create_app
@@ -92,7 +92,7 @@ def shrink(monkeypatch, name, size):
 
 
 def test_runs_pagination_stable_and_complete(db, monkeypatch):
-    monkeypatch.setattr(account_export, "EXPORT_MAX_RUNS_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_RUNS_PER_DATASET", 2)
     shrink(monkeypatch, "runs", 2)
     dataset_id = make_dataset(db)
     run_ids = [run_file(db, dataset_id)[0] for _ in range(5)]
@@ -120,7 +120,7 @@ def test_runs_pagination_stable_and_complete(db, monkeypatch):
 
 
 def test_audit_pagination_and_rollup(db, monkeypatch):
-    monkeypatch.setattr(account_export, "EXPORT_MAX_AUDIT_EVENTS", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_AUDIT_EVENTS", 2)
     shrink(monkeypatch, "audit_log", 2)
     dataset_id = make_dataset(db)
     run_file(db, dataset_id)
@@ -326,7 +326,7 @@ def test_slot_with_members_never_expires(db):
 
 def test_single_dataset_export_reaches_every_run(db, client,
                                                   monkeypatch):
-    monkeypatch.setattr(account_export, "EXPORT_MAX_RUNS_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_RUNS_PER_DATASET", 2)
     shrink(monkeypatch, "runs", 2)
     first = make_dataset(db, "first")
     second = make_dataset(db, "second")

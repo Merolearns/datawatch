@@ -8,7 +8,7 @@ patching the constants below.
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-import account_export as _account_export_module
+import export_caps as _export_caps_module
 import acks as _acks_module
 import audit as _audit_module
 import dbconn
@@ -274,7 +274,7 @@ def record_webhook_delivery(
             " (SELECT id FROM webhook_deliveries WHERE dataset_id = ?"
             "  ORDER BY id DESC LIMIT ?)",
             (dataset_id, dataset_id,
-             _account_export_module.WEBHOOK_LOG_KEEP_PER_DATASET),
+             _export_caps_module.WEBHOOK_LOG_KEEP_PER_DATASET),
         )
         # Exact counter, same transaction as the log row, so a
         # drop or attempted failure is counted even after its

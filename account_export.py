@@ -2,12 +2,12 @@
 
 Leaf module: imports dbconn, events, and timeutil only and
 never imports store. store re-exports every name here so existing
-callers are unchanged. This module is canonical for patching the
-export caps: export_account reads them from here, and the webhook
-delivery log pruning in store reads WEBHOOK_LOG_KEEP_PER_DATASET
-through this module so the cap has one source of truth. Account
-and dataset deletion live in account_delete and are re-exported
-here.
+callers are unchanged. Export caps and page metadata live in
+export_caps (canonical for patching; export_account reads them
+through that module) and are re-exported here. The webhook
+delivery log pruning reads WEBHOOK_LOG_KEEP_PER_DATASET from
+export_caps, so the cap keeps one source of truth. Account and
+dataset deletion live in account_delete and are re-exported here.
 """
 
 import json
@@ -19,70 +19,26 @@ from account_delete import (  # noqa: F401  (re-exported for existing callers)
     _delete_dataset_rows,
     delete_account,
 )
+import export_caps
+from export_caps import (  # noqa: F401  (re-exported for existing callers)
+    EXPORT_MAX_ACKS_PER_DATASET,
+    EXPORT_MAX_AUDIT_EVENTS,
+    EXPORT_MAX_DATASETS,
+    EXPORT_MAX_MEASUREMENT_EVENTS,
+    EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
+    EXPORT_MAX_RUNS_PER_DATASET,
+    EXPORT_MAX_RUNS_TOTAL,
+    EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
+    EXPORT_MAX_SUPPORT_MESSAGES,
+    EXPORT_MAX_VERSIONS_PER_DATASET,
+    EXPORT_MAX_VERSIONS_TOTAL,
+    EXPORT_PAGE_SIZES,
+    WEBHOOK_LOG_KEEP_PER_DATASET,
+    _export_page_meta,
+)
 
 _connect = dbconn.connect
 _utc_now = timeutil.utc_now_iso
-
-# Newest webhook delivery log rows kept per dataset; also the
-# export page size for webhook deliveries.
-WEBHOOK_LOG_KEEP_PER_DATASET = 50
-
-# Account export caps: newest rows first, with totals and truncation
-# markers in the export so a capped export never looks complete.
-EXPORT_MAX_DATASETS = 500
-EXPORT_MAX_RUNS_PER_DATASET = 1_000
-EXPORT_MAX_VERSIONS_PER_DATASET = 200
-EXPORT_MAX_MEASUREMENT_EVENTS = 10_000
-# Global budgets across datasets, so a grandfathered account with many
-# datasets cannot produce an unbounded in-memory export.
-EXPORT_MAX_RUNS_TOTAL = 10_000
-EXPORT_MAX_VERSIONS_TOTAL = 2_000
-EXPORT_MAX_ACKS_PER_DATASET = 100
-EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET = 500
-EXPORT_MAX_AUDIT_EVENTS = 1_000
-EXPORT_MAX_SUPPORT_MESSAGES = 500
-EXPORT_MAX_REFILL_SLOTS_PER_DATASET = 500
-# Per-list page sizes for the account export. Every capped list can
-# be paged with its own page parameter (page 1 is the newest page,
-# the historical default) and bounded by an optional date range, so
-# a truncated list is retrievable in full across pages instead of
-# being a dead end. Ordering is stable (newest first, id tiebreak)
-# so pages never overlap or skip rows between downloads.
-EXPORT_PAGE_SIZES = {
-    "datasets": EXPORT_MAX_DATASETS,
-    "contract_versions": EXPORT_MAX_VERSIONS_PER_DATASET,
-    "runs": EXPORT_MAX_RUNS_PER_DATASET,
-    "webhook_deliveries":
-        WEBHOOK_LOG_KEEP_PER_DATASET,
-    "warning_acknowledgements": EXPORT_MAX_ACKS_PER_DATASET,
-    "acknowledgement_snapshot_history": (
-        EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET
-    ),
-    "acknowledgement_refill_slots": (
-        EXPORT_MAX_REFILL_SLOTS_PER_DATASET
-    ),
-    "measurement_events": EXPORT_MAX_MEASUREMENT_EVENTS,
-    "audit_log": EXPORT_MAX_AUDIT_EVENTS,
-    "support_messages": EXPORT_MAX_SUPPORT_MESSAGES,
-    "support_replies": EXPORT_MAX_SUPPORT_MESSAGES,
-}
-
-
-
-
-
-
-def _export_page_meta(name, page, included, total):
-    """Page fields for one capped export list. has_more means a
-    later page holds rows this file does not; truncated means this
-    file alone does not contain the whole list."""
-    size = EXPORT_PAGE_SIZES[name]
-    return {
-        f"{name}_page": page,
-        f"{name}_page_size": size,
-        f"{name}_has_more": total > (page - 1) * size + included,
-    }
-
 
 
 def export_account(db_path, user_id, since=None, until=None,
@@ -100,7 +56,7 @@ def export_account(db_path, user_id, since=None, until=None,
     included, with included vs total."""
     pages = dict(pages or {})
     for name, page in pages.items():
-        if name not in EXPORT_PAGE_SIZES:
+        if name not in export_caps.EXPORT_PAGE_SIZES:
             raise ValueError(f"Unknown export list: {name}")
         if not isinstance(page, int) or isinstance(page, bool) \
                 or page < 1:
@@ -111,7 +67,7 @@ def export_account(db_path, user_id, since=None, until=None,
         return pages.get(name, 1)
 
     def offset_of(name):
-        return (page_of(name) - 1) * EXPORT_PAGE_SIZES[name]
+        return (page_of(name) - 1) * export_caps.EXPORT_PAGE_SIZES[name]
 
     def ranged(column):
         clause, params = "", []
@@ -151,8 +107,8 @@ def export_account(db_path, user_id, since=None, until=None,
             + dataset_scope,
             (user_id, *dataset_params),
         ).fetchone()[0]
-        runs_budget = EXPORT_MAX_RUNS_TOTAL
-        versions_budget = EXPORT_MAX_VERSIONS_TOTAL
+        runs_budget = export_caps.EXPORT_MAX_RUNS_TOTAL
+        versions_budget = export_caps.EXPORT_MAX_VERSIONS_TOTAL
         datasets = []
         for d in conn.execute(
             "SELECT d.id, d.name, d.contract_json, d.created_at, d.workspace_id,"
@@ -164,7 +120,7 @@ def export_account(db_path, user_id, since=None, until=None,
             " WHERE d.user_id = ?"
             + dataset_scope.replace("id =", "d.id =")
             + " ORDER BY d.id LIMIT ? OFFSET ?",
-            (user_id, *dataset_params, EXPORT_MAX_DATASETS,
+            (user_id, *dataset_params, export_caps.EXPORT_MAX_DATASETS,
              offset_of("datasets")),
         ).fetchall():
             dataset_id = d["id"]
@@ -189,7 +145,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     " LIMIT ? OFFSET ?",
                     (
                         dataset_id, *v_params,
-                        min(EXPORT_MAX_VERSIONS_PER_DATASET,
+                        min(export_caps.EXPORT_MAX_VERSIONS_PER_DATASET,
                             versions_budget),
                         offset_of("contract_versions"),
                     ),
@@ -238,7 +194,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     + " ORDER BY r.created_at DESC, r.id DESC"
                     " LIMIT ? OFFSET ?",
                     (dataset_id, *r_params,
-                     min(EXPORT_MAX_RUNS_PER_DATASET, runs_budget),
+                     min(export_caps.EXPORT_MAX_RUNS_PER_DATASET, runs_budget),
                      offset_of("runs")),
                 )
             ][::-1]
@@ -274,7 +230,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     + w_clause
                     + " ORDER BY id DESC LIMIT ? OFFSET ?",
                     (dataset_id, *w_params,
-                     WEBHOOK_LOG_KEEP_PER_DATASET,
+                     export_caps.WEBHOOK_LOG_KEEP_PER_DATASET,
                      offset_of("webhook_deliveries")),
                 )
             ]
@@ -305,7 +261,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     " WHERE dataset_id = ?" + a_clause
                     + " ORDER BY id DESC LIMIT ? OFFSET ?",
                     (dataset_id, *a_params,
-                     EXPORT_MAX_ACKS_PER_DATASET,
+                     export_caps.EXPORT_MAX_ACKS_PER_DATASET,
                      offset_of("warning_acknowledgements")),
                 )
             ]
@@ -330,7 +286,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     " WHERE a.dataset_id = ?" + h_clause
                     + " ORDER BY h.id DESC LIMIT ? OFFSET ?",
                     (dataset_id, *h_params,
-                     EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
+                     export_caps.EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET,
                      offset_of(
                          "acknowledgement_snapshot_history")),
                 )
@@ -351,7 +307,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     + " ORDER BY column_name, rule"
                     " LIMIT ? OFFSET ?",
                     (dataset_id, *s_params,
-                     EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
+                     export_caps.EXPORT_MAX_REFILL_SLOTS_PER_DATASET,
                      offset_of("acknowledgement_refill_slots")),
                 )
             ]
@@ -369,7 +325,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "contract_versions_total": versions_total,
                     "contract_versions_included": len(versions),
                     "contract_versions_truncated": versions_total > len(versions),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "contract_versions",
                         page_of("contract_versions"),
                         len(versions), versions_total),
@@ -402,7 +358,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "runs_total": runs_total,
                     "runs_included": len(runs),
                     "runs_truncated": runs_total > len(runs),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "runs", page_of("runs"),
                         len(runs), runs_total),
                     "webhook_deliveries_total": webhook_total,
@@ -411,7 +367,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "webhook_deliveries_truncated": (
                         webhook_total > len(webhook_deliveries)
                     ),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "webhook_deliveries",
                         page_of("webhook_deliveries"),
                         len(webhook_deliveries), webhook_total),
@@ -421,7 +377,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "warning_acknowledgements_truncated": (
                         acks_total > len(acknowledgements)
                     ),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "warning_acknowledgements",
                         page_of("warning_acknowledgements"),
                         len(acknowledgements), acks_total),
@@ -433,7 +389,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "acknowledgement_snapshot_history_truncated": (
                         history_total > len(snapshot_history)
                     ),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "acknowledgement_snapshot_history",
                         page_of(
                             "acknowledgement_snapshot_history"),
@@ -447,7 +403,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     "acknowledgement_refill_slots_truncated": (
                         slots_total > len(refill_slots)
                     ),
-                    **_export_page_meta(
+                    **export_caps._export_page_meta(
                         "acknowledgement_refill_slots",
                         page_of("acknowledgement_refill_slots"),
                         len(refill_slots), slots_total),
@@ -463,7 +419,7 @@ def export_account(db_path, user_id, since=None, until=None,
             )
         ]
         measurement_events, pilot_record, events_total = events.export(
-            conn, user_id, limit=EXPORT_MAX_MEASUREMENT_EVENTS,
+            conn, user_id, limit=export_caps.EXPORT_MAX_MEASUREMENT_EVENTS,
             offset=offset_of("measurement_events"),
             since=since, until=until,
         )
@@ -480,7 +436,7 @@ def export_account(db_path, user_id, since=None, until=None,
             " FROM audit_log WHERE actor_user_id = ?"
             + au_clause
             + " ORDER BY id DESC LIMIT ? OFFSET ?",
-            (user_id, *au_params, EXPORT_MAX_AUDIT_EVENTS,
+            (user_id, *au_params, export_caps.EXPORT_MAX_AUDIT_EVENTS,
              offset_of("audit_log")),
         ):
             entry = dict(row)
@@ -514,7 +470,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     + sup_clause
                     + " ORDER BY id DESC LIMIT ? OFFSET ?",
                     (user_id, *sup_params,
-                     EXPORT_MAX_SUPPORT_MESSAGES,
+                     export_caps.EXPORT_MAX_SUPPORT_MESSAGES,
                      offset_of("support_messages")),
                 )
             ]
@@ -543,7 +499,7 @@ def export_account(db_path, user_id, since=None, until=None,
                     + sup_clause.replace("created_at", "r.created_at")
                     + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
                     (user_id, *sup_params,
-                     EXPORT_MAX_SUPPORT_MESSAGES,
+                     export_caps.EXPORT_MAX_SUPPORT_MESSAGES,
                      offset_of("support_replies")),
                 )
             ]
@@ -592,15 +548,15 @@ def export_account(db_path, user_id, since=None, until=None,
                 "list": name,
                 "included": included,
                 "total": total,
-                "page": page_of(name) if name in EXPORT_PAGE_SIZES
+                "page": page_of(name) if name in export_caps.EXPORT_PAGE_SIZES
                 else None,
                 "has_more": (
                     total > offset_of(name) + included
-                    if name in EXPORT_PAGE_SIZES else False
+                    if name in export_caps.EXPORT_PAGE_SIZES else False
                 ),
                 "next_page": (
                     page_of(name) + 1
-                    if name in EXPORT_PAGE_SIZES
+                    if name in export_caps.EXPORT_PAGE_SIZES
                     and total > offset_of(name) + included
                     else None
                 ),
@@ -649,23 +605,23 @@ def export_account(db_path, user_id, since=None, until=None,
         "truncation_summary_omitted": summary_omitted,
         "export_range": {"since": since, "until": until},
         "export_pages": {
-            name: page_of(name) for name in EXPORT_PAGE_SIZES
+            name: page_of(name) for name in export_caps.EXPORT_PAGE_SIZES
         },
-        "export_page_sizes": dict(EXPORT_PAGE_SIZES),
+        "export_page_sizes": dict(export_caps.EXPORT_PAGE_SIZES),
         "truncation_summary": truncation_summary[:summary_cap],
         "any_truncated": bool(truncation_summary),
         "measurement_events": measurement_events,
         "measurement_events_total": events_total,
         "measurement_events_included": len(measurement_events),
         "measurement_events_truncated": events_total > len(measurement_events),
-        **_export_page_meta(
+        **export_caps._export_page_meta(
             "measurement_events", page_of("measurement_events"),
             len(measurement_events), events_total),
         "audit_log": audit_log,
         "audit_log_total": audit_total,
         "audit_log_included": len(audit_log),
         "audit_log_truncated": audit_total > len(audit_log),
-        **_export_page_meta(
+        **export_caps._export_page_meta(
             "audit_log", page_of("audit_log"),
             len(audit_log), audit_total),
         "audit_log_included_range": (
@@ -680,7 +636,7 @@ def export_account(db_path, user_id, since=None, until=None,
         "support_messages_included": len(support_messages),
         "support_messages_truncated": (
             support_total > len(support_messages)),
-        **_export_page_meta(
+        **export_caps._export_page_meta(
             "support_messages", page_of("support_messages"),
             len(support_messages), support_total),
         "support_replies": support_replies,
@@ -688,7 +644,7 @@ def export_account(db_path, user_id, since=None, until=None,
         "support_replies_included": len(support_replies),
         "support_replies_truncated": (
             reply_total > len(support_replies)),
-        **_export_page_meta(
+        **export_caps._export_page_meta(
             "support_replies", page_of("support_replies"),
             len(support_replies), reply_total),
         "beta_acceptances": beta_acceptances,
@@ -707,7 +663,7 @@ def export_account(db_path, user_id, since=None, until=None,
         "datasets_total": datasets_total,
         "datasets_included": len(datasets),
         "datasets_truncated": datasets_total > len(datasets),
-        **_export_page_meta(
+        **export_caps._export_page_meta(
             "datasets", page_of("datasets"),
             len(datasets), datasets_total),
     }
