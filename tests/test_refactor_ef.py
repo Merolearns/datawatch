@@ -57,7 +57,7 @@ APP_MODULES = [
     "users_settings.py", "ack_create.py",
     "ack_list_revoke.py",
     "ack_ceiling.py",
-    "store_init.py",
+    "store_init.py", "recurring_schema.py",
     "run_history.py", "ack_alerts.py",
     "cross_aggregate.py",
     "cross_group.py",

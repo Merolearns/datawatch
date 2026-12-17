@@ -13,6 +13,9 @@ ENTRIES = [
         "items": [
             "Internal maintenance: reading run "
             "history moved into its own focused "
+            "Internal maintenance: the recurring "
+            "delivery tables and source header "
+            "setup moved into their own focused "
             "module, with behavior unchanged.",
             "Internal maintenance: measurement "
             "export, anonymizing, and retention "
