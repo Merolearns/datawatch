@@ -2,13 +2,12 @@ import { devices } from "@playwright/test";
 import { withGuidepup } from "@guidepup/playwright";
 
 // NVDA+Chromium on Windows, VoiceOver+WebKit (Desktop Safari) on
-// macOS. Linux = Orca+Chromium PARTIAL evidence only (A226) — an
-// Orca pass never closes the NVDA/VoiceOver spoken-proof gap.
-// Node >=24 required: @guidepup/guidepup 0.41.0 and
-// @guidepup/setup 0.30.0 both declare engines node>=24 (A226
-// install smoke; workflows previously pinned 22).
+// macOS by default; SR_BROWSER=chromium on macOS = VoiceOver+Chromium
+// headed (D402 untried pairing). Linux = Orca+Chromium PARTIAL only.
+// Node >=24 required (guidepup 0.41.0 / setup 0.30.0 engines).
 const isWin = process.platform === "win32";
 const isMac = process.platform === "darwin";
+const macChrome = isMac && process.env.SR_BROWSER === "chromium";
 export default withGuidepup({
   timeout: 5 * 60 * 1000,
   retries: 0,
@@ -16,8 +15,8 @@ export default withGuidepup({
   reporter: [["list"]],
   projects: [
     {
-      name: isWin ? "nvda-chrome" : isMac ? "voiceover-webkit" : "orca-chromium-PARTIAL",
-      use: isMac ? { ...devices["Desktop Safari"] } : { ...devices["Desktop Chrome"] },
+      name: isWin ? "nvda-chrome" : macChrome ? "voiceover-chromium" : isMac ? "voiceover-webkit" : "orca-chromium-PARTIAL",
+      use: isMac && !macChrome ? { ...devices["Desktop Safari"] } : { ...devices["Desktop Chrome"] },
     },
   ],
 });
