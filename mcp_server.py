@@ -32,6 +32,7 @@ import checker
 import monitor
 import pilot
 import store
+import timeutil
 
 MAX_INGEST_BYTES = 5 * 1024 * 1024
 VIOLATION_LIMIT = 100
@@ -264,7 +265,7 @@ class DataWatchMCP:
                 "Pick an expiry of 1, 7, 30, or 90 days.")
         token = secrets.token_urlsafe(32)
         expires_at = (
-            datetime.datetime.now(datetime.timezone.utc)
+            timeutil.utc_now()
             + datetime.timedelta(days=days)).isoformat()
         store.create_share_link(
             self.db_path, run["id"], token, expires_at)

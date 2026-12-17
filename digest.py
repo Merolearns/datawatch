@@ -46,6 +46,7 @@ import datetime
 
 import health
 import store
+import timeutil
 
 WINDOW_DAYS = 7
 
@@ -66,7 +67,7 @@ def _sum_reasons(datasets, key):
 
 
 def weekly_digest(db_path, user_id, now=None):
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or timeutil.utc_now()
     since = now - datetime.timedelta(days=WINDOW_DAYS)
     rows = store.digest_rows(db_path, user_id, since.isoformat())
     upcoming_expiries = store.upcoming_ack_expiries(

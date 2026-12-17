@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 import dbconn
+import timeutil
 
 context = contextvars.ContextVar("measurement", default={})
 STAGES = ("recruited", "activated", "repeat", "forwarded", "priced", "paid", "churned")
@@ -112,7 +113,7 @@ SCHEMA = {
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return timeutil.utc_now_iso()
 
 
 def connect(path):
@@ -588,7 +589,7 @@ def export(conn, user_id, limit=10_000, offset=0, since=None,
 
 
 def retention_cutoff(timestamp=None):
-    dt = datetime.fromisoformat(timestamp) if timestamp else datetime.now(timezone.utc)
+    dt = datetime.fromisoformat(timestamp) if timestamp else timeutil.utc_now()
     month = dt.year * 12 + dt.month - 1 - 13
     year, month = divmod(month, 12)
     cutoff = dt.replace(
@@ -607,7 +608,7 @@ def prune(conn, timestamp=None):
 
 
 def week_start(value=None):
-    d = date.fromisoformat(value) if value else datetime.now(timezone.utc).date()
+    d = date.fromisoformat(value) if value else timeutil.utc_now().date()
     return d - timedelta(days=d.weekday())
 
 
@@ -1054,7 +1055,7 @@ def report(conn, week=None, save_snapshot=False):
                 deliveries[e["dataset_id"]].add(e["day"])
         maximum = max(map(len, deliveries.values()), default=0)
         repeats = sum(len(ds) >= 3 for ds in deliveries.values())
-        if p["user_id"] is not None and end > datetime.now(timezone.utc).date():
+        if p["user_id"] is not None and end > timeutil.utc_now().date():
             counters = conn.execute(
                 "SELECT measurement_delivery_count, measurement_repeat_3 FROM datasets WHERE user_id=?",
                 (p["user_id"],),

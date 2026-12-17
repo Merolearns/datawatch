@@ -14,6 +14,7 @@ dependency, no AI provider key: in-house on purpose.
 import datetime
 import json
 import sqlite3
+import timeutil
 
 MAX_PENDING_TOTAL = 500
 MAX_PENDING_PER_DATASET = 50
@@ -25,11 +26,11 @@ MAX_PAYLOAD_BYTES = 256 * 1024
 
 
 def _now():
-    return datetime.datetime.now(datetime.timezone.utc)
+    return timeutil.utc_now()
 
 
 def _iso(moment):
-    return moment.isoformat()
+    return timeutil.iso(moment)
 
 
 def _connect(db_path):

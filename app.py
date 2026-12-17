@@ -47,6 +47,7 @@ import recurring
 import store
 import suggestions
 import trust
+import timeutil
 
 
 def _col(name, col_type, required=False, unique=False, min=None, max=None,
@@ -1798,8 +1799,7 @@ def _measurement_hooks(app):
                         tzinfo=datetime.timezone.utc)
             except (TypeError, ValueError):
                 return None
-            delta = (datetime.datetime.now(
-                datetime.timezone.utc) - parsed)
+            delta = (timeutil.utc_now() - parsed)
             return delta.total_seconds() / 3600
 
         last_local = backup_status.get("last_local_at")
@@ -2024,8 +2024,7 @@ def _measurement_hooks(app):
                 override_until)
             far_expiry = expiry_date is not None and (
                 expiry_date.date()
-                - datetime.datetime.now(
-                    datetime.timezone.utc).date()).days \
+                - timeutil.utc_now().date()).days \
                 > store.PREVIOUS_OVERRIDE_ESCALATION_DAYS
             if override_on and (not override_until
                                 or far_expiry):
@@ -2410,8 +2409,7 @@ def _measurement_hooks(app):
                               "accounts",
                 }.get(scope, "")
                 retry_at = (
-                    datetime.datetime.now(
-                        datetime.timezone.utc)
+                    timeutil.utc_now()
                     + datetime.timedelta(seconds=30)
                 ).strftime("%H:%M:%S UTC")
                 response = Response(
@@ -2811,7 +2809,7 @@ def create_app(db_path=None):
         # Server-rendered so the print margin date works without
         # JavaScript. It changes once a day, so identical requests
         # on the same day still return identical bodies.
-        today = datetime.datetime.now(datetime.timezone.utc)
+        today = timeutil.utc_now()
         return {
             "static_url": static_url,
             "describe_cross_rule": engine.describe_cross_rule,

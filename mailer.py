@@ -58,6 +58,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import timeutil
 import logging
 import os
 import queue
@@ -590,7 +591,7 @@ def circuit_state():
         return {
             "open": True,
             "resume": (
-                datetime.datetime.now(datetime.timezone.utc)
+                timeutil.utc_now()
                 + datetime.timedelta(
                     seconds=remaining)).isoformat(),
             "failures": failures,
@@ -601,7 +602,7 @@ def circuit_state():
         "open": False, "resume": None,
         "failures": failures, "probe": probe,
         "probe_resume": (
-            (datetime.datetime.now(datetime.timezone.utc)
+            (timeutil.utc_now()
              + datetime.timedelta(
                  seconds=probe_remaining)).isoformat()
             if probe else None),
@@ -674,8 +675,7 @@ def reset_circuit(actor_user_id=None):
                               state["failures"],
                           "resume_before": state["resume"]},
                          sort_keys=True),
-                     datetime.datetime.now(
-                         datetime.timezone.utc).isoformat()))
+                     timeutil.utc_now().isoformat()))
                 conn.commit()
                 persisted = True
             finally:
@@ -709,7 +709,7 @@ def _guard_blocked(kind="mail"):
     if _circuit_blocked():
         return "circuit_open"
     with _guard_lock:
-        today = datetime.datetime.now(datetime.timezone.utc).date()
+        today = timeutil.utc_now().date()
         if _guard["day"] == today:
             for pool, cap in _pools(kind):
                 if _guard["pools"].get(pool, 0) >= cap:
@@ -732,8 +732,7 @@ def _reserve_send(to, kind):
     # not claim and hand back the probe on every
     # attempt. The reserve below stays authoritative.
     with _guard_lock:
-        today_peek = datetime.datetime.now(
-            datetime.timezone.utc).date()
+        today_peek = timeutil.utc_now().date()
         if _guard["day"] == today_peek:
             if _guard["recipients"].get(
                     recipient, 0) >= RECIPIENT_DAILY_CAP:
@@ -747,7 +746,7 @@ def _reserve_send(to, kind):
     if blocked:
         return (blocked, None)
     with _guard_lock:
-        today = datetime.datetime.now(datetime.timezone.utc).date()
+        today = timeutil.utc_now().date()
         if _guard["day"] != today:
             _guard["day"] = today
             _guard["pools"] = {}
@@ -951,7 +950,7 @@ def usage():
     Reads the persisted total when the app database is known, so
     the warning stays truthful across a restart.
     """
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = timeutil.utc_now().date()
     db_path = _guard_db_path()
     if db_path:
         try:
@@ -986,7 +985,7 @@ def pool_usage():
     """
     cap = daily_cap()
     alert_cap = max(1, cap // 2) if cap else 0
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = timeutil.utc_now().date()
     counts = None
     db_path = _guard_db_path()
     if db_path:
