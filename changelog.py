@@ -15,6 +15,10 @@ ENTRIES = [
             "acknowledgement lifecycle and "
             "backfill rules moved into their own "
             "focused module, with behavior "
+            "Internal maintenance: user, "
+            "dataset settings, and ingest "
+            "replay storage moved into their "
+            "own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: api key "
             "and share link storage moved "
