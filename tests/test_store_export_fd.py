@@ -13,6 +13,7 @@ import sqlite3
 from pathlib import Path
 
 import account_export
+import export_caps
 import store
 
 MOVED_NAMES = [
@@ -88,14 +89,13 @@ def test_export_and_delete_round_trip_through_store(tmp_path):
 
 def test_caps_patch_through_leaf(tmp_path, monkeypatch):
     db, user_id, dataset_id = _account(tmp_path)
-    monkeypatch.setattr(account_export, "EXPORT_MAX_DATASETS", 0)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_DATASETS", 0)
     exported = store.export_account(db, user_id)
     assert exported["datasets"] == []
     assert exported["datasets_total"] == 1
     assert exported["datasets_truncated"] is True
-    monkeypatch.setattr(account_export, "EXPORT_MAX_DATASETS", 500)
-    monkeypatch.setattr(
-        account_export, "WEBHOOK_LOG_KEEP_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_DATASETS", 500)
+    monkeypatch.setattr(export_caps, "WEBHOOK_LOG_KEEP_PER_DATASET", 2)
     # Rows inserted directly bypass pruning, so the export limit
     # itself must read the patched leaf cap.
     with sqlite3.connect(db) as conn:

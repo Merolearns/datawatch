@@ -15,7 +15,7 @@ from decimal import Decimal
 
 import pytest
 
-import account_export
+import export_caps
 import monitor
 import store
 from app import create_app
@@ -102,13 +102,11 @@ def sql(db, statement, params=()):
 
 
 def test_export_flags_every_capped_list(db, monkeypatch):
-    monkeypatch.setattr(account_export, "EXPORT_MAX_ACKS_PER_DATASET", 2)
-    monkeypatch.setattr(
-        account_export, "EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET", 2
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_ACKS_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_SNAPSHOT_HISTORY_PER_DATASET", 2
     )
-    monkeypatch.setattr(
-        account_export, "WEBHOOK_LOG_KEEP_PER_DATASET", 2)
-    monkeypatch.setattr(account_export, "EXPORT_MAX_AUDIT_EVENTS", 2)
+    monkeypatch.setattr(export_caps, "WEBHOOK_LOG_KEEP_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_AUDIT_EVENTS", 2)
     dataset_id = make_dataset(db)
     run_file(
         db, dataset_id,

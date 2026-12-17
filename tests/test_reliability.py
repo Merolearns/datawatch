@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-import account_export
+import export_caps
 import engine
 import events
 import monitor
@@ -179,8 +179,8 @@ def test_export_caps_with_truncation_markers(db, monkeypatch):
     path, user_id, dataset = db
     for _ in range(3):
         monitor.execute_run(path, dataset, CLEAN_CSV, "clean.csv")
-    monkeypatch.setattr(account_export, "EXPORT_MAX_RUNS_PER_DATASET", 2)
-    monkeypatch.setattr(account_export, "EXPORT_MAX_MEASUREMENT_EVENTS", 1)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_RUNS_PER_DATASET", 2)
+    monkeypatch.setattr(export_caps, "EXPORT_MAX_MEASUREMENT_EVENTS", 1)
     exported = store.export_account(path, user_id)
     entry = exported["datasets"][0]
     assert entry["runs_total"] == 3
