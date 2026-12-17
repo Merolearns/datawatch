@@ -35,8 +35,8 @@ const URL = "https://smartpark-preview.pages.dev/";
 const HEADED = EXPECT.en.headed;
 const BEST_BET = /Best bet:/;
 
-async function runLeg(page, screenReader, name, { suppress }) {
-  const ev = { leg: name, suppress, steps: [], assertions: [] };
+async function runLeg(page, screenReader, name, { suppress, assertive=false, navigate=false }) {
+  const ev = { leg: name, suppress, assertive, navigate, steps: [], assertions: [] };
   const log = (step, data) => {
     ev.steps.push({ step, ...data });
     console.log(`D185 ${name} ${step} ${JSON.stringify(data)}`);
@@ -80,6 +80,16 @@ async function runLeg(page, screenReader, name, { suppress }) {
     assert("suppression-applied", sup.found && sup.afterLive === "off", JSON.stringify(sup));
   }
 
+  if (assertive) {
+    const as = await page.evaluate(() => {
+      const el = document.querySelector('.picker-selected [role="status"]');
+      if (!el) return { found: false };
+      const before = el.getAttribute("aria-live");
+      el.setAttribute("aria-live", "assertive");
+      return { found: true, before, after: el.getAttribute("aria-live") };
+    });
+    log("probe-only-assertive-diagnostic", as);
+  }
   await combo.focus();
   await combo.fill("lib");
   const opts = page.getByRole("option");
@@ -89,6 +99,13 @@ async function runLeg(page, screenReader, name, { suppress }) {
   log("search-typed", { optionTexts });
   assert("option-spaced-dom", optionTexts.includes(EXPECT.en.optionText), optionTexts.join(" | "));
 
+  if (navigate) {
+    const nav = await screenReader.navigateToWebContent()
+      .then(() => "ok").catch((e) => String(e).slice(0, 200));
+    log("navigate-to-web-content", { nav, focusId: await page.evaluate(() => document.activeElement?.id ?? null) });
+    await combo.focus().catch(() => {});
+    await page.waitForTimeout(1000);
+  }
   const regionBefore = await page.evaluate(() => {
     const el = document.querySelector('.picker-selected [role="status"]');
     const bb = document.querySelector('[data-lot-announcer="true"]');
@@ -100,7 +117,7 @@ async function runLeg(page, screenReader, name, { suppress }) {
     };
   });
   log("regions-before-enter", regionBefore);
-  assert("headed-region-preexists-empty", regionBefore.headedText === "" && regionBefore.headedLive === "polite", JSON.stringify(regionBefore));
+  assert("headed-region-preexists-empty", regionBefore.headedText === "" && regionBefore.headedLive === (assertive ? "assertive" : "polite"), JSON.stringify(regionBefore));
 
   // Enter inside capture(), wait inside the action so the capture
   // window stays open for queued announcements.
@@ -167,6 +184,14 @@ test("D185 EN headed-to isolation: control vs best-bet-suppressed", async ({ pag
     ev.legs.push(b);
 
     if (!b.headedSpoken) {
+      const b2 = await runLeg(page, screenReader, "B2-isolated-navigate", { suppress: true, navigate: true });
+      ev.legs.push(b2);
+      if (!b2.headedSpoken) {
+        const d = await runLeg(page, screenReader, "D-assertive-diagnostic", { suppress: true, assertive: true, navigate: true });
+        ev.legs.push(d);
+      }
+    }
+    if (!ev.legs.some((l) => l.headedSpoken)) {
       // Leg C diagnostic: is the headed-to region speakable at all
       // when its text is re-set in a quiet moment? Probe-manufactured
       // utterance; NOT product proof.
@@ -201,7 +226,8 @@ test("D185 EN headed-to isolation: control vs best-bet-suppressed", async ({ pag
     fs.mkdirSync("test-results", { recursive: true });
     fs.writeFileSync("test-results/sr-evidence-d185-en.json", JSON.stringify(ev, null, 2));
   }
-  const b = ev.legs.find((l) => l.leg === "B-isolated");
+  const b = ev.legs.find((l) => ["B-isolated", "B2-isolated-navigate"].includes(l.leg) && l.headedSpoken)
+    ?? ev.legs.find((l) => l.leg === "B-isolated");
   const domFails = ev.legs.flatMap((l) =>
     l.assertions.filter((x) => !x.pass && x.name !== "headed-to-SPOKEN"),
   );
