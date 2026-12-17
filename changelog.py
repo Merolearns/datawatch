@@ -15,6 +15,10 @@ ENTRIES = [
             "support thread list and reply "
             "moved into their own focused "
             "module, with behavior "
+            "Internal maintenance: support "
+            "draft display and listing "
+            "helpers moved into their own "
+            "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: plain word "
             "cross-rule descriptions moved "
