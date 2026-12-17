@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: cross-rule "
+            "validation and descriptions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: support "
             "inbox helpers moved into their own "
             "focused module, with behavior "
