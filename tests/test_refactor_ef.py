@@ -50,6 +50,7 @@ APP_MODULES = [
     "dataset_crud.py",
     "run_execution.py",
     "recurring_helpers.py", "share_links.py",
+    "contract_validation.py",
 ]
 
 
