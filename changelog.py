@@ -16,6 +16,10 @@ ENTRIES = [
             "and claim rules moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: run "
+            "summaries and retention pruning "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: database "
             "initialization and migrations moved "
             "into their own focused module, with "
