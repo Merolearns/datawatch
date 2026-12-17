@@ -15,6 +15,10 @@ ENTRIES = [
             "circuit breaker moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: grouped "
+            "cross-rule evaluation moved "
+            "into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the admin "
             "support thread list and reply "
             "moved into their own focused "
