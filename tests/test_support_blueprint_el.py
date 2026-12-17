@@ -74,7 +74,11 @@ def test_support_views_come_from_new_module(tmp_path):
     app = create_app(str(tmp_path / "el.db"))
     for _, _, endpoint in SUPPORT_ROUTES:
         view = app.view_functions[endpoint]
-        assert view.__module__ == "support_routes", endpoint
+        # Track FG: admin inbox views live in support_inbox.
+        expected = ("support_inbox"
+                    if endpoint.startswith("pilot.admin_")
+                    else "support_routes")
+        assert view.__module__ == expected, endpoint
     assert pilot._connect is support_routes._connect
     assert pilot.redact_secrets is support_routes.redact_secrets
     assert pilot.purge_expired_drafts is (
