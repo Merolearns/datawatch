@@ -253,9 +253,9 @@ def test_lockout_wording_names_interrupted_checks():
     # Operator review (track CC): a lockout reached by
     # interrupted checks must not read as unexplained
     # password failures.
-    import app as app_module
+    import admin_ops
 
-    source = Path(app_module.__file__).read_text(
+    source = Path(admin_ops.__file__).read_text(
         encoding="utf-8")
     assert "failed or interrupted password" in source
     assert "counts as" in source
