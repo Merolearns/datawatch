@@ -11,11 +11,14 @@ Registration uses app.add_url_rule directly instead of
 register_blueprint because stock Flask prefixes blueprint endpoints
 with the blueprint name and these routes predate the extraction:
 their pilot.* endpoint names are part of the app route map
-identity, pinned by tests/test_support_blueprint_el.py. The
-Blueprint object still names the group; if endpoint renaming ever
-becomes acceptable, switch to register_blueprint and update the
-pins in the same change. pilot.py re-exports the moved names so
-existing callers are unchanged.
+identity, pinned by tests/test_support_blueprint_el.py. There is
+deliberately no Blueprint object here: the register() table is the
+sole route definition, so nothing can drift or double-register.
+pilot.py re-exports the moved names so existing callers are
+unchanged. Registration order note: the support rules now register
+after the remaining pilot rules instead of interleaved; no support
+pattern overlaps a remaining pilot pattern (distinct literals and
+int converters), so matching precedence is unchanged.
 """
 
 import datetime
@@ -27,7 +30,6 @@ import re
 import secrets
 
 from flask import (
-    Blueprint,
     abort,
     current_app,
     redirect,
@@ -40,9 +42,6 @@ from flask import (
 import dbconn
 import store
 import timeutil
-
-bp = Blueprint("support_routes", __name__)
-
 
 MAX_SUPPORT_PER_HOUR = 5
 MAX_SUBJECT = 120
