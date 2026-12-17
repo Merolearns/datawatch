@@ -35,6 +35,13 @@ _encrypt_signing_secret = _signing_module._encrypt_signing_secret
 _decrypt_signing_secret = _signing_module._decrypt_signing_secret
 signing_secret_fingerprint = _signing_module.signing_secret_fingerprint
 SigningStateChanged = _signing_module.SigningStateChanged
+SIGNING_OVERLAP_CHOICES = _signing_module.SIGNING_OVERLAP_CHOICES
+SIGNING_PURGE_BATCH = _signing_module.SIGNING_PURGE_BATCH
+SIGNING_PURGE_INTERRUPTED_SECONDS = (
+    _signing_module.SIGNING_PURGE_INTERRUPTED_SECONDS
+)
+SIGNING_PURGE_MAX_RETRIES = _signing_module.SIGNING_PURGE_MAX_RETRIES
+SIGNING_PURGE_STUCK_SECONDS = _signing_module.SIGNING_PURGE_STUCK_SECONDS
 _signing_moment = _signing_module._signing_moment
 _ensure_signing_columns = _signing_module._ensure_signing_columns
 _purge_expired_overlap = _signing_module._purge_expired_overlap
