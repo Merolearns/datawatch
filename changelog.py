@@ -24,6 +24,11 @@ ENTRIES = [
             "Internal maintenance: reorganized "
             "some admin pages. No change to your "
             "file checks, and no action needed.",
+            "Reliability: warning "
+            "acknowledgements moved out of the "
+            "largest module into their own "
+            "focused module, with behavior "
+            "unchanged.",
         ],
     },
     {
