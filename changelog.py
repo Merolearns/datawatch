@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: guard "
+            "disclosure and truncation wording "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "hourly caps and backfill "
             "bookkeeping moved into their own "

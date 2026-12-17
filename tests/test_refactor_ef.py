@@ -59,6 +59,7 @@ APP_MODULES = [
     "row_validation.py",
     "signing_crypto.py",
     "events_report.py",
+    "guard_metadata.py",
 ]
 
 
