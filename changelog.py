@@ -32,6 +32,8 @@ ENTRIES = [
             "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "delivery moved into its own "
+            "Internal maintenance: dataset and "
+            "run storage moved into its own "
             "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: support "

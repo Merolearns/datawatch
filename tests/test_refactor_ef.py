@@ -47,6 +47,7 @@ APP_MODULES = [
     "schedules_alerts.py",
     "webhook_delivery.py",
     "dataset_detail_routes.py",
+    "dataset_crud.py",
 ]
 
 
