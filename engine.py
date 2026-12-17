@@ -12,7 +12,10 @@ from functools import wraps
 import redos
 
 # Track ER engine split: delivery parsers live in parsers.py;
-# re-exported here so every existing caller is unchanged.
+# re-exported here so every existing caller is unchanged. Parser
+# caps have one source of truth in parsers; engine body reads them
+# through the parsers module so both halves always agree.
+import parsers
 from parsers import (  # noqa: F401
     DELIMITERS,
     JSON_CONTENT_TYPES,
@@ -1170,11 +1173,11 @@ def _validate_cross_rules(contract, columns):
                 if (
                     isinstance(value, bool)
                     or not isinstance(value, int)
-                    or not 0 <= value <= MAX_ROWS
+                    or not 0 <= value <= parsers.MAX_ROWS
                 ):
                     raise ValueError(
                         f"Row count rule {key} must be a whole "
-                        f"number from 0 to {MAX_ROWS:,}."
+                        f"number from 0 to {parsers.MAX_ROWS:,}."
                     )
             if rule.get("min_rows") is None and rule.get("max_rows") is None:
                 raise ValueError(
@@ -1235,11 +1238,11 @@ def _validate_cross_rules(contract, columns):
                 if (
                     isinstance(value, bool)
                     or not isinstance(value, int)
-                    or not 0 <= value <= MAX_ROWS
+                    or not 0 <= value <= parsers.MAX_ROWS
                 ):
                     raise ValueError(
                         f"Group count rule {key} must be a whole "
-                        f"number from 0 to {MAX_ROWS:,}."
+                        f"number from 0 to {parsers.MAX_ROWS:,}."
                     )
             if rule.get("min_rows") is None and rule.get("max_rows") is None:
                 raise ValueError(
@@ -1530,22 +1533,22 @@ def run_diff(current, previous):
 def validate_rows(rows, contract, present=None):
     if present is None:
         present = sum(col["name"] in rows[0] for col in contract.get("columns", [])) if rows else 0
-    if len(rows) > MAX_ROWS or len(rows) * present > MAX_CELLS:
-        raise ValueError(f"Data exceeds the {MAX_ROWS:,} row or {MAX_CELLS:,} checked cell limit.")
+    if len(rows) > parsers.MAX_ROWS or len(rows) * present > parsers.MAX_CELLS:
+        raise ValueError(f"Data exceeds the {parsers.MAX_ROWS:,} row or {parsers.MAX_CELLS:,} checked cell limit.")
     cells = chars = 0
     for row in rows:
-        if len(row) > MAX_HEADER + 1:
-            raise ValueError(f"Data can have up to {MAX_HEADER} columns.")
+        if len(row) > parsers.MAX_HEADER + 1:
+            raise ValueError(f"Data can have up to {parsers.MAX_HEADER} columns.")
         cells += len(row)
         for key, value in row.items():
             values = value if key is None and isinstance(value, list) else (value,)
             if key is None:
                 cells += len(values) - 1
             for item in values:
-                if not isinstance(item, str) or len(item) > MAX_CELL:
-                    raise ValueError(f"A data cell must be text up to {MAX_CELL:,} characters.")
+                if not isinstance(item, str) or len(item) > parsers.MAX_CELL:
+                    raise ValueError(f"A data cell must be text up to {parsers.MAX_CELL:,} characters.")
                 chars += len(item)
-        if cells > MAX_CELLS or chars > MAX_TEXT:
+        if cells > parsers.MAX_CELLS or chars > parsers.MAX_TEXT:
             raise ValueError("Data exceeds the cell count or cell text limit.")
 
 
