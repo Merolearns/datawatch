@@ -415,6 +415,7 @@ def freeze_health_now(monkeypatch):
         timezone=datetime.timezone,
     )
     monkeypatch.setattr(health, "datetime", shim)
+    monkeypatch.setattr(health.timeutil, "utc_now", lambda: NOW)
 
 
 @pytest.fixture
