@@ -42,3 +42,9 @@ def connect(db_path, rows=True, synchronous="NORMAL"):
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA synchronous = " + synchronous)
     return conn
+
+
+def add_column_if_missing(conn, table, column, ddl):
+    cols = [row["name"] for row in conn.execute(f"PRAGMA table_info({table})")]
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")

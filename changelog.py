@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Reliability: webhook signing secrets "
+            "and the audit writer moved out of the "
+            "largest module into their own focused "
+            "modules, with behavior unchanged.",
             "Reliability: every part of the app "
             "now reads the current time and "
             "formats stored timestamps through "
