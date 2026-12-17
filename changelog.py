@@ -14,6 +14,11 @@ ENTRIES = [
             "Internal maintenance: acknowledgement "
             "lifecycle alerts moved into their own "
             "focused module, with behavior unchanged.",
+            "Internal maintenance: which "
+            "warning acknowledgements are in "
+            "force moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: contract "
             "inference and stricter-check "
             "suggestions moved into their own "
