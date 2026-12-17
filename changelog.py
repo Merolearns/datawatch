@@ -8,6 +8,16 @@ keeps the list dated and in descending order.
 
 ENTRIES = [
     {
+        "date": "2026-12-17",
+        "title": "Tidier under the hood",
+        "items": [
+            "Internal maintenance: dataset "
+            "detail and action pages moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
+        ],
+    },
+    {
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
