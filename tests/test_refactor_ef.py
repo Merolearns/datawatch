@@ -34,7 +34,7 @@ APP_MODULES = [
     "datasets.py", "ack_core.py",
     "contracts.py", "ack_allocation.py",
     "webhook_email_tags.py", "keys_share.py",
-    "ack_matcher.py",
+    "ack_matcher.py", "users_settings.py",
 ]
 
 

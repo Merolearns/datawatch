@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: user, "
+            "dataset settings, and ingest "
+            "replay storage moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: api key "
             "and share link storage moved "
             "into their own focused module, "
