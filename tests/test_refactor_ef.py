@@ -27,6 +27,7 @@ APP_MODULES = [
     "admin_ops_actions.py",
     "admin_ops_note.py",
     "support_routes.py", "support_drafts.py",
+    "support_draft_display.py",
     "support_notes.py", "parsers.py", "json_parsers.py",
     "parser_caps.py", "cross_rules.py",
     "cross_core.py",
