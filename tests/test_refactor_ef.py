@@ -35,7 +35,7 @@ APP_MODULES = [
     "contracts.py", "ack_allocation.py",
     "webhook_email_tags.py", "keys_share.py",
     "ack_matcher.py", "ack_lifecycle.py",
-    "users_settings.py",
+    "users_settings.py", "ack_create.py",
 ]
 
 
