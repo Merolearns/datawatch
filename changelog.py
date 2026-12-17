@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "One clock for the whole system",
         "items": [
             "Internal maintenance: warning "
+            "acknowledgement allocation and "
+            "refill rules moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: warning "
             "acknowledgement limits and helper "
             "rules moved into their own focused "
             "module, with behavior unchanged.",

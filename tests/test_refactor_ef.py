@@ -32,7 +32,7 @@ APP_MODULES = [
     "auth_routes.py", "dashboard_routes.py",
     "account_export.py", "support_inbox.py",
     "datasets.py", "ack_core.py",
-    "contracts.py",
+    "contracts.py", "ack_allocation.py",
 ]
 
 
