@@ -17,6 +17,9 @@ ENTRIES = [
             "alert rules, and alerts moved "
             "into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: create-token "
+            "machinery moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: support "
             "inbox helpers moved into their own "
             "focused module, with behavior "
