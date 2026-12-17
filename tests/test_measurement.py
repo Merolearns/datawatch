@@ -470,7 +470,7 @@ def test_repeat_distinct_days_once_and_retention(db, monkeypatch):
     uid, did = dataset(db)
     for day in (1, 1, 2, 3, 3, 4):
         monkeypatch.setattr(
-            datasets, "_utc_now", lambda day=day: f"2026-12-{day:02d}T12:00:00+00:00"
+            dataset_crud, "_utc_now", lambda day=day: f"2026-12-{day:02d}T12:00:00+00:00"
         )
         store.save_run(db, did, "private_filename", result())
     assert [
@@ -486,7 +486,7 @@ def test_repeat_distinct_days_once_and_retention(db, monkeypatch):
         events.prune(conn, "2028-02-01T00:00:00+00:00")
     for day in (1, 2, 3):
         monkeypatch.setattr(
-            datasets, "_utc_now", lambda day=day: f"2028-01-{day:02d}T12:00:00+00:00"
+            dataset_crud, "_utc_now", lambda day=day: f"2028-01-{day:02d}T12:00:00+00:00"
         )
         store.save_run(db, did, "private_filename", result())
     assert not saved(db, "contract_repeat_3")
@@ -965,7 +965,7 @@ def test_delivery_index_survives_raw_and_product_retention(db, monkeypatch):
     uid, did = dataset(db)
     for day in (1, 2):
         monkeypatch.setattr(
-            datasets, "_utc_now", lambda day=day: f"2026-01-{day:02d}T12:00:00+00:00"
+            dataset_crud, "_utc_now", lambda day=day: f"2026-01-{day:02d}T12:00:00+00:00"
         )
         store.save_run(db, did, "private", result())
     store.set_retention(db, did, uid, max_runs=1)
@@ -1192,7 +1192,7 @@ def test_scheduled_rechecks_are_not_deliveries(db, monkeypatch):
     ]
     for day, source in plan:
         monkeypatch.setattr(
-            datasets, "_utc_now", lambda day=day: f"2026-12-{day:02d}T12:00:00+00:00"
+            dataset_crud, "_utc_now", lambda day=day: f"2026-12-{day:02d}T12:00:00+00:00"
         )
         store.save_run(db, did, "private_filename", result(), source=source)
     assert [
