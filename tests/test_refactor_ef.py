@@ -33,7 +33,7 @@ APP_MODULES = [
     "account_export.py", "support_inbox.py",
     "datasets.py", "ack_core.py",
     "contracts.py", "ack_allocation.py",
-    "webhook_email_tags.py",
+    "webhook_email_tags.py", "keys_share.py",
 ]
 
 
