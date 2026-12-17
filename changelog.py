@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: acknowledgement "
+            "lifecycle alerts moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: contract "
             "inference and stricter-check "
             "suggestions moved into their own "
