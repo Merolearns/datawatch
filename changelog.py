@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: cross-field "
+            "rule constants and core helpers "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: warning "
             "acknowledgement alerts, guard "
             "notice, and materiality moved into "
