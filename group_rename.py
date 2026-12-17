@@ -18,12 +18,11 @@ _audit = _audit_module._audit
 _owned_dataset = _acks_module._owned_dataset
 
 
-def _connect(db_path):
-    return dbconn.connect(db_path)
+_connect = dbconn.connect
 
 
-def _utc_now() -> str:
-    return timeutil.utc_now_iso()
+# Track EP: canonical helper, aliased so callers are unchanged.
+_utc_now = timeutil.utc_now_iso
 
 
 # --- Expected group lists: populate and rename review -------------------

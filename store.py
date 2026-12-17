@@ -18,8 +18,8 @@ import signing as _signing_module
 import timeutil
 
 
-def _utc_now() -> str:
-    return timeutil.utc_now_iso()
+# Track EP: canonical helper, aliased so callers are unchanged.
+_utc_now = timeutil.utc_now_iso
 
 
 # Track EI store split: audit writer and webhook signing live in leaf
@@ -265,8 +265,7 @@ class QuotaExceeded(ValueError):
     untouched; the message tells the user how to get back under quota."""
 
 
-def _connect(db_path):
-    return dbconn.connect(db_path)
+_connect = dbconn.connect
 
 
 def init_db(db_path) -> None:

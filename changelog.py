@@ -40,6 +40,10 @@ ENTRIES = [
             "Internal maintenance: reorganized "
             "the support pages. No change to your "
             "file checks, and no action needed.",
+            "Internal maintenance: cleaned up "
+            "duplicated database and clock "
+            "helpers. No change to your file "
+            "checks, and no action needed.",
             "Reliability: expected group lists "
             "and rename review moved out of the "
             "largest module into their own "
