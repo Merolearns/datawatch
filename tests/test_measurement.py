@@ -10,6 +10,7 @@ import pytest
 
 import checker
 import events
+import dataset_crud
 import datasets
 import store
 from app import create_app
@@ -971,7 +972,7 @@ def test_delivery_index_survives_raw_and_product_retention(db, monkeypatch):
     store.prune_runs(db, did)
     with events.connect(db) as conn:
         events.prune(conn, "2028-01-01T00:00:00+00:00")
-    monkeypatch.setattr(datasets, "_utc_now", lambda: "2028-01-01T12:00:00+00:00")
+    monkeypatch.setattr(dataset_crud, "_utc_now", lambda: "2028-01-01T12:00:00+00:00")
     store.save_run(db, did, "private", result())
     assert saved(db, "contract_run")[-1]["properties"]["delivery_index_bucket"] == "3"
     assert (
