@@ -13,7 +13,7 @@ import pytest
 
 import mailer
 import monitor
-import webhook_guards
+import webhook_hourly
 import netguard
 import recurring
 import store
@@ -129,7 +129,7 @@ def _webhook_dataset(db):
 def test_webhook_dataset_hourly_cap_stops_dispatch(
         client, db, monkeypatch):
     dataset = _webhook_dataset(db)
-    monkeypatch.setattr(webhook_guards, "WEBHOOK_DATASET_HOURLY_CAP", 2)
+    monkeypatch.setattr(webhook_hourly, "WEBHOOK_DATASET_HOURLY_CAP", 2)
     posts = []
     monkeypatch.setattr(
         netguard, "post_https_json",
@@ -310,7 +310,7 @@ def test_webhook_host_cap_across_datasets(client, db, monkeypatch):
         db, second_id,
         {"webhook_url": "https://hooks.example.com/other"})
     second = store.get_dataset(db, second_id)
-    monkeypatch.setattr(webhook_guards, "WEBHOOK_HOST_HOURLY_CAP", 2)
+    monkeypatch.setattr(webhook_hourly, "WEBHOOK_HOST_HOURLY_CAP", 2)
     monkeypatch.setattr(
         netguard, "post_https_json", lambda *a, **k: 200)
     alert = {"id": 1, "rule": "r", "message": "m"}

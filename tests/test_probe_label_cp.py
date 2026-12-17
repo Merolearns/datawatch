@@ -15,7 +15,7 @@ import pytest
 
 import mailer
 import monitor
-import webhook_guards
+import webhook_hourly
 import netguard
 import store
 from app import create_app
@@ -148,15 +148,15 @@ def test_backfill_note_on_ops_page(client, db, monkeypatch):
     monkeypatch.setattr(
         netguard, "post_https_json",
         lambda *a, **k: posts.append(1) or 200)
-    real_conn = webhook_guards._hourly_guard_conn
+    real_conn = webhook_hourly._hourly_guard_conn
 
     def down(db_path):
         raise sqlite3.OperationalError("down")
 
-    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", down)
+    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", down)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
-    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", real_conn)
+    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", real_conn)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
     note = monitor.last_webhook_backfill(db)
@@ -347,12 +347,12 @@ def test_backfill_expired_excluded_noted(
     monkeypatch.setattr(
         netguard, "post_https_json",
         lambda *a, **k: posts.append(1) or 200)
-    real_conn = webhook_guards._hourly_guard_conn
+    real_conn = webhook_hourly._hourly_guard_conn
 
     def down(db_path):
         raise sqlite3.OperationalError("down")
 
-    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", down)
+    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", down)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
     # Age the pending admission past the hour and add a
@@ -362,7 +362,7 @@ def test_backfill_expired_excluded_noted(
                   time.time() - 7200)
     pending.append((dataset["id"], "hooks.example.com",
                     time.time()))
-    monkeypatch.setattr(webhook_guards, "_hourly_guard_conn", real_conn)
+    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", real_conn)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
     note = monitor.last_webhook_backfill(db)
