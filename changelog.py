@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance only. No "
             "change to your file checks, and "
             "no action needed.",
+            "Internal maintenance only. No "
+            "change to your file checks, and "
+            "no action needed.",
             "Reliability: webhook signing secrets "
             "and the audit writer moved out of the "
             "largest module into their own focused "
