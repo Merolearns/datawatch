@@ -188,7 +188,7 @@ def test_lockout_message_and_reset_link_surfaces():
     assert 'id="error-summary"' in auth
     assert 'href="/password-reset"' in auth
     assert "Forgot your password?" in auth
-    app_py = open("app.py").read()
+    app_py = open("auth_routes.py").read()
     assert "Too many failed login attempts. Try again in 15 minutes." \
         in app_py
 
