@@ -12,6 +12,10 @@ ENTRIES = [
         "title": "One clock for the whole system",
         "items": [
             "Internal maintenance: dataset "
+            "builder and detail pages moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: dataset "
             "acknowledgement pages moved into "
             "their own focused module, with "
             "behavior unchanged.",

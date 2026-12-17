@@ -26,7 +26,7 @@ APP_MODULES = [
     "support_routes.py", "support_drafts.py",
     "support_notes.py", "parsers.py", "cross_rules.py",
     "webhook_guards.py", "primitives.py", "alerts.py",
-    "ack_routes.py",
+    "ack_routes.py", "builder_routes.py",
 ]
 
 
