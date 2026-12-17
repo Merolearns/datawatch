@@ -11,7 +11,7 @@ import threading
 from collections import Counter
 from functools import wraps
 
-import parsers
+import parser_caps
 from cross_rules import _summary_groups
 
 
@@ -110,20 +110,20 @@ def run_diff(current, previous):
 def validate_rows(rows, contract, present=None):
     if present is None:
         present = sum(col["name"] in rows[0] for col in contract.get("columns", [])) if rows else 0
-    if len(rows) > parsers.MAX_ROWS or len(rows) * present > parsers.MAX_CELLS:
-        raise ValueError(f"Data exceeds the {parsers.MAX_ROWS:,} row or {parsers.MAX_CELLS:,} checked cell limit.")
+    if len(rows) > parser_caps.MAX_ROWS or len(rows) * present > parser_caps.MAX_CELLS:
+        raise ValueError(f"Data exceeds the {parser_caps.MAX_ROWS:,} row or {parser_caps.MAX_CELLS:,} checked cell limit.")
     cells = chars = 0
     for row in rows:
-        if len(row) > parsers.MAX_HEADER + 1:
-            raise ValueError(f"Data can have up to {parsers.MAX_HEADER} columns.")
+        if len(row) > parser_caps.MAX_HEADER + 1:
+            raise ValueError(f"Data can have up to {parser_caps.MAX_HEADER} columns.")
         cells += len(row)
         for key, value in row.items():
             values = value if key is None and isinstance(value, list) else (value,)
             if key is None:
                 cells += len(values) - 1
             for item in values:
-                if not isinstance(item, str) or len(item) > parsers.MAX_CELL:
-                    raise ValueError(f"A data cell must be text up to {parsers.MAX_CELL:,} characters.")
+                if not isinstance(item, str) or len(item) > parser_caps.MAX_CELL:
+                    raise ValueError(f"A data cell must be text up to {parser_caps.MAX_CELL:,} characters.")
                 chars += len(item)
-        if cells > parsers.MAX_CELLS or chars > parsers.MAX_TEXT:
+        if cells > parser_caps.MAX_CELLS or chars > parser_caps.MAX_TEXT:
             raise ValueError("Data exceeds the cell count or cell text limit.")

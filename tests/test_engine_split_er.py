@@ -1,6 +1,7 @@
 """Track ER: delivery parsers extracted from engine into parsers.py."""
 
 import engine
+import parser_caps
 import parsers
 
 NAMES = [
@@ -53,10 +54,10 @@ def test_parser_round_trip_through_engine():
 
 def test_parser_cap_single_source_of_truth(monkeypatch):
     # Adversarial review: caps validate_rows enforces must move with
-    # the parser caps, one knob in parsers for both halves.
+    # the parser caps, one knob in parser_caps for both halves.
     import pytest
 
-    monkeypatch.setattr(parsers, "MAX_ROWS", 1)
+    monkeypatch.setattr(parser_caps, "MAX_ROWS", 1)
     with pytest.raises(ValueError, match="row or"):
         engine.validate_rows(
             [{"a": "1"}, {"a": "2"}],

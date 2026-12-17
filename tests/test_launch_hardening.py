@@ -9,7 +9,7 @@ import pytest
 import auth
 import checker
 import engine
-import parsers
+import parser_caps
 import monitor
 import profile
 import recurring
@@ -57,37 +57,37 @@ def make_key(client):
 
 
 def test_parser_caps_are_explicit(monkeypatch):
-    monkeypatch.setattr(parsers, "MAX_ROWS", 2)
+    monkeypatch.setattr(parser_caps, "MAX_ROWS", 2)
     with pytest.raises(ValueError, match="data rows"):
         engine.parse_csv_text("a\n1\n2\n3\n")
 
-    monkeypatch.setattr(parsers, "MAX_ROWS", 20)
-    monkeypatch.setattr(parsers, "MAX_SCANNED_ROWS", 3)
+    monkeypatch.setattr(parser_caps, "MAX_ROWS", 20)
+    monkeypatch.setattr(parser_caps, "MAX_SCANNED_ROWS", 3)
     with pytest.raises(ValueError, match="scanned rows"):
         engine.parse_csv_text("a\n\n\n1\n")
 
-    monkeypatch.setattr(parsers, "MAX_SCANNED_ROWS", 25)
-    monkeypatch.setattr(parsers, "MAX_HEADER", 2)
+    monkeypatch.setattr(parser_caps, "MAX_SCANNED_ROWS", 25)
+    monkeypatch.setattr(parser_caps, "MAX_HEADER", 2)
     with pytest.raises(ValueError, match="header columns"):
         engine.parse_csv_text("a,b,c\n1,2,3\n")
 
-    monkeypatch.setattr(parsers, "MAX_HEADER", 200)
-    monkeypatch.setattr(parsers, "MAX_RAW_WIDTH", 3)
+    monkeypatch.setattr(parser_caps, "MAX_HEADER", 200)
+    monkeypatch.setattr(parser_caps, "MAX_RAW_WIDTH", 3)
     with pytest.raises(ValueError, match="raw CSV row"):
         engine.parse_csv_text("a\n1,2,3,4\n")
 
-    monkeypatch.setattr(parsers, "MAX_RAW_WIDTH", 1000)
-    monkeypatch.setattr(parsers, "MAX_CELL", 3)
+    monkeypatch.setattr(parser_caps, "MAX_RAW_WIDTH", 1000)
+    monkeypatch.setattr(parser_caps, "MAX_CELL", 3)
     with pytest.raises(ValueError, match="CSV cell"):
         engine.parse_csv_text("a\n1234\n")
 
-    monkeypatch.setattr(parsers, "MAX_CELL", 50)
-    monkeypatch.setattr(parsers, "MAX_TEXT", 5)
+    monkeypatch.setattr(parser_caps, "MAX_CELL", 50)
+    monkeypatch.setattr(parser_caps, "MAX_TEXT", 5)
     with pytest.raises(ValueError, match="text characters|cell text"):
         engine.parse_csv_text("a\n12345\n")
 
-    monkeypatch.setattr(parsers, "MAX_TEXT", 5000)
-    monkeypatch.setattr(parsers, "MAX_CELLS", 3)
+    monkeypatch.setattr(parser_caps, "MAX_TEXT", 5000)
+    monkeypatch.setattr(parser_caps, "MAX_CELLS", 3)
     with pytest.raises(ValueError, match="cells"):
         engine.parse_csv_text("a,b\n1,2\n3,4\n")
 

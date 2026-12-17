@@ -11,7 +11,7 @@ cross_rules, to affect internal calls.
 import json
 import math
 
-import parsers
+import parser_caps
 from primitives import _show_rule_number, type_is_valid
 from cross_core import (
     COMPARE_OPS,
@@ -535,11 +535,11 @@ def _validate_cross_rules(contract, columns):
                 if (
                     isinstance(value, bool)
                     or not isinstance(value, int)
-                    or not 0 <= value <= parsers.MAX_ROWS
+                    or not 0 <= value <= parser_caps.MAX_ROWS
                 ):
                     raise ValueError(
                         f"Row count rule {key} must be a whole "
-                        f"number from 0 to {parsers.MAX_ROWS:,}."
+                        f"number from 0 to {parser_caps.MAX_ROWS:,}."
                     )
             if rule.get("min_rows") is None and rule.get("max_rows") is None:
                 raise ValueError(
@@ -600,11 +600,11 @@ def _validate_cross_rules(contract, columns):
                 if (
                     isinstance(value, bool)
                     or not isinstance(value, int)
-                    or not 0 <= value <= parsers.MAX_ROWS
+                    or not 0 <= value <= parser_caps.MAX_ROWS
                 ):
                     raise ValueError(
                         f"Group count rule {key} must be a whole "
-                        f"number from 0 to {parsers.MAX_ROWS:,}."
+                        f"number from 0 to {parser_caps.MAX_ROWS:,}."
                     )
             if rule.get("min_rows") is None and rule.get("max_rows") is None:
                 raise ValueError(
