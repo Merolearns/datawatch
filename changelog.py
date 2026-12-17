@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: dataset tags "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: mail send "
+            "limits and counters moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: group rename "
             "suggestions moved into their own "
             "focused module, with behavior "
