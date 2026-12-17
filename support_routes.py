@@ -663,3 +663,7 @@ def __getattr__(name):
         return getattr(support_inbox, name)
     raise AttributeError(
         f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | _INBOX_NAMES)

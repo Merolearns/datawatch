@@ -71,6 +71,28 @@ def test_admin_routes_preserved_exactly(tmp_path):
         name.startswith("support_inbox.") for name in endpoints)
 
 
+def test_support_rule_order_preserved(tmp_path):
+    app = create_app(str(tmp_path / "fg.db"))
+    endpoints = [rule.endpoint for rule in app.url_map.iter_rules()
+                 if rule.endpoint.startswith("pilot.")
+                 and "support" in rule.endpoint]
+    assert endpoints == [
+        "pilot.support", "pilot.support_follow_up",
+        "pilot.admin_support", "pilot.admin_support_reply",
+        "pilot.admin_support_note",
+        "pilot.admin_support_note_corrects",
+        "pilot.admin_support_stale_back",
+        "pilot.admin_support_draft_discard",
+        "pilot.admin_support_draft_undiscard",
+        "pilot.admin_support_draft_restore",
+        "pilot.admin_support_reopen",
+        "pilot.admin_support_handled",
+        "pilot.admin_support_source_fallback_reset",
+        "pilot.admin_support_source_fallback_resets",
+    ]
+    assert "admin_support" in dir(support_routes)
+
+
 def test_admin_views_come_from_inbox_module(tmp_path):
     app = create_app(str(tmp_path / "fg.db"))
     for _, _, endpoint in ADMIN_ROUTES:
