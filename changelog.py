@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: warning "
+            "acknowledgement ceiling, deviation, "
+            "and claim rules moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: database "
             "initialization and migrations moved "
             "into their own focused module, with "
