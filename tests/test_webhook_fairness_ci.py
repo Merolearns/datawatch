@@ -12,6 +12,7 @@ import threading
 
 import pytest
 
+import mail_caps
 import mailer
 import monitor
 import netguard
@@ -220,7 +221,7 @@ def test_mail_breaker_survives_restart(
 def test_recipient_cap_persists_and_4xx_skips_breaker(
         client, db, monkeypatch):
     _mail_env(monkeypatch, cap=100)
-    monkeypatch.setattr(mailer, "RECIPIENT_DAILY_CAP", 2)
+    monkeypatch.setattr(mail_caps, "RECIPIENT_DAILY_CAP", 2)
     calls = []
     monkeypatch.setattr(
         mailer, "_post_json",
@@ -233,7 +234,7 @@ def test_recipient_cap_persists_and_4xx_skips_breaker(
     assert mailer.send_now("z@y.example", "s", "t") is True
     # Permanent 4xx errors do not open the provider breaker.
     mailer._reset_send_guards()
-    monkeypatch.setattr(mailer, "RECIPIENT_DAILY_CAP", 20)
+    monkeypatch.setattr(mail_caps, "RECIPIENT_DAILY_CAP", 20)
     monkeypatch.setattr(
         mailer, "_post_json", lambda *a, **k: 422)
     for _ in range(mailer.CIRCUIT_FAILURES + 2):
