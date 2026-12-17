@@ -1087,9 +1087,11 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             db_path, "webhook", dataset["id"],
             {"url": url, "payload": payload,
              "alert_id": alert["id"]},
-            max_pending_total=WEBHOOK_QUEUE_MAX,
+            max_pending_total=(
+                _webhook_guards_module.WEBHOOK_QUEUE_MAX),
             max_pending_per_dataset=(
-                WEBHOOK_DATASET_QUEUE_CAP))
+                _webhook_guards_module
+                .WEBHOOK_DATASET_QUEUE_CAP))
         if job_id is None:
             raise queue.Full
         with _webhook_lock:
