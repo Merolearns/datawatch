@@ -8,6 +8,7 @@ import openpyxl
 import pytest
 
 import engine
+import parser_caps
 import parsers
 import monitor
 import netguard
@@ -157,7 +158,7 @@ def test_parse_xlsx_caps(monkeypatch):
     # Cell length cap (openpyxl truncates at Excel's 32767 on write, so
     # shrink the cap to prove the check fires on crafted files).
     long_cell = [["order_id", "amount"], [1, "x" * 100]]
-    monkeypatch.setattr(parsers, "MAX_CELL", 50)
+    monkeypatch.setattr(parser_caps, "MAX_CELL", 50)
     with pytest.raises(ValueError, match="characters"):
         engine.parse_xlsx_bytes(xlsx_bytes(long_cell))
     monkeypatch.undo()

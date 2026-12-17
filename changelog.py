@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: group "
             "rename pairing moved into its "
             "own focused module, with "
+            "Internal maintenance: JSON "
+            "delivery parsing and the shared "
+            "parser limits moved into their "
+            "own focused modules, with "
             "behavior unchanged.",
             "Internal maintenance: the admin "
             "ops note page moved into its own "
