@@ -4,9 +4,13 @@
 // Local DOM timing (finish-D185/inspect-live.log, live bundle
 // index-CDgRb-0Y.js): headed-to region mutates first, best-bet region
 // [data-lot-announcer] mutates ~162 ms later; both polite/atomic.
-// Leg A (control): unmodified page, Enter pressed WITHOUT Guidepup
-//   capture() wrapping (capture itself is a suspect interruption),
-//   phrase log polled 20 s.
+// Leg A (control): unmodified page. D185 run 1 proved Guidepup's
+//   phrase log records nothing outside capture()/SR commands (both
+//   legs, both readers, empty logs incl. control best-bet), so v2
+//   wraps Enter in capture() with a 10 s wait INSIDE the capture
+//   action, keeping the capture window open for queued polite
+//   announcements instead of closing on the first phrase (D161's
+//   capture returned on best-bet / "lib").
 // Leg B (isolated): fresh page; PROBE-ONLY suppression of the
 //   competing best-bet region (aria-live="off" on
 //   [data-lot-announcer="true"] before Enter; DOM text still
@@ -98,19 +102,26 @@ async function runLeg(page, screenReader, name, { suppress }) {
   log("regions-before-enter", regionBefore);
   assert("headed-region-preexists-empty", regionBefore.headedText === "" && regionBefore.headedLive === "polite", JSON.stringify(regionBefore));
 
-  // Enter WITHOUT capture() wrapping: poll the phrase log instead.
-  await combo.press("Enter");
+  // Enter inside capture(), wait inside the action so the capture
+  // window stays open for queued announcements.
+  const cap = await screenReader
+    .capture(async () => {
+      await combo.press("Enter");
+      await page.waitForTimeout(10000);
+    })
+    .catch((e) => ({ error: String(e).slice(0, 300) }));
+  log("search-enter-capture", cap);
   const t0 = Date.now();
   let newPhrases = [];
   let headedSpoken = null;
   let bestBetSpoken = null;
-  while (Date.now() - t0 < 20000) {
+  while (Date.now() - t0 < 10000) {
     await page.waitForTimeout(500);
     newPhrases = (await screenReader.spokenPhraseLog()).slice(offset);
     headedSpoken = newPhrases.find((p) => EXPECT.en.headedPhrase.test(String(p))) ?? null;
     bestBetSpoken = newPhrases.find((p) => BEST_BET.test(String(p))) ?? null;
-    if (headedSpoken && (bestBetSpoken || Date.now() - t0 > 8000)) break;
-    if (!suppress && bestBetSpoken && Date.now() - t0 > 10000) break;
+    if (headedSpoken) break;
+    if (bestBetSpoken && Date.now() - t0 > 4000) break;
   }
   const regionAfter = await page.evaluate(() => {
     const el = document.querySelector('.picker-selected [role="status"]');
@@ -165,11 +176,16 @@ test("D185 EN headed-to isolation: control vs best-bet-suppressed", async ({ pag
         if (el) el.textContent = "";
       });
       await page.waitForTimeout(3000);
-      await page.evaluate((t) => {
-        const el = document.querySelector('.picker-selected [role="status"]');
-        if (el) el.textContent = t;
-      }, HEADED);
-      await page.waitForTimeout(8000);
+      const capC = await screenReader
+        .capture(async () => {
+          await page.evaluate((t) => {
+            const el = document.querySelector('.picker-selected [role="status"]');
+            if (el) el.textContent = t;
+          }, HEADED);
+          await page.waitForTimeout(8000);
+        })
+        .catch((e) => ({ error: String(e).slice(0, 300) }));
+      console.log(`D185 C-capture ${JSON.stringify(capC)}`);
       const phrases = (await screenReader.spokenPhraseLog()).slice(offset);
       ev.legC = {
         diagnosticOnly: true,
