@@ -9,6 +9,7 @@ import openpyxl
 import pytest
 
 import checker
+import checker_parsing
 import events
 import dataset_crud
 import store
@@ -289,7 +290,7 @@ def test_checker_failures(client, db, monkeypatch, case, expected):
     elif case == "parse":
         response = upload(client, b"\x00\x01")
     elif case == "row":
-        monkeypatch.setattr(checker, "MAX_ROWS", 1)
+        monkeypatch.setattr(checker_parsing, "MAX_ROWS", 1)
         response = upload(client, "a\n1\n2\n")
     elif case == "rate":
         client.application.config["CHECKER_RATE_LIMIT"] = 0

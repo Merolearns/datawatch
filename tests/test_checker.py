@@ -14,6 +14,7 @@ import openpyxl
 import pytest
 
 import checker
+import checker_parsing
 import store
 from app import create_app
 
@@ -715,7 +716,7 @@ def test_raw_row_width_cap(client):
 
 
 def test_total_text_cap(client, monkeypatch):
-    monkeypatch.setattr(checker, "MAX_TEXT_CHARS", 20)
+    monkeypatch.setattr(checker_parsing, "MAX_TEXT_CHARS", 20)
     assert check(client, "abc\n" + "x" * 10 + "\n").status_code == 200
     resp = check(client, "abc\n" + "x" * 30 + "\n")
     assert resp.status_code == 400 and b"characters of cell text" in resp.data
@@ -776,7 +777,7 @@ def test_xlsx_bad_cell_during_iteration_is_400(client):
 
 
 def test_xlsx_iteration_keeps_check_error_caps(client, monkeypatch):
-    monkeypatch.setattr(checker, "MAX_SCANNED_ROWS", 1)
+    monkeypatch.setattr(checker_parsing, "MAX_SCANNED_ROWS", 1)
     resp = check(client, _xlsx_bytes([["a"], [1]]), name="caps.xlsx")
     assert resp.status_code == 400 and b"blank rows included" in resp.data
 

@@ -15,6 +15,10 @@ ENTRIES = [
             "measurement report moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: free "
+            "checker file parsing moved into "
+            "its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: webhook "
             "signing secret encryption moved "
             "into its own focused module, "
