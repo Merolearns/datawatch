@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: sign-in, "
+            "registration, and sign-out pages moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: shared "
             "form and measurement helpers moved "
             "into their own focused module, with "
