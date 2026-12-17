@@ -36,6 +36,7 @@ APP_MODULES = [
     "webhook_email_tags.py", "keys_share.py",
     "ack_matcher.py", "ack_lifecycle.py",
     "users_settings.py", "ack_create.py",
+    "store_init.py",
 ]
 
 
