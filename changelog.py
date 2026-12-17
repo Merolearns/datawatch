@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: shared "
             "form and measurement helpers moved "
             "into their own focused module, with "
+            "Internal maintenance: dataset "
+            "builder form helpers moved into "
+            "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: the "
             "scheduled checking loop moved into "

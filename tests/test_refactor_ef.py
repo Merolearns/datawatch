@@ -28,6 +28,7 @@ APP_MODULES = [
     "webhook_guards.py", "primitives.py", "alerts.py",
     "ack_routes.py", "scheduler.py", "builder_routes.py",
     "route_helpers.py",
+    "builder_forms.py",
 ]
 
 
