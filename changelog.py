@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: warning "
+            "acknowledgement matching moved "
+            "into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: webhook "
             "delivery log, email, timezone, "
             "and dataset tag storage moved "
