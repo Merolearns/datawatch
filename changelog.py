@@ -15,6 +15,10 @@ ENTRIES = [
             "export, anonymizing, and retention "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the support "
+            "thread pages moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the digest, "
             "alerts, and run pages moved into "
             "their own focused module, with "
