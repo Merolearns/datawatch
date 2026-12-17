@@ -1,6 +1,9 @@
+import functools
 import hashlib
 import hmac
 import os
+
+from flask import jsonify, redirect, request, session, url_for
 
 # OWASP guidance for PBKDF2-HMAC-SHA256. The iteration count is stored
 # in each hash so it can be raised again later; older hashes verify at
@@ -90,3 +93,21 @@ NEW_PASSWORD_ERROR = "New password must be at least 8 characters, with a maximum
 
 def valid_new_password(password):
     return 8 <= len(password) <= 256 and len(password.encode("utf-8")) <= 1024
+
+
+def login_required(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "login required"}), 401
+            # Preserve the return path so an expired session lands
+            # back where the owner was (the builder draft itself is
+            # kept in the browser; see static/builder-draft.js).
+            if request.method == "GET":
+                return redirect(
+                    url_for("login", next=request.full_path.rstrip("?")))
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
