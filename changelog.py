@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: grouped "
+            "cross-rule evaluation moved "
+            "into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the admin "
             "support thread list and reply "
             "moved into their own focused "

@@ -54,6 +54,7 @@ APP_MODULES = [
     "store_init.py",
     "run_history.py", "ack_alerts.py",
     "cross_aggregate.py",
+    "cross_group.py",
     "cross_rename.py",
     "cross_descriptions.py",
     "cross_validation.py",
