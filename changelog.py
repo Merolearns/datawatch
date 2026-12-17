@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "One clock for the whole system",
         "items": [
             "Internal maintenance: warning "
+            "acknowledgement alerts, guard "
+            "notice, and materiality moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: warning "
             "acknowledgement ceiling, deviation, "
             "and claim rules moved into their own "
             "focused module, with behavior "
