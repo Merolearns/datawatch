@@ -15,6 +15,10 @@ ENTRIES = [
             "ops note page moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: group "
+            "rename transition lifecycle "
+            "moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "signing overlap cleanup moved "
             "into its own focused module, "
