@@ -79,6 +79,7 @@ APP_MODULES = [
     "recurring_settings.py",
     "group_rename_suggestions.py",
     "reauth_audit.py",
+    "events_account.py",
 ]
 
 
