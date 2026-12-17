@@ -15,6 +15,10 @@ ENTRIES = [
             "inbox helpers moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: aggregate "
+            "rule evaluation moved into its "
+            "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: cross-field "
             "rule constants and core helpers "
             "moved into their own focused "
