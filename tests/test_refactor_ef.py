@@ -23,7 +23,7 @@ APP_MODULES = [
     "app.py", "auth.py", "checker.py", "digest.py", "edge.py",
     "engine.py", "events.py", "mailer.py", "monitor.py", "pilot.py",
     "recurring.py", "store.py", "trust.py", "admin_ops.py",
-    "support_routes.py",
+    "support_routes.py", "support_drafts.py",
 ]
 
 
