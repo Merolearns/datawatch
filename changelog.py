@@ -15,6 +15,10 @@ ENTRIES = [
             "actions moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the mail "
+            "circuit breaker moved into its "
+            "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: contract "
             "validation moved into its own "
             "focused module, with behavior "
