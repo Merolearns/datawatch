@@ -15,6 +15,10 @@ ENTRIES = [
             "support inbox moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: dataset, "
+            "run, schedule, and alert storage "
+            "moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the dashboard, "
             "contract import, digest, alerts, and "
             "run pages moved into their own focused "

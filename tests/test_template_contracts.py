@@ -8,6 +8,7 @@ import pytest
 
 import checker
 import events
+import datasets
 import store
 from app import create_app
 
@@ -184,7 +185,7 @@ def test_picker_rejects_unknown_template(authed):
 def test_picker_quota_precheck(authed, db, monkeypatch):
     contract = checker.template_contract("gusto-team-members")
     store.create_dataset(db, user_id(db), contract["name"], contract)
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     page = authed.get("/datasets/new?template=gusto-team-members")
     assert page.status_code == 400
     assert b"Dataset limit reached" in page.data
@@ -252,7 +253,7 @@ def test_save_template_validation_error_preserves_draft(authed, db):
 def test_save_template_quota_enforced_at_save(authed, db, monkeypatch):
     contract = checker.template_contract("gusto-team-members")
     store.create_dataset(db, user_id(db), contract["name"], contract)
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     resp = authed.post(
         "/datasets/new",
         data=builder_form(contract, slug="gusto-team-members"),

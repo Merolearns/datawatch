@@ -12,6 +12,7 @@ import account_export
 import engine
 import events
 import monitor
+import datasets
 import store
 
 CONTRACT = {
@@ -124,7 +125,7 @@ def test_init_db_migrates_legacy_shaped_database(tmp_path):
 
 def test_dataset_quota_blocks_growth_only(db, monkeypatch):
     path, user_id, dataset = db
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 2)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 2)
     store.create_dataset(path, user_id, "second", CONTRACT)
     with pytest.raises(store.QuotaExceeded, match="Dataset limit reached"):
         store.create_dataset(path, user_id, "third", CONTRACT)
@@ -139,7 +140,7 @@ def test_dataset_quota_blocks_growth_only(db, monkeypatch):
 def test_run_quota_blocks_new_runs_and_keeps_existing(db, monkeypatch):
     path, user_id, dataset = db
     monitor.execute_run(path, dataset, CLEAN_CSV, "clean.csv")
-    monkeypatch.setattr(store, "MAX_RUNS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_RUNS_PER_ACCOUNT", 1)
     with pytest.raises(store.QuotaExceeded, match="Stored run limit reached"):
         monitor.execute_run(path, dataset, CLEAN_CSV, "clean.csv")
     assert store.usage_counts(path, user_id)["runs_total"] == 1
@@ -150,8 +151,8 @@ def test_source_quota_blocks_growth_allows_shrink(db, monkeypatch):
     path, user_id, dataset = db
     monitor.execute_run(path, dataset, CLEAN_CSV, "clean.csv")
     # Tighten caps so the retained last-file copy alone is over quota.
-    monkeypatch.setattr(store, "MAX_RUN_SOURCE_BYTES_PER_ACCOUNT", 0)
-    monkeypatch.setattr(store, "MAX_SOURCE_BYTES_PER_ACCOUNT", 10)
+    monkeypatch.setattr(datasets, "MAX_RUN_SOURCE_BYTES_PER_ACCOUNT", 0)
+    monkeypatch.setattr(datasets, "MAX_SOURCE_BYTES_PER_ACCOUNT", 10)
     with pytest.raises(store.QuotaExceeded, match="Stored file limit reached"):
         store.check_source_quota(
             path, dataset["id"], user_id, CLEAN_CSV + "3,30\n"
@@ -290,7 +291,7 @@ def due_dataset(db):
 
 def test_scheduler_quota_skip_moves_schedule_forward(db, monkeypatch):
     path, dataset = due_dataset(db)
-    monkeypatch.setattr(store, "MAX_RUNS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_RUNS_PER_ACCOUNT", 1)
     made = monitor.run_due_checks(path, now="2026-12-12T00:00:00+00:00")
     assert made == []
     schedule = store.get_schedule(path, dataset["id"])
