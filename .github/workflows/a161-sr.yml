@@ -1,4 +1,4 @@
-name: D161 SR probe v3 (A188 packet) (Guidepup NVDA + VoiceOver)
+name: D402 SR probe (Guidepup NVDA + VoiceOver WebKit + VoiceOver Chromium headed)
 on:
   workflow_dispatch:
   push:
@@ -52,5 +52,28 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: voiceover-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
+  voiceover-chromium:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      SR_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install chromium
+      - name: Record tool versions (evidence)
+        run: node -e "for (const p of ['@guidepup/guidepup','@guidepup/playwright','@guidepup/setup','@playwright/test']) console.log(p, require('./node_modules/'+p+'/package.json').version)"
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - run: npm test
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voiceover-chromium-evidence
           path: sr-probe/test-results/
           if-no-files-found: ignore
