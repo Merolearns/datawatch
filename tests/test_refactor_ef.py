@@ -55,6 +55,7 @@ APP_MODULES = [
     "recurring_helpers.py", "share_links.py",
     "contract_validation.py",
     "row_validation.py",
+    "signing_crypto.py",
 ]
 
 
