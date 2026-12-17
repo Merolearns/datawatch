@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: warning "
+            "acknowledgement review deadlines, "
+            "dataset archive, and review queues "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: row "
             "validation and run comparison "
             "moved into their own focused "
