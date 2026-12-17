@@ -112,6 +112,13 @@ def test_evaluate_alerts_round_trip_through_monitor(db, monkeypatch):
     created = monitor.evaluate_alerts(path, dataset, result, None)
     assert [a["rule"] for a in created] == ["score_below"]
     assert sent == [("webhook", "score_below"), ("email", "score_below")]
+    # Dispatcher exceptions propagate unchanged through the wrapper.
+    def boom(db_path, dataset, alert, run=None):
+        raise RuntimeError("dispatch down")
+
+    monkeypatch.setattr(monitor, "dispatch_webhook", boom)
+    with pytest.raises(RuntimeError, match="dispatch down"):
+        monitor.evaluate_alerts(path, dataset, result, None)
 
 
 def test_ack_lifecycle_and_evaluation_through_monitor(db, monkeypatch):
@@ -127,3 +134,16 @@ def test_ack_lifecycle_and_evaluation_through_monitor(db, monkeypatch):
     assert monitor.evaluate_acknowledgement_alerts(path) == []
     assert monitor.dispatch_ack_backfill_alerts(
         path, dataset, [], None) == []
+    # Backfill wrapper resolves monitor dispatchers at call time too.
+    sent.clear()
+    backfilled = [{
+        "id": 7, "dataset_id": dataset["id"],
+        "dataset_name": "orders", "column_name": "amount",
+        "rule": "range", "ceiling": 3, "deviation_bound": None,
+        "provisional_until": None,
+    }]
+    created = monitor.dispatch_ack_backfill_alerts(
+        path, dataset, backfilled, None)
+    assert [a["rule"] for a in created] == ["ack_backfilled"]
+    assert sent == [
+        ("webhook", "ack_backfilled"), ("email", "ack_backfilled")]
