@@ -29,7 +29,7 @@ APP_MODULES = [
     "ack_routes.py", "scheduler.py", "builder_routes.py",
     "route_helpers.py",
     "builder_forms.py", "secret_tokens.py",
-    "auth_routes.py",
+    "auth_routes.py", "dashboard_routes.py",
 ]
 
 
