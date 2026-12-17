@@ -24,6 +24,9 @@ ENTRIES = [
             "Internal maintenance: reorganized "
             "some admin pages. No change to your "
             "file checks, and no action needed.",
+            "Internal maintenance: reorganized "
+            "the support pages. No change to your "
+            "file checks, and no action needed.",
         ],
     },
     {
