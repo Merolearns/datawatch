@@ -46,6 +46,7 @@ APP_MODULES = [
     "cross_validation.py",
     "schedules_alerts.py",
     "webhook_delivery.py",
+    "dataset_detail_routes.py",
 ]
 
 
