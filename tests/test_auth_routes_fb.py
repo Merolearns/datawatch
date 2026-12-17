@@ -100,3 +100,25 @@ def test_auth_rule_order_and_round_trip(tmp_path):
     assert response.status_code == 302
     assert "/login" not in response.headers["Location"]
     assert app.extensions["signup_gate"]["active"] == 0
+    # Gate state persists across requests and clients: fill
+    # the hourly window, a fresh client is refused (review).
+    import time as _time
+    gate = app.extensions["signup_gate"]
+    gate["times"].extend([_time.monotonic()] * 120)
+    other_client = app.test_client()
+    response = other_client.post("/register", data={
+        "username": "fbuser2",
+        "password": "correct horse battery",
+        "accept_beta": "1",
+        "accept_limits": "1",
+    })
+    assert response.status_code == 429
+    # Double registration refuses without resetting state.
+    limiters_before = app.extensions["login_limiters"]
+    try:
+        auth_routes.register(app)
+        raise AssertionError("second register must refuse")
+    except RuntimeError:
+        pass
+    assert app.extensions["login_limiters"] is limiters_before
+    assert app.extensions["signup_gate"] is gate
