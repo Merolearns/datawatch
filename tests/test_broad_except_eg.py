@@ -15,7 +15,7 @@ import pytest
 import mail_circuit
 import mailer
 import monitor
-import webhook_guards
+import webhook_breaker
 import store
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,7 +42,7 @@ def test_monitor_guard_surfaces_programming_error(monkeypatch):
     def boom():
         raise TypeError("bug")
 
-    monkeypatch.setattr(webhook_guards, "_circuit_conn", boom)
+    monkeypatch.setattr(webhook_breaker, "_circuit_conn", boom)
     with pytest.raises(TypeError):
         monitor._circuit_state_persisted("x.db", 1)
 
