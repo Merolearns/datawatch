@@ -11,7 +11,6 @@ import pytest
 import checker
 import events
 import dataset_crud
-import datasets
 import store
 from app import create_app
 
