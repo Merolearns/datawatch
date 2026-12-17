@@ -98,13 +98,19 @@ def test_admin_views_come_from_inbox_module(tmp_path):
     for _, _, endpoint in ADMIN_ROUTES:
         view = app.view_functions[endpoint]
         # Track GU: draft actions live in support_admin_drafts.
-        expected = ("support_admin_drafts"
-                    if endpoint in (
-                        "pilot.admin_support_stale_back",
-                        "pilot.admin_support_draft_discard",
-                        "pilot.admin_support_draft_undiscard",
-                        "pilot.admin_support_draft_restore")
-                    else "support_inbox")
+        # Track HH: thread list/reply live in support_admin_thread.
+        if endpoint in (
+                "pilot.admin_support_stale_back",
+                "pilot.admin_support_draft_discard",
+                "pilot.admin_support_draft_undiscard",
+                "pilot.admin_support_draft_restore"):
+            expected = "support_admin_drafts"
+        elif endpoint in (
+                "pilot.admin_support",
+                "pilot.admin_support_reply"):
+            expected = "support_admin_thread"
+        else:
+            expected = "support_inbox"
         assert view.__module__ == expected, endpoint
 
 

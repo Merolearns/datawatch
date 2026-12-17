@@ -43,6 +43,7 @@ APP_MODULES = [
     "support_inbox.py",
     "support_inbox_core.py",
     "support_admin_drafts.py",
+    "support_admin_thread.py",
     "datasets.py", "ack_core.py",
     "contracts.py", "ack_allocation.py",
     "webhook_email_tags.py", "keys_share.py",

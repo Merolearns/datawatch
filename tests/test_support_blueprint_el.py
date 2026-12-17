@@ -76,12 +76,17 @@ def test_support_views_come_from_new_module(tmp_path):
         view = app.view_functions[endpoint]
         # Track FG: admin inbox views live in support_inbox.
         # Track GU: draft actions live in support_admin_drafts.
+        # Track HH: thread list/reply live in support_admin_thread.
         if endpoint in (
                 "pilot.admin_support_stale_back",
                 "pilot.admin_support_draft_discard",
                 "pilot.admin_support_draft_undiscard",
                 "pilot.admin_support_draft_restore"):
             expected = "support_admin_drafts"
+        elif endpoint in (
+                "pilot.admin_support",
+                "pilot.admin_support_reply"):
+            expected = "support_admin_thread"
         elif endpoint.startswith("pilot.admin_"):
             expected = "support_inbox"
         else:
