@@ -56,6 +56,7 @@ APP_MODULES = [
     "contract_validation.py",
     "row_validation.py",
     "signing_crypto.py",
+    "events_report.py",
 ]
 
 
