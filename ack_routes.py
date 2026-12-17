@@ -26,22 +26,14 @@ from flask import (
 
 import charts
 import engine
+import route_helpers
 import store
 import suggestions
 from auth import login_required
 
+_issue_create_token = route_helpers.issue_create_token
 
-def _issue_create_token():
-    # Same issuance as the create_app closure helper in app.py,
-    # reading config through current_app.
-    return store.issue_create_token(
-        current_app.config["SECRET_KEY"], session["user_id"],
-        epoch=(
-            f"{session.get('session_epoch', '')}:"
-            f"{session.get('session_version', 0)}"
-        ),
-        key_id=current_app.config.get(
-            "SECRET_KEY_ID", store.DEFAULT_KEY_ID))
+
 
 
 def render_dataset(dataset, error=None, alert_prefill=None,

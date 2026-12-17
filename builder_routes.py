@@ -40,24 +40,21 @@ import engine
 import events
 import monitor
 import onboarding
+import route_helpers
 import store
 import suggestions
 from auth import login_required
 
 _render_dataset = ack_routes.render_dataset
+_measurement_emit = route_helpers.measurement_emit
+_token_epoch = route_helpers.token_epoch
+_secret_ring_kwargs = route_helpers.secret_ring_kwargs
+_issue_create_token = route_helpers.issue_create_token
+_valid_create_token = route_helpers.valid_create_token
+_stale_legit_create_token = route_helpers.stale_legit_create_token
+_resolve_create_token = route_helpers.resolve_create_token
 
 
-def _measurement_emit(event_type, properties, **ids):
-    # Same measurement sink as the create_app closure in app.py,
-    # reading the database path through current_app so the event
-    # lands in the serving app database.
-    try:
-        ids.setdefault("user_id", session.get("user_id"))
-        with events.connect(current_app.config["DB_PATH"]) as conn:
-            events.record(conn, event_type, properties, **ids)
-    except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
-        current_app.logger.warning(
-            "measurement failure: %s", type(exc).__name__)
 
 
 def _col(name, col_type, required=False, unique=False, min=None, max=None,
@@ -890,113 +887,11 @@ def _builder_prefill(form):
     ]
 
 
-def _token_epoch():
-    # Folding the session version in means a password
-    # change, which bumps it, invalidates every unclaimed
-    # token issued before the change.
-    return (
-        f"{session.get('session_epoch', '')}:"
-        f"{session.get('session_version', 0)}"
-    )
 
-def _secret_ring_kwargs():
-    # Live cutoff (track BP): past fourteen days the
-    # previous secret stops verifying in this running
-    # process too, not only at the next restart.
-    return {
-        "previous_secret":
-            store.previous_secret_for_verification(
-                current_app.config["DB_PATH"],
-                current_app.config.get(
-                    "SECRET_KEY_PREVIOUS", ""),
-                current_app.config.get(
-                    "SECRET_KEY_PREVIOUS_SINCE", ""),
-                override=current_app.config.get(
-                    "SECRET_KEY_PREVIOUS_OVERRIDE",
-                    False),
-                override_until=current_app.config.get(
-                    "SECRET_KEY_PREVIOUS_OVERRIDE_"
-                    "UNTIL", ""),
-                previous_key_id=current_app.config.get(
-                    "SECRET_KEY_PREVIOUS_ID",
-                    store.DEFAULT_PREVIOUS_KEY_ID)),
-        "key_id": current_app.config.get(
-            "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
-        "previous_key_id": current_app.config.get(
-            "SECRET_KEY_PREVIOUS_ID",
-            store.DEFAULT_PREVIOUS_KEY_ID),
-    }
 
-def _issue_create_token():
-    return store.issue_create_token(
-        current_app.config["SECRET_KEY"], session["user_id"],
-        epoch=_token_epoch(),
-        key_id=current_app.config.get(
-            "SECRET_KEY_ID", store.DEFAULT_KEY_ID))
 
-def _valid_create_token(token):
-    return store.valid_create_token(
-        current_app.config["SECRET_KEY"], session["user_id"], token,
-        epoch=_token_epoch(), **_secret_ring_kwargs())
 
-def _stale_legit_create_token(raw):
-    """True when the token was genuinely issued to this
-    account but under an older password generation (or
-    before epoch binding existed). Such a stale tab is
-    legitimate use, not an attack: it creates without
-    duplicate protection and never counts toward the
-    invalid-token limit."""
-    secret = current_app.config["SECRET_KEY"]
-    user_id = session["user_id"]
-    if store.valid_create_token(
-            secret, user_id, raw,
-            **_secret_ring_kwargs()):
-        return True
-    epoch = session.get("session_epoch", "")
-    current = session.get("session_version", 0)
-    if not isinstance(current, int):
-        return False
-    for version in range(current - 1,
-                         max(-1, current - 11), -1):
-        if store.valid_create_token(
-                secret, user_id, raw,
-                epoch=f"{epoch}:{version}",
-                **_secret_ring_kwargs()):
-            return True
-    return False
 
-def _resolve_create_token(raw):
-    """(token, refused, unverified) for a submitted token.
-
-    A missing token keeps the old fail-open behavior for
-    cached forms. A valid token passes. A token that
-    already created a dataset still passes, so replays
-    survive a password change. A genuinely issued but
-    stale token creates without protection and is flagged
-    unverified so the landing page can say the form was
-    out of date. Anything else present but invalid or
-    unsigned is logged without its value and counted per
-    account; past the limit the caller refuses plainly
-    instead of creating."""
-    if not raw:
-        return "", False, False
-    valid = _valid_create_token(raw)
-    if valid:
-        return valid, False, False
-    if store.create_token_claimed(
-            current_app.config["DB_PATH"], session["user_id"], raw):
-        return raw, False, False
-    if _stale_legit_create_token(raw):
-        current_app.logger.info(
-            "event=stale_epoch_create_token user_id=%s",
-            session["user_id"])
-        return "", False, True
-    count = store.record_invalid_create_token(
-        current_app.config["DB_PATH"], session["user_id"])
-    current_app.logger.warning(
-        "event=invalid_create_token user_id=%s count=%s",
-        session["user_id"], count)
-    return "", count > store.INVALID_CREATE_TOKEN_LIMIT, True
 
 
 def _template_draft(slug, variant="full"):

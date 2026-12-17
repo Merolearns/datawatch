@@ -44,6 +44,7 @@ import pilot
 import support_routes
 import print_identity
 import recurring
+import route_helpers
 import store
 import trust
 import timeutil
@@ -228,13 +229,7 @@ def _measurement_hooks(app):
     from markupsafe import escape
     from urllib.parse import urlsplit
 
-    def safe_emit(event_type, properties, **ids):
-        try:
-            ids.setdefault("user_id", session.get("user_id"))
-            with events.connect(app.config["DB_PATH"]) as conn:
-                events.record(conn, event_type, properties, **ids)
-        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
-            app.logger.warning("measurement failure: %s", type(exc).__name__)
+    safe_emit = route_helpers.measurement_emit
 
     def prepare_measurement_context():
         ctx = {}
@@ -1449,113 +1444,19 @@ def create_app(db_path=None):
     builder_routes.register(app)
 
 
-    def _token_epoch():
-        # Folding the session version in means a password
-        # change, which bumps it, invalidates every unclaimed
-        # token issued before the change.
-        return (
-            f"{session.get('session_epoch', '')}:"
-            f"{session.get('session_version', 0)}"
-        )
 
-    def _secret_ring_kwargs():
-        # Live cutoff (track BP): past fourteen days the
-        # previous secret stops verifying in this running
-        # process too, not only at the next restart.
-        return {
-            "previous_secret":
-                store.previous_secret_for_verification(
-                    app.config["DB_PATH"],
-                    app.config.get(
-                        "SECRET_KEY_PREVIOUS", ""),
-                    app.config.get(
-                        "SECRET_KEY_PREVIOUS_SINCE", ""),
-                    override=app.config.get(
-                        "SECRET_KEY_PREVIOUS_OVERRIDE",
-                        False),
-                    override_until=app.config.get(
-                        "SECRET_KEY_PREVIOUS_OVERRIDE_"
-                        "UNTIL", ""),
-                    previous_key_id=app.config.get(
-                        "SECRET_KEY_PREVIOUS_ID",
-                        store.DEFAULT_PREVIOUS_KEY_ID)),
-            "key_id": app.config.get(
-                "SECRET_KEY_ID", store.DEFAULT_KEY_ID),
-            "previous_key_id": app.config.get(
-                "SECRET_KEY_PREVIOUS_ID",
-                store.DEFAULT_PREVIOUS_KEY_ID),
-        }
 
-    def _issue_create_token():
-        return store.issue_create_token(
-            app.config["SECRET_KEY"], session["user_id"],
-            epoch=_token_epoch(),
-            key_id=app.config.get(
-                "SECRET_KEY_ID", store.DEFAULT_KEY_ID))
 
-    def _valid_create_token(token):
-        return store.valid_create_token(
-            app.config["SECRET_KEY"], session["user_id"], token,
-            epoch=_token_epoch(), **_secret_ring_kwargs())
 
-    def _stale_legit_create_token(raw):
-        """True when the token was genuinely issued to this
-        account but under an older password generation (or
-        before epoch binding existed). Such a stale tab is
-        legitimate use, not an attack: it creates without
-        duplicate protection and never counts toward the
-        invalid-token limit."""
-        secret = app.config["SECRET_KEY"]
-        user_id = session["user_id"]
-        if store.valid_create_token(
-                secret, user_id, raw,
-                **_secret_ring_kwargs()):
-            return True
-        epoch = session.get("session_epoch", "")
-        current = session.get("session_version", 0)
-        if not isinstance(current, int):
-            return False
-        for version in range(current - 1,
-                             max(-1, current - 11), -1):
-            if store.valid_create_token(
-                    secret, user_id, raw,
-                    epoch=f"{epoch}:{version}",
-                    **_secret_ring_kwargs()):
-                return True
-        return False
 
-    def _resolve_create_token(raw):
-        """(token, refused, unverified) for a submitted token.
 
-        A missing token keeps the old fail-open behavior for
-        cached forms. A valid token passes. A token that
-        already created a dataset still passes, so replays
-        survive a password change. A genuinely issued but
-        stale token creates without protection and is flagged
-        unverified so the landing page can say the form was
-        out of date. Anything else present but invalid or
-        unsigned is logged without its value and counted per
-        account; past the limit the caller refuses plainly
-        instead of creating."""
-        if not raw:
-            return "", False, False
-        valid = _valid_create_token(raw)
-        if valid:
-            return valid, False, False
-        if store.create_token_claimed(
-                db_path, session["user_id"], raw):
-            return raw, False, False
-        if _stale_legit_create_token(raw):
-            app.logger.info(
-                "event=stale_epoch_create_token user_id=%s",
-                session["user_id"])
-            return "", False, True
-        count = store.record_invalid_create_token(
-            db_path, session["user_id"])
-        app.logger.warning(
-            "event=invalid_create_token user_id=%s count=%s",
-            session["user_id"], count)
-        return "", count > store.INVALID_CREATE_TOKEN_LIMIT, True
+    _token_epoch = route_helpers.token_epoch
+    _secret_ring_kwargs = route_helpers.secret_ring_kwargs
+    _issue_create_token = route_helpers.issue_create_token
+    _valid_create_token = route_helpers.valid_create_token
+    _stale_legit_create_token = (
+        route_helpers.stale_legit_create_token)
+    _resolve_create_token = route_helpers.resolve_create_token
 
     # rule order is preserved exactly (track EW).
     ack_routes.register(app)
