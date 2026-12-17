@@ -49,6 +49,7 @@ APP_MODULES = [
     "dataset_detail_routes.py",
     "dataset_crud.py",
     "run_execution.py",
+    "recurring_helpers.py", "share_links.py",
 ]
 
 

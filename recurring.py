@@ -6,20 +6,14 @@ Source and webhook URLs may carry secrets, so they are never logged and
 never rendered back; pages show the host only.
 """
 
-import collections
 import csv
-import datetime
-import functools
 import hashlib
-import io
 import math
 import os
 import re
 import secrets
 import sqlite3
 import threading
-import time
-import unicodedata
 from urllib.parse import urlsplit
 
 from flask import (
@@ -37,18 +31,41 @@ from flask import (
     url_for,
 )
 
-import regex
 
 import auth
-import checker
 import edge
 import engine
 import mailer
 import monitor
 import netguard
-import print_identity
+import share_links
 import store
-import timeutil
+from recurring_helpers import (  # noqa: F401  (re-exported)
+    KeyRateLimiter,
+    _CSV_IGNORABLE,
+    _csv_safe,
+    _db,
+    _invalid_attempt,
+    _login_required,
+    _no_store,
+    _now,
+    _owned_dataset,
+    _owned_run,
+)
+from share_links import (  # noqa: F401  (re-exported)
+    SHARE_EXPIRY_DAYS,
+    SHARE_VIOLATION_LIMIT,
+    _csv_download,
+    _public,
+    _share_origin,
+    _shared_run,
+    _unavailable,
+    create_share,
+    revoke_share,
+    share_download,
+    share_page,
+    split_rows,
+)
 
 bp = Blueprint("recurring", __name__)
 api_bp = Blueprint("recurring_api", __name__, url_prefix="/api")
@@ -56,57 +73,7 @@ api_bp = Blueprint("recurring_api", __name__, url_prefix="/api")
 MAX_ACTIVE_KEYS = 10
 MAX_INGEST_BYTES = 5 * 1024 * 1024
 API_VIOLATION_LIMIT = 100
-SHARE_VIOLATION_LIMIT = 200
-SHARE_EXPIRY_DAYS = (1, 7, 30, 90)
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-
-
-def _db():
-    return current_app.config["DB_PATH"]
-
-
-def _login_required(view):
-    # Same behavior as app.login_required; app.py imports this module, so
-    # importing it back would be circular.
-    @functools.wraps(view)
-    def wrapped(*args, **kwargs):
-        if not session.get("user_id"):
-            return redirect(url_for("login"))
-        return view(*args, **kwargs)
-
-    return wrapped
-
-
-def _owned_dataset(dataset_id):
-    dataset = store.get_dataset(_db(), dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    return dataset
-
-
-def _owned_run(run_id):
-    run = store.get_run(_db(), run_id)
-    if run is None:
-        abort(404)
-    _owned_dataset(run["dataset_id"])
-    return run
-
-
-_CSV_IGNORABLE = regex.compile(r"[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]")
-
-
-def _csv_safe(value):
-    if isinstance(value, str):
-        for char in unicodedata.normalize("NFKC", value):
-            if char in "=+-@\t\r\n\v\f":
-                return "'" + value
-            if not _CSV_IGNORABLE.fullmatch(char):
-                break
-    return value
-
-
-def _now():
-    return timeutil.utc_now()
 
 
 def _source_header(settings):
@@ -244,13 +211,6 @@ def _partials():
     return {"recurring_view": recurring_view, "share_view": share_view}
 
 
-def _no_store(resp):
-    resp.headers["Cache-Control"] = "no-store"
-    resp.headers["Pragma"] = "no-cache"
-    return resp
-
-
-# --- Account and API keys ---
 
 
 def render_account_page(new_key=None, error=None, message=None, status=200):
@@ -320,57 +280,11 @@ def revoke_api_key(key_id):
 # --- Ingest API ---
 
 
-class KeyRateLimiter:
-    """Sliding one-hour window per API key, in memory.
-
-    shortcut: per-process state, sound only with the single gunicorn worker
-    the Dockerfile runs; move to a shared store if workers are added.
-    """
-
-    def __init__(self, limit=60, window=3600, max_tracked=10000):
-        self.limit, self.window, self.max_tracked = limit, window, max_tracked
-        self._hits = {}
-        self._lock = threading.Lock()
-
-    def hit(self, key_id, now=None):
-        """Record a request. Returns None if allowed, else seconds to wait."""
-        with self._lock:
-            now = time.monotonic() if now is None else now
-            hits = self._hits.get(key_id)
-            if hits is None:
-                if len(self._hits) >= self.max_tracked:
-                    oldest_expiry = min(
-                        tracked[-1] + self.window for tracked in self._hits.values()
-                    )
-                    if oldest_expiry > now:
-                        return max(1, math.ceil(oldest_expiry - now))
-                    self._hits = {
-                        ident: tracked for ident, tracked in self._hits.items()
-                        if tracked[-1] > now - self.window
-                    }
-                hits = self._hits[key_id] = collections.deque()
-            while hits and hits[0] <= now - self.window:
-                hits.popleft()
-            if len(hits) >= self.limit:
-                return max(1, math.ceil(hits[0] + self.window - now))
-            hits.append(now)
-            return None
-
-
 ingest_limiter = KeyRateLimiter()
 account_ingest_limiter = KeyRateLimiter(limit=120)
 _ingest_slots = threading.BoundedSemaphore(2)
 _ingest_in_flight = {}
 _ingest_lock = threading.Lock()
-
-
-def _invalid_attempt(kind):
-    limit = current_app.config.get("INVALID_TOKEN_LIMIT", 60)
-    window = current_app.config.get("INVALID_TOKEN_WINDOW", 900)
-    limiter = current_app.extensions.setdefault(
-        f"invalid_{kind}_limiter", KeyRateLimiter(limit=limit, window=window, max_tracked=1)
-    )
-    return limiter.hit(kind)
 
 
 def _json_error(message, status, **headers):
@@ -1243,237 +1157,7 @@ def webhook_signing_revoke(dataset_id):
         + "#recurring")
 
 
-# --- Share links ---
+# --- Share links (track GG: views live in share_links.py,
+# registered here in their original position) ---
 
-
-
-def _share_origin():
-    """Origin for share URLs, never from an untrusted Host header.
-
-    A spoofed Host would otherwise put an attacker domain into
-    the printed share link and QR code, leaking the bearer token
-    to whoever scans it. Loopback stays local for development;
-    everything else goes through the allowlisted public base.
-    """
-    origin = monitor.public_origin()
-    if origin:
-        return origin
-    local = urlsplit(request.host_url).hostname in {
-        "localhost", "127.0.0.1", "::1"}
-    if local:
-        return request.scheme + "://" + request.host
-    return checker.public_base()
-
-@bp.route("/runs/<int:run_id>/share", methods=["POST"])
-@_login_required
-def create_share(run_id):
-    _owned_run(run_id)
-    try:
-        days = int(request.form.get("expires_days", ""))
-    except ValueError:
-        days = None
-    if days not in SHARE_EXPIRY_DAYS:
-        g.share_error = "Pick an expiry of 1, 7, 30, or 90 days."
-        return current_app.view_functions["run_detail"](run_id=run_id), 400
-    origin = _share_origin()
-    token = secrets.token_urlsafe(32)
-    expires_at = (_now() + datetime.timedelta(days=days)).isoformat()
-    store.create_share_link(_db(), run_id, token, expires_at)
-    share_url = origin + url_for("recurring.share_page", token=token)
-    page = current_app.view_functions["run_detail"](run_id=run_id, new_share_url=share_url)
-    return _no_store(Response(page))
-
-
-@bp.route("/runs/<int:run_id>/share/<int:link_id>/revoke", methods=["POST"])
-@_login_required
-def revoke_share(run_id, link_id):
-    if not store.revoke_share_link(_db(), link_id, run_id, session["user_id"]):
-        abort(404)
-    # Land keyboard users back on the share section, not at
-    # the top of the page, after the Revoke button disappears.
-    return redirect(url_for("run_detail", run_id=run_id)
-                    + "#share-heading")
-
-
-def _public(resp, status=200):
-    resp = Response(resp, status=status) if isinstance(resp, str) else resp
-    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
-    resp.headers["Referrer-Policy"] = "no-referrer"
-    return _no_store(resp)
-
-
-def _shared_run(token):
-    link = store.get_active_share_link(_db(), token)
-    if link is None:
-        return None, None
-    return link, store.get_run(_db(), link["run_id"])
-
-
-def _unavailable(*, invalid_token=False):
-    retry_after = _invalid_attempt("share") if invalid_token else None
-    if retry_after:
-        response = _public("Too many unavailable share link requests. Try again later.", 429)
-        response.headers["Retry-After"] = str(retry_after)
-        return response
-    return _public(render_template("share_unavailable.html"), 404)
-
-
-@bp.route("/share/<token>")
-def share_page(token):
-    link, run = _shared_run(token)
-    if run is None:
-        return _unavailable(invalid_token=True)
-    store.record_share_open(_db(), link["id"])
-    dataset = store.get_dataset(_db(), run["dataset_id"])
-    grouped_errors = [
-        ((group["column"] or "", group["rule"]), group["count"])
-        for group in run["violations_summary"]
-        if group.get("severity") != "warning"
-    ]
-    grouped_warnings = [
-        ((group["column"] or "", group["rule"]), group["count"])
-        for group in run["violations_summary"]
-        if group.get("severity") == "warning"
-        and not group.get("acknowledged")
-    ]
-    grouped_acknowledged = [
-        (
-            (
-                group["column"] or "",
-                group["rule"],
-                (
-                    f"{group['group_by']} {group['group']!r}"
-                    if group.get("group") is not None
-                    else "whole rule"
-                ),
-            ),
-            group["count"],
-        )
-        for group in run["violations_summary"]
-        if group.get("severity") == "warning"
-        and group.get("acknowledged")
-    ]
-    share_url = _share_origin() + url_for(
-        "recurring.share_page", token=token)
-    try:
-        qr_svg = print_identity.qr_svg(
-            share_url, "QR code for this share link")
-    except ValueError:
-        qr_svg = None
-    share_violations = run["violations"][:SHARE_VIOLATION_LIMIT]
-    previous = store.previous_run_summary(_db(), run["dataset_id"], run["id"])
-    return _public(
-        render_template(
-            "share.html",
-            token=token,
-            link=link,
-            run=run,
-            diff=engine.run_diff(run, previous),
-            dataset_name=dataset["name"] if dataset else "Dataset",
-            verification_code=print_identity.verification_code(
-                run["id"], run["score"], dataset["name"]
-                if dataset else "Dataset",
-                run.get("contract_version_no"), run["created_at"]),
-            share_url=share_url,
-            qr_svg=qr_svg,
-            grouped_errors=grouped_errors,
-            grouped_warnings=grouped_warnings,
-            grouped_acknowledged=grouped_acknowledged,
-            violations=[
-                v for v in share_violations if v.get("severity") != "warning"
-            ],
-            warning_violations=[
-                v for v in share_violations
-                if v.get("severity") == "warning"
-                and not v.get("acknowledged")
-            ],
-            acknowledged_violations=[
-                v for v in share_violations
-                if v.get("severity") == "warning"
-                and v.get("acknowledged")
-            ],
-            limit=SHARE_VIOLATION_LIMIT,
-            has_source=store.run_has_source_text(_db(), run["id"]),
-            file_level_errors=any(
-                v.get("row") is None and v.get("severity") != "warning"
-                for v in run["violations"]
-            ),
-        )
-    )
-
-
-def _csv_download(rows, filename):
-    output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-    for row in rows:
-        writer.writerow([_csv_safe(cell) for cell in row])
-    return _public(
-        Response(
-            output.getvalue(),
-            mimetype="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
-    )
-
-
-def split_rows(text, bad_row_numbers):
-    """Split CSV text into (header, clean rows, bad rows).
-
-    Row numbers are 1-based data rows, counted the way engine.parse_csv_text
-    counts them (blank lines skipped), so they match violation rows. The
-    shared parser caps bound legacy stored source text as well.
-    """
-    records = engine.csv_records(text)
-    header = next(records, [])
-    clean, bad = [], []
-    for row_no, row in enumerate(records, 1):
-        (bad if row_no in bad_row_numbers else clean).append(row)
-    return header, clean, bad
-
-@bp.route("/share/<token>/<kind>.csv")
-def share_download(token, kind):
-    if kind not in ("clean", "bad", "violations"):
-        return _unavailable()
-    link, run = _shared_run(token)
-    if run is None:
-        return _unavailable(invalid_token=True)
-    if kind == "violations":
-        rows = [[
-            "row", "column", "rule", "severity", "value", "acknowledged",
-        ]]
-        rows += [
-            [
-                v["row"] if v["row"] is not None else "",
-                v["column"] or "",
-                v["rule"],
-                v["severity"],
-                v["value"] if v["value"] is not None else "",
-                "yes" if v.get("acknowledged") else "",
-            ]
-            for v in run["violations"]
-        ]
-        if run["violations_truncated"]:
-            rows.append([
-                "", "", "truncated", "",
-                engine.truncation_notice(run), "",
-            ])
-        return _csv_download(rows, f"run-{run['id']}-violations.csv")
-    text = store.get_run_source_text(_db(), run["id"])
-    if text is None:
-        return _public(
-            Response(
-                "The source file for this run is no longer available. "
-                "Clean and problem row files cannot be downloaded.",
-                status=410,
-                mimetype="text/plain",
-            )
-        )
-    bad_numbers = set(run["bad_rows"])
-    try:
-        header, clean, bad = split_rows(text, bad_numbers)
-    except (ValueError, csv.Error) as exc:
-        return _public(Response(str(exc), status=413, mimetype="text/plain"))
-    return _csv_download(
-        [header, *(clean if kind == "clean" else bad)],
-        f"run-{run['id']}-{kind}-rows.csv",
-    )
+share_links.register(bp)
