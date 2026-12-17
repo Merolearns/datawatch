@@ -31,7 +31,7 @@ APP_MODULES = [
     "builder_forms.py", "secret_tokens.py",
     "auth_routes.py", "dashboard_routes.py",
     "account_export.py", "support_inbox.py",
-    "datasets.py",
+    "datasets.py", "contracts.py",
 ]
 
 
