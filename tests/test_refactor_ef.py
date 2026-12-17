@@ -42,6 +42,7 @@ APP_MODULES = [
     "store_init.py",
     "run_history.py", "ack_alerts.py",
     "cross_aggregate.py",
+    "schedules_alerts.py",
 ]
 
 
