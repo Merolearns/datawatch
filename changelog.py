@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: public share "
             "links moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: vendor "
+            "template definitions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: previous-secret "
             "sighting and alert records moved "
             "into their own focused module, "
