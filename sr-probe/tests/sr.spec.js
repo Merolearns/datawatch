@@ -31,6 +31,22 @@ const race = (p, ms, label) => Promise.race([
   new Promise((r) => setTimeout(() => r({ ok: false, err: `${label} timeout ${ms}ms` }), ms)),
 ]);
 
+// OS-level screenshot (caption panel / speech viewer visual capture)
+async function osShot(name) {
+  fs.mkdirSync("test-results", { recursive: true });
+  const file = `test-results/shot-${name}.png`;
+  if (process.platform === "darwin") return { file, ...(await run("screencapture", ["-x", file], 15000)) };
+  if (process.platform === "win32") {
+    const ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; " +
+      "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen; " +
+      "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; " +
+      "$g=[System.Drawing.Graphics]::FromImage($bmp); " +
+      "$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); " +
+      `$bmp.Save('${file.replaceAll("/", "\\")}'); Write-Output saved`;
+    return { file, ...(await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], 20000)) };
+  }
+  return { file, ok: false, out: "", err: "unsupported platform" };
+}
 // --- SR output-log capture (route 2) ---
 async function macCaptionDump() {
   const jxa = `
@@ -184,7 +200,10 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
         const off = (await phrases()).length;
         let actResult = null;
         const { snaps } = await withLogPoll(l, lang, async () => {
+          const shots = [];
           const cap = await race(async () => screenReader.capture(async () => {
+            const timers = [2500, 6000, 11000].map((ms, i) =>
+              setTimeout(() => { osShot(`${lang}-act-${i}`).then((s) => shots.push(s)); }, ms));
             if (foundAt >= 0) {
               actResult = await race(() => screenReader.act(), 15000, "act");
             } else {
@@ -192,7 +211,12 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
               await combo.press("Enter");
             }
             await page.waitForTimeout(12000);
+            timers.forEach(clearTimeout);
           }), 45000, "capture-act");
+          await page.waitForTimeout(2500);
+          shots.push(await osShot(`${lang}-act-final`));
+          l.log("os-screenshots", { shots: shots.map((s) => ({ file: s.file, ok: s.ok, err: s.err })) });
+          await page.keyboard.press("Escape").catch(() => {});
           l.log("act-capture", { actResult, capture: cap.ok ? cap.v : cap.err });
           return cap;
         });
@@ -284,9 +308,10 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
         for (let i = 0; i < back; i++) { await page.keyboard.press("Shift+Tab"); await page.waitForTimeout(600); }
         const off3 = (await phrases()).length;
         await race(async () => screenReader.capture(async () => {
-          await page.keyboard.press("Space"); await page.waitForTimeout(15000);
+          await page.keyboard.press("Space"); await page.waitForTimeout(30000);
         }), 40000, "capture-turnstile-space");
         l.spoken.turnstileSpacePhrases = (await phrases()).slice(off3);
+        l.log("turnstile-screenshot", await osShot("en-turnstile-after-space"));
         l.log("turnstile-space", { back, phrases: l.spoken.turnstileSpacePhrases });
       }
       const snap2 = await page.evaluate(() => ({
