@@ -166,7 +166,7 @@ def test_counts_and_purge_before_signing_table(client, db):
 
 def test_scheduler_daily_purge_and_readme_note():
     root = Path(__file__).resolve().parent.parent
-    monitor_src = (root / "monitor.py").read_text()
+    monitor_src = (root / "scheduler.py").read_text()
     daily = monitor_src.split(
         "if last_purge_day[0] != today:")[1].split(
         "# Hourly, not daily")[0]

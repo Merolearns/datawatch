@@ -232,7 +232,8 @@ def test_limiter_purge_runs_hourly(tmp_path):
     # The scheduler settles limiter rows in its hourly
     # block, not the daily one, so an idle system does
     # not keep expired rows for up to a day.
-    source = Path(monitor.__file__).read_text(
+    source = (Path(monitor.__file__).parent
+              / "scheduler.py").read_text(
         encoding="utf-8")
     hourly = source.split("if last_alert_hour[0] != hour:")[1]
     assert "purge_ops_reauth_failures(db_path)" in hourly
