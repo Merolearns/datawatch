@@ -10,6 +10,7 @@ import checker
 import engine
 import monitor
 import netguard
+import ingest_account
 import recurring
 import store
 from app import create_app
@@ -31,9 +32,9 @@ def _env(monkeypatch):
     monkeypatch.setenv("DATAWATCH_NO_SCHEDULER", "1")
     monkeypatch.setenv("DATAWATCH_WEBHOOK_SYNC", "1")
     monkeypatch.delenv("DATAWATCH_PUBLIC_ORIGIN", raising=False)
-    monkeypatch.setattr(recurring, "ingest_limiter", recurring.KeyRateLimiter())
+    monkeypatch.setattr(ingest_account, "ingest_limiter", recurring.KeyRateLimiter())
     monkeypatch.setattr(
-        recurring, "account_ingest_limiter", recurring.KeyRateLimiter(limit=120)
+        ingest_account, "account_ingest_limiter", recurring.KeyRateLimiter(limit=120)
     )
 
 

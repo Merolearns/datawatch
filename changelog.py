@@ -15,6 +15,10 @@ ENTRIES = [
             "event definitions moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the account "
+            "page, API keys, and ingest API "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: operator "
             "actions moved into their own "
             "focused module, with behavior "

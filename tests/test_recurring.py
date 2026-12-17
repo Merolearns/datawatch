@@ -11,6 +11,7 @@ import pytest
 
 import monitor
 import netguard
+import ingest_account
 import recurring
 import store
 from app import create_app
@@ -32,8 +33,8 @@ def _env(monkeypatch):
     monkeypatch.setenv("DATAWATCH_NO_SCHEDULER", "1")
     monkeypatch.setenv("DATAWATCH_WEBHOOK_SYNC", "1")
     monkeypatch.delenv("DATAWATCH_PUBLIC_ORIGIN", raising=False)
-    monkeypatch.setattr(recurring, "ingest_limiter", recurring.KeyRateLimiter())
-    monkeypatch.setattr(recurring, "account_ingest_limiter", recurring.KeyRateLimiter(limit=120))
+    monkeypatch.setattr(ingest_account, "ingest_limiter", recurring.KeyRateLimiter())
+    monkeypatch.setattr(ingest_account, "account_ingest_limiter", recurring.KeyRateLimiter(limit=120))
 
 
 @pytest.fixture
@@ -203,13 +204,13 @@ def test_ingest_bad_bodies(client, db, monkeypatch):
     assert client.post(url, data=b"\xff\xfe\x00", headers=headers).status_code == 400
     huge = client.post(url, data=b"a\n" + b"x" * (5 * 1024 * 1024), headers=headers)
     assert huge.status_code == 413 and huge.is_json
-    monkeypatch.setattr(recurring, "MAX_INGEST_BYTES", 10)
+    monkeypatch.setattr(ingest_account, "MAX_INGEST_BYTES", 10)
     big = client.post(url, data=CLEAN, headers=headers)
     assert big.status_code == 413 and big.is_json
 
 
 def test_ingest_rate_limit_per_key(client, db, monkeypatch):
-    monkeypatch.setattr(recurring, "ingest_limiter", recurring.KeyRateLimiter(limit=2))
+    monkeypatch.setattr(ingest_account, "ingest_limiter", recurring.KeyRateLimiter(limit=2))
     dataset_id = make_dataset(db)
     headers = {"X-API-Key": make_key(client)}
     url = f"/api/datasets/{dataset_id}/ingest"
@@ -801,8 +802,8 @@ def test_api_key_cap_is_atomic(db, client):
 
 
 def test_account_rate_limit_survives_key_rotation(db, client, monkeypatch):
-    monkeypatch.setattr(recurring, "ingest_limiter", recurring.KeyRateLimiter(limit=1))
-    monkeypatch.setattr(recurring, "account_ingest_limiter", recurring.KeyRateLimiter(limit=2))
+    monkeypatch.setattr(ingest_account, "ingest_limiter", recurring.KeyRateLimiter(limit=1))
+    monkeypatch.setattr(ingest_account, "account_ingest_limiter", recurring.KeyRateLimiter(limit=2))
     url = f"/api/datasets/{make_dataset(db)}/ingest"
     for _ in range(2):
         key = make_key(client)
