@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: cross-rule "
             "validation and descriptions moved "
+            "Internal maintenance: schedules, "
+            "alert rules, and alerts moved "
             "into their own focused module, "
             "with behavior unchanged.",
             "Internal maintenance: support "

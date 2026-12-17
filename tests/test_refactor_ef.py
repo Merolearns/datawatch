@@ -43,6 +43,7 @@ APP_MODULES = [
     "run_history.py", "ack_alerts.py",
     "cross_aggregate.py",
     "cross_validation.py",
+    "schedules_alerts.py",
 ]
 
 
