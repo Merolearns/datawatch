@@ -33,27 +33,22 @@ const race = (p, ms, label) => Promise.race([
 
 // --- SR output-log capture (route 2) ---
 async function macCaptionDump() {
-  const script = [
-    'tell application "System Events"',
-    '  set out to ""',
-    '  repeat with p in (every process whose name contains "VoiceOver")',
-    '    set out to out & "PROC:" & (name of p) & linefeed',
-    '    repeat with w in (every window of p)',
-    '      set out to out & "WIN:" & (name of w) & linefeed',
-    '      try',
-    '        set out to out & "TEXT:" & ((value of every static text of w) as string) & linefeed',
-    '      end try',
-    '      try',
-    '        repeat with g in (every group of w)',
-    '          set out to out & "GTEXT:" & ((value of every static text of g) as string) & linefeed',
-    '        end try',
-    '      end try',
-    '    end repeat',
-    '  end repeat',
-    '  return out',
-    'end tell',
-  ].join("\n");
-  return run("osascript", ["-e", script]);
+  const jxa = `
+    const se = Application("System Events");
+    let out = [];
+    for (const proc of se.processes()) {
+      let name = ""; try { name = proc.name(); } catch (e) {}
+      if (!/VoiceOver/.test(name)) continue;
+      out.push("PROC:" + name);
+      for (const w of proc.windows()) {
+        try { out.push("WIN:" + w.name()); } catch (e) {}
+        try { for (const s of w.staticTexts()) out.push("TEXT:" + s.value()); } catch (e) { out.push("ERR:" + e); }
+        try { for (const g of w.groups()) for (const s of g.staticTexts()) out.push("GTEXT:" + s.value()); } catch (e) {}
+        try { for (const a of w.textAreas()) out.push("AREA:" + a.value()); } catch (e) {}
+      }
+    }
+    out.join("\\n");`;
+  return run("osascript", ["-l", "JavaScript", "-e", jxa]);
 }
 function winNvdaLogPaths() {
   const roots = [process.env.TEMP, process.env.TMP, process.env.APPDATA && path.join(process.env.APPDATA, "nvda"),
@@ -83,7 +78,7 @@ async function winSpeechViewerDump() {
     "foreach($w in $wins){ $n=$w.Current.Name; if($n -match 'NVDA|Speech'){",
     " Write-Output \"WIN:$n\";",
     " $els=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition);",
-    " foreach($e in $els){ try{ $v=$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if($v){ Write-Output (\"VAL:\"+$v.Current.Value) } }catch{};",
+    " foreach($e in $els){ if($e.Current.Name){ Write-Output (\"NAME:\"+$e.Current.Name) }; try{ $v=$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if($v){ Write-Output (\"VAL:\"+$v.Current.Value) } }catch{};",
     "  try{ $t=$e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); if($t){ Write-Output (\"TEXT:\"+$t.DocumentRange.GetText(2000)) } }catch{} } } }",
   ].join(" ");
   return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], 20000);
@@ -171,15 +166,17 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
 
         // Route 1: SR-cursor navigation to the option, then act().
         let foundAt = -1; const navTrail = [];
-        for (let i = 0; i < 25; i++) {
-          const r = await race(() => screenReader.next(), 10000, "next");
-          await page.waitForTimeout(700);
+        for (let i = 0; i < 8; i++) {
           const item = await race(() => screenReader.itemText(), 8000, "itemText");
           const last = await race(() => screenReader.lastSpokenPhrase(), 8000, "lastSpoken");
           const seen = `${item.v ?? ""} | ${last.v ?? ""}`;
-          navTrail.push({ i, nextOk: r.ok, seen: seen.slice(0, 200) });
-          if (/Pollak Library/.test(seen) && /(Study|Estudio|دراسة)/.test(seen)) { foundAt = i; break; }
-          if (!r.ok && i > 4) break;
+          navTrail.push({ i, seen: seen.slice(0, 200) });
+          if (/Pollak Library/.test(seen) && /(Study|Estudio|دراسة)/.test(seen) && !/Titan/.test(seen)) { foundAt = i; break; }
+          const move = /Titan Shops/.test(seen) ? "previous" : "next";
+          navTrail.push({ i, move });
+          const r = await race(() => screenReader[move](), 10000, move);
+          navTrail.push({ i, moveOk: r.ok, moveErr: r.err });
+          await page.waitForTimeout(900);
         }
         l.log("sr-nav-to-option", { foundAt, navTrail });
         l.spoken.optionFoundBySrNav = foundAt >= 0;
@@ -241,7 +238,7 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
       await gotoLang(l, "en", "en-register", "#/register");
       await page.locator("#auth-email").waitFor({ state: "visible", timeout: 30000 });
       let snap = null;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 15; i++) {
         snap = await page.evaluate(() => {
           const f = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
           return { widgetHost: !!document.querySelector(".turnstile-widget"),
@@ -276,6 +273,22 @@ test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({
       }
       l.spoken.tabPath = tabPath;
       l.spoken.widgetSpoken = tabPath.flatMap((t) => t.phrases).find((p) => /turnstile|cloudflare|verify|human|bot/i.test(p)) ?? null;
+      // Native checkbox activation (real-user Space on the spoken
+      // checkbox stop; own site, no solver, form NOT submitted).
+      const widgetTab = tabPath.findIndex((t) => t.phrases.some((p) => /Verify you are human/.test(p)));
+      l.spoken.widgetTabIndex = widgetTab;
+      if (widgetTab >= 0) {
+        // Tab back from wherever the walk ended to the checkbox stop:
+        // walk was 8 tabs from email; checkbox was stop widgetTab.
+        const back = tabPath.length - 1 - widgetTab;
+        for (let i = 0; i < back; i++) { await page.keyboard.press("Shift+Tab"); await page.waitForTimeout(600); }
+        const off3 = (await phrases()).length;
+        await race(async () => screenReader.capture(async () => {
+          await page.keyboard.press("Space"); await page.waitForTimeout(15000);
+        }), 40000, "capture-turnstile-space");
+        l.spoken.turnstileSpacePhrases = (await phrases()).slice(off3);
+        l.log("turnstile-space", { back, phrases: l.spoken.turnstileSpacePhrases });
+      }
       const snap2 = await page.evaluate(() => ({
         tokenPresent: !!document.querySelector('input[name="cf-turnstile-response"]')?.value,
         submitDisabled: [...document.querySelectorAll("button[type=submit]")].map((b) => b.disabled) }));
