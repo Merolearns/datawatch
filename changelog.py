@@ -15,6 +15,11 @@ ENTRIES = [
             "signing secret encryption moved "
             "into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: warning "
+            "acknowledgement review deadlines, "
+            "dataset archive, and review queues "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: row "
             "validation and run comparison "
             "moved into their own focused "
