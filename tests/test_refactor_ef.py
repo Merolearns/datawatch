@@ -68,6 +68,7 @@ APP_MODULES = [
     "guard_metadata.py",
     "signing_purge.py",
     "group_rename_transitions.py",
+    "recurring_settings.py",
 ]
 
 

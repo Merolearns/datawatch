@@ -16,6 +16,7 @@ import monitor
 import webhook_hourly
 import netguard
 import recurring
+import recurring_settings
 import store
 from app import create_app
 
@@ -188,7 +189,7 @@ def test_fetch_now_hourly_cap(client, db, monkeypatch):
         db, dataset_id,
         {"source_url": "https://example.com/orders.csv"})
     monkeypatch.setattr(
-        recurring, "fetch_now_limiter",
+        recurring_settings, "fetch_now_limiter",
         recurring.KeyRateLimiter(limit=1, window=3600))
     monkeypatch.setattr(
         netguard, "fetch_https_file",

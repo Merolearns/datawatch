@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: plain word "
             "cross-rule descriptions moved "
+            "Internal maintenance: recurring "
+            "settings and manual fetch moved "
             "into their own focused module, "
             "with behavior unchanged.",
             "Internal maintenance: cross-rule "
