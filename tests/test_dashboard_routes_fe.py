@@ -67,9 +67,13 @@ def test_no_prefixed_endpoints_and_total_110(tmp_path):
 
 def test_views_live_in_dashboard_routes(tmp_path):
     app = create_app(db_path=str(tmp_path / "fe.db"))
-    for _, _, endpoint in DASHBOARD_ROUTES | RUN_ROUTES:
+    for _, _, endpoint in DASHBOARD_ROUTES:
         view = app.view_functions[endpoint]
         assert view.__module__ == "dashboard_routes", endpoint
+    # Track HU moved the digest/alerts/runs group to run_routes.
+    for _, _, endpoint in RUN_ROUTES:
+        view = app.view_functions[endpoint]
+        assert view.__module__ == "run_routes", endpoint
 
 
 def test_import_helper_identity(tmp_path):

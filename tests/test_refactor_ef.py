@@ -41,7 +41,7 @@ APP_MODULES = [
     "builder_forms.py", "builder_cross_forms.py",
     "secret_tokens.py",
     "create_tokens.py", "previous_secret.py",
-    "auth_routes.py", "dashboard_routes.py",
+    "auth_routes.py", "dashboard_routes.py", "run_routes.py",
     "account_export.py", "account_delete.py", "export_caps.py",
     "support_inbox.py",
     "support_inbox_core.py",
