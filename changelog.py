@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: public "
+            "checker pages moved into their "
+            "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: public share "
             "links moved into their own focused "
             "module, with behavior unchanged.",

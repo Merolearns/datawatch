@@ -20,7 +20,7 @@ import store
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_MODULES = [
-    "app.py", "auth.py", "checker.py", "checker_templates.py", "digest.py", "edge.py",
+    "app.py", "auth.py", "checker.py", "checker_routes.py", "checker_templates.py", "digest.py", "edge.py",
     "engine.py", "events.py", "mailer.py", "monitor.py", "pilot.py",
     "recurring.py", "store.py", "trust.py", "admin_ops.py",
     "support_routes.py", "support_drafts.py",
