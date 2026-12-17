@@ -299,6 +299,10 @@ def logout():
 
 
 def register(app):
+    if "login_limiters" in app.extensions:
+        # A second registration must not reset throttling or
+        # reopen the signup gate on a live app (review, FB).
+        raise RuntimeError("auth routes already registered")
     # Layered login throttle (see login()): pair, IP, and the
     # aggregate account brake. Per-app state, as before.
     app.extensions["login_limiters"] = {
