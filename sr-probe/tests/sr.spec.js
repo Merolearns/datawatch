@@ -116,7 +116,7 @@ async function runLeg(page, screenReader, lang, { full }) {
     }
 
     // --- Search leg: the A162 proof. Enter directly, no ArrowDown.
-    const comboLabel = await combo.getAttribute("aria-label");
+    const comboLabel = await combo.evaluate((e) => e.getAttribute("aria-label") || document.querySelector(`label[for="${e.id}"]`)?.textContent?.trim() || e.closest("label")?.textContent?.trim() || "");
     assert("combobox-name", EXPECT[lang].comboName.test(comboLabel ?? ""), comboLabel);
     log("search-focus", await delta(() => combo.focus()));
     await combo.fill("lib");
@@ -150,7 +150,7 @@ async function runLeg(page, screenReader, lang, { full }) {
       JSON.stringify(regionBefore),
     );
 
-    await combo.press("Enter"); // active index 0 = Pollak Library
+    log("search-enter", await delta(() => combo.press("Enter"))); // active index 0 = Pollak Library
     const heard = await waitForPhrase(EXPECT[lang].headedPhrase);
     log("headed-to-spoken-wait", heard);
     const regionAfter = await page.evaluate(() => {
@@ -169,8 +169,8 @@ async function runLeg(page, screenReader, lang, { full }) {
       expect.soft(pass, `${lang} headed-to spoken (soft: voice-dependent)`).toBe(true);
     }
 
-    // --- Lot dialog leg (all languages, abbreviated).
-    try {
+    // --- Lot dialog leg (EN full; ES/AR dialog is manual-session leg).
+    if (full) try {
       const card = page.getByRole("button", { name: /spaces free/i }).first();
       await card.scrollIntoViewIfNeeded();
       const d = await delta(() => card.click());
