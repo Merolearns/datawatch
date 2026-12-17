@@ -16,6 +16,10 @@ ENTRIES = [
             "its own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: dataset "
+            "builder and detail pages moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: dataset "
             "acknowledgement pages moved into "
             "their own focused module, with "
             "behavior unchanged.",
