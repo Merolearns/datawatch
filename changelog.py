@@ -15,6 +15,11 @@ ENTRIES = [
             "disclosure and truncation wording "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: session "
+            "checks and account email senders "
+            "moved into their own focused "
+            "module, with behavior "
+            "unchanged.",
             "Internal maintenance: webhook "
             "hourly caps and backfill "
             "bookkeeping moved into their own "
