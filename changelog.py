@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: api key "
             "and share link storage moved "
             "into their own focused module, "
+            "Internal maintenance: warning "
+            "acknowledgement matching moved "
+            "into its own focused module, "
             "with behavior unchanged.",
             "Internal maintenance: webhook "
             "delivery log, email, timezone, "
