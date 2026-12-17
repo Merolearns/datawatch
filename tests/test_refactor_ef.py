@@ -30,7 +30,7 @@ APP_MODULES = [
     "ack_routes.py", "scheduler.py", "builder_routes.py",
     "route_helpers.py",
     "builder_forms.py", "secret_tokens.py",
-    "create_tokens.py",
+    "create_tokens.py", "previous_secret.py",
     "auth_routes.py", "dashboard_routes.py",
     "account_export.py", "support_inbox.py",
     "support_inbox_core.py",
