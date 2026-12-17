@@ -1,73 +1,164 @@
-// D402 row-52 headed SR legs (Guidepup real NVDA/VoiceOver, GitHub
-// Actions temp branch a161-sr-probe, $0, probe-only, public preview
-// URL only, throwaway demo sign-in; no product change).
-// NEW vs D161/D185/D205/D300 (all VoiceOver legs were WebKit/Safari):
-//  (1) VoiceOver + Chromium HEADED job (SR_BROWSER=chromium on macOS)
-//      — untried reader/browser pairing, real user combination.
-//  (2) Headed-to settle variation: Enter inside capture, then Tab
-//      away after 3 s inside the SAME capture (focus move may flush
-//      VoiceOver's polite queue past the combobox hint), 15 s total.
-//  (3) Production Turnstile widget SR evaluation (D291 deployed it;
-//      keyboard/AX only so far, never SR): register surface EN/ES/AR
-//      — widget host + localized hint DOM, iframe title/name, SR
-//      next() traversal spoken around the widget, Tab-into-widget
-//      capture, frame AX snapshot via Playwright frames, token
-//      presence recorded (automated token withheld is expected and
-//      recorded, not a DOM failure).
-// DOM hard-asserted; spoken recorded verbatim per leg; final expect:
-// EN headed-to spoken at Enter/Tab-flush in >=1 leg (red job +
-// complete evidence = honest unsettled; NVDA is control).
+// D458 row-52 NEW-evidence attempt, different lawful routes only:
+//  (1) Native SR activation: SR cursor navigated to the combobox
+//      option, then screenReader.act() (VoiceOver VO+Space / NVDA
+//      default action) — prior tracks used Enter/click/interact+Enter,
+//      never act() on the option itself. EN/ES/AR.
+//  (2) SR output-log capture independent of Guidepup phrase log:
+//      macOS VoiceOver caption-panel window text via System Events
+//      polled during the capture; Windows NVDA log files + Speech
+//      Viewer window text via UIA, searched for the headed-to text.
+//  (3) Alternative browser channel: Firefox jobs (NVDA+Firefox,
+//      VoiceOver+Firefox) alongside Chromium/WebKit controls.
+//  (4) Register/Turnstile EN leg per pairing (token presence in
+//      Firefox pairings is new; recorded, not DOM-asserted).
+// DOM hard-asserted; spoken/log verbatim; final expect EN headed-to
+// captured at activation (phrase log OR SR output log) in >=1 leg.
 import { screenReaderTest as test } from "@guidepup/playwright";
 import { expect } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
 import { EXPECT } from "./assertions.mjs";
 
 const URL = "https://smartpark-preview.pages.dev/";
+const run = (cmd, args, timeout = 8000) => new Promise((res) => {
+  execFile(cmd, args, { timeout, maxBuffer: 1024 * 1024 }, (e, stdout, stderr) =>
+    res({ ok: !e, out: String(stdout || "").slice(0, 4000), err: String(stderr || e?.message || "").slice(0, 500) }));
+});
+const race = (p, ms, label) => Promise.race([
+  Promise.resolve().then(p).then((v) => ({ ok: true, v })).catch((e) => ({ ok: false, err: String(e).slice(0, 300) })),
+  new Promise((r) => setTimeout(() => r({ ok: false, err: `${label} timeout ${ms}ms` }), ms)),
+]);
 
-test("D402 headed SR: VO-Chromium pairing + headed-to Tab-flush + Turnstile SR", async ({ page, screenReader }) => {
-  test.setTimeout(12 * 60 * 1000);
-  const ev = { track: "D402", platform: process.platform, osRelease: os.release(), node: process.version, srBrowser: process.env.SR_BROWSER || "(default)", url: URL, startedAt: new Date().toISOString(), legs: [] };
+// --- SR output-log capture (route 2) ---
+async function macCaptionDump() {
+  const script = [
+    'tell application "System Events"',
+    '  set out to ""',
+    '  repeat with p in (every process whose name contains "VoiceOver")',
+    '    set out to out & "PROC:" & (name of p) & linefeed',
+    '    repeat with w in (every window of p)',
+    '      set out to out & "WIN:" & (name of w) & linefeed',
+    '      try',
+    '        set out to out & "TEXT:" & ((value of every static text of w) as string) & linefeed',
+    '      end try',
+    '      try',
+    '        repeat with g in (every group of w)',
+    '          set out to out & "GTEXT:" & ((value of every static text of g) as string) & linefeed',
+    '        end try',
+    '      end try',
+    '    end repeat',
+    '  end repeat',
+    '  return out',
+    'end tell',
+  ].join("\n");
+  return run("osascript", ["-e", script]);
+}
+function winNvdaLogPaths() {
+  const roots = [process.env.TEMP, process.env.TMP, process.env.APPDATA && path.join(process.env.APPDATA, "nvda"),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "nvda")].filter(Boolean);
+  const found = [];
+  for (const r of roots) for (const n of ["nvda.log", "nvda-old.log"]) {
+    const p = path.join(r, n);
+    try { const s = fs.statSync(p); found.push({ path: p, size: s.size }); } catch {}
+  }
+  return found;
+}
+function winLogSearch(re) {
+  const hits = [];
+  for (const f of winNvdaLogPaths()) {
+    try {
+      const txt = fs.readFileSync(f.path, "utf8").slice(-512 * 1024);
+      for (const line of txt.split(/\r?\n/)) if (re.test(line)) hits.push({ path: f.path, line: line.slice(0, 400) });
+    } catch (e) { hits.push({ path: f.path, error: String(e).slice(0, 200) }); }
+  }
+  return hits;
+}
+async function winSpeechViewerDump() {
+  const ps = [
+    "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;",
+    "$root=[System.Windows.Automation.AutomationElement]::RootElement;",
+    "$wins=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition);",
+    "foreach($w in $wins){ $n=$w.Current.Name; if($n -match 'NVDA|Speech'){",
+    " Write-Output \"WIN:$n\";",
+    " $els=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition);",
+    " foreach($e in $els){ try{ $v=$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if($v){ Write-Output (\"VAL:\"+$v.Current.Value) } }catch{};",
+    "  try{ $t=$e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); if($t){ Write-Output (\"TEXT:\"+$t.DocumentRange.GetText(2000)) } }catch{} } } }",
+  ].join(" ");
+  return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], 20000);
+}
+
+test("D458 headed SR: native act() + SR output-log + Firefox pairings", async ({ page, screenReader }) => {
+  test.setTimeout(14 * 60 * 1000);
+  const ev = { track: "D458", platform: process.platform, osRelease: os.release(), node: process.version,
+    srBrowser: process.env.SR_BROWSER || "(default)", url: URL, startedAt: new Date().toISOString(), legs: [] };
   const phrases = async () => (await screenReader.spokenPhraseLog()).map(String);
   function leg(name) {
     const l = { leg: name, steps: [], assertions: [], spoken: {} };
-    l.log = (step, data) => { l.steps.push({ step, ...data }); console.log(`D402 ${name} ${step} ${JSON.stringify(data)}`); };
-    l.assert = (n, pass, detail) => { l.assertions.push({ name: n, pass: !!pass, detail: String(detail ?? "") }); l.log(`assert:${n}`, { pass: !!pass, detail: String(detail ?? "") }); return !!pass; };
+    l.log = (step, data) => { l.steps.push({ step, ...data }); console.log(`D458 ${name} ${step} ${JSON.stringify(data).slice(0, 900)}`); };
+    l.assert = (n, pass, detail) => { l.assertions.push({ name: n, pass: !!pass, detail: String(detail ?? "") }); l.log(`assert:${n}`, { pass: !!pass, detail: String(detail ?? "").slice(0, 300) }); return !!pass; };
     ev.legs.push(l); return l;
   }
   async function gotoLang(l, lang, tag, hash = "") {
-    await page.goto(`${URL}?d402=${tag}-${Date.now()}${hash}`, { waitUntil: "load", timeout: 60000 });
+    await page.goto(`${URL}?d458=${tag}-${Date.now()}${hash}`, { waitUntil: "load", timeout: 60000 });
     await page.evaluate((v) => { try { localStorage.clear(); localStorage.setItem("smartpark-lang", v); } catch {} }, lang);
     await page.reload({ waitUntil: "load", timeout: 60000 });
     await page.waitForTimeout(3000);
-    const meta = await page.evaluate(() => ({
-      htmlLang: document.documentElement.lang, dir: document.documentElement.dir, hash: location.hash,
-      scripts: [...document.querySelectorAll("script[src]")].map((s) => s.src.split("/").pop()),
-    }));
+    const meta = await page.evaluate(() => ({ htmlLang: document.documentElement.lang, dir: document.documentElement.dir,
+      hash: location.hash, scripts: [...document.querySelectorAll("script[src]")].map((s) => s.src.split("/").pop()) }));
     l.log("landing", meta); l.meta = meta; return meta;
-  }
-  async function captureWait(l, label, action, waitMs) {
-    const off = (await phrases()).length;
-    const cap = await screenReader.capture(async () => { await action(); await page.waitForTimeout(waitMs); })
-      .catch((e) => ({ error: String(e).slice(0, 300) }));
-    const newPhrases = (await phrases()).slice(off);
-    l.log(label, { capture: cap, newPhrases });
-    return newPhrases;
   }
   const regions = () => page.evaluate(() => {
     const el = document.querySelector('.picker-selected [role="status"]');
-    const bb = document.querySelector('[data-lot-announcer="true"]');
-    return { headedText: el?.textContent ?? null, headedLive: el?.getAttribute("aria-live") ?? null, bestBetText: bb?.textContent ?? null, focusId: document.activeElement?.id ?? null };
+    return { headedText: el?.textContent ?? null, headedLive: el?.getAttribute("aria-live") ?? null,
+      focusId: document.activeElement?.id ?? null };
   });
+  // Poll SR output log while an action+capture runs; returns snapshots.
+  async function withLogPoll(l, lang, fn) {
+    const snaps = [];
+    let stop = false;
+    const poller = (async () => {
+      while (!stop) {
+        if (process.platform === "darwin") {
+          const d = await macCaptionDump();
+          snaps.push({ t: Date.now(), caption: d.out, err: d.err || undefined });
+        } else if (process.platform === "win32") {
+          snaps.push({ t: Date.now(), logHits: winLogSearch(EXPECT[lang].headedPhrase), logPaths: winNvdaLogPaths() });
+        }
+        await page.waitForTimeout(1500).catch(() => {});
+      }
+    })();
+    try { return { result: await fn(), snaps }; }
+    finally { stop = true; await Promise.race([poller, page.waitForTimeout(9000)]); }
+  }
+  const logHit = (lang, snaps, extra = "") => {
+    const re = EXPECT[lang].headedPhrase;
+    if (re.test(extra)) return extra.match(new RegExp(`.{0,60}${re.source}.{0,60}`))?.[0] ?? "hit";
+    for (const s of snaps) {
+      if (s.caption && re.test(s.caption)) return s.caption.split("\n").find((x) => re.test(x))?.slice(0, 400);
+      if (s.logHits?.length) return s.logHits[0].line;
+    }
+    return null;
+  };
 
   try {
-    await screenReader.navigateToWebContent().catch((e) => console.log("navigateToWebContent err", String(e).slice(0, 200)));
+    // SR environment probe (caption prefs / NVDA log locations)
+    const envLeg = leg("sr-env-probe");
+    if (process.platform === "darwin") {
+      const d = await run("defaults", ["read", "com.apple.VoiceOver4/default"]);
+      envLeg.log("vo-defaults-caption-lines", { lines: d.out.split("\n").filter((x) => /caption/i.test(x)), err: d.err });
+      envLeg.log("caption-dump-baseline", await macCaptionDump());
+    } else if (process.platform === "win32") {
+      envLeg.log("nvda-log-paths", { paths: winNvdaLogPaths() });
+      envLeg.log("speech-viewer-baseline", await winSpeechViewerDump());
+    }
+    await race(() => screenReader.navigateToWebContent(), 20000, "navigateToWebContent");
 
-    // --- HEADED-TO Tab-flush settle, EN/ES/AR
     for (const lang of ["en", "es", "ar"]) {
-      const l = leg(`${lang}-headed-tabflush`);
+      const l = leg(`${lang}-headed-native-act`);
       try {
-        await gotoLang(l, lang, `${lang}-headed`);
+        await gotoLang(l, lang, `${lang}-act`);
         await page.locator("#place-search").waitFor({ state: "visible", timeout: 30000 });
         const combo = page.locator("#place-search");
         await combo.focus();
@@ -76,108 +167,136 @@ test("D402 headed SR: VO-Chromium pairing + headed-to Tab-flush + Turnstile SR",
         const optionTexts = await page.getByRole("option").allTextContents();
         l.log("typed-real-keystrokes", { optionTexts });
         l.assert("option-spaced-dom", optionTexts.includes(EXPECT[lang].optionText), optionTexts.join(" | "));
-        await page.waitForTimeout(8000); // combobox hint finishes
-        l.log("regions-before", await regions());
-        const np = await captureWait(l, "enter-then-tab-capture-15s", async () => {
-          await combo.press("Enter");
-          await page.waitForTimeout(3000);
-          await page.keyboard.press("Tab");
-        }, 12000);
-        const after = await regions(); l.log("regions-after", after);
-        l.assert("headed-to-dom-text", after.headedText === EXPECT[lang].headed, after.headedText);
-        l.spoken.headedAtEnterOrTab = np.find((p) => EXPECT[lang].headedPhrase.test(p)) ?? null;
-        l.spoken.bestBet = np.find((p) => /Best bet:|Mejor opción|أفضل خيار/.test(p)) ?? null;
-        l.spoken.allCapturePhrases = np;
-        // navigation-after reachability (never counts as at-Enter)
-        const nav = [];
-        for (let i = 0; i < 6; i++) {
-          const off = (await phrases()).length;
-          await screenReader.next().catch(() => {});
-          await page.waitForTimeout(1000);
-          const n2 = (await phrases()).slice(off); nav.push(...n2);
-          l.log(`nav-next-${i}`, { newPhrases: n2 });
-          if (n2.some((p) => EXPECT[lang].headedPhrase.test(p))) break;
+        await page.waitForTimeout(6000); // combobox hint finishes
+
+        // Route 1: SR-cursor navigation to the option, then act().
+        let foundAt = -1; const navTrail = [];
+        for (let i = 0; i < 25; i++) {
+          const r = await race(() => screenReader.next(), 10000, "next");
+          await page.waitForTimeout(700);
+          const item = await race(() => screenReader.itemText(), 8000, "itemText");
+          const last = await race(() => screenReader.lastSpokenPhrase(), 8000, "lastSpoken");
+          const seen = `${item.v ?? ""} | ${last.v ?? ""}`;
+          navTrail.push({ i, nextOk: r.ok, seen: seen.slice(0, 200) });
+          if (/Pollak Library/.test(seen) && /(Study|Estudio|دراسة)/.test(seen)) { foundAt = i; break; }
+          if (!r.ok && i > 4) break;
         }
-        l.spoken.headedByNavigation = nav.find((p) => EXPECT[lang].headedPhrase.test(p)) ?? null;
-        l.log("spoken-verdict", l.spoken);
+        l.log("sr-nav-to-option", { foundAt, navTrail });
+        l.spoken.optionFoundBySrNav = foundAt >= 0;
+
+        const off = (await phrases()).length;
+        let actResult = null;
+        const { snaps } = await withLogPoll(l, lang, async () => {
+          const cap = await race(async () => screenReader.capture(async () => {
+            if (foundAt >= 0) {
+              actResult = await race(() => screenReader.act(), 15000, "act");
+            } else {
+              actResult = { ok: false, err: "option not reached by SR nav; Enter fallback" };
+              await combo.press("Enter");
+            }
+            await page.waitForTimeout(12000);
+          }), 45000, "capture-act");
+          l.log("act-capture", { actResult, capture: cap.ok ? cap.v : cap.err });
+          return cap;
+        });
+        const np = (await phrases()).slice(off);
+        const after = await regions(); l.log("regions-after-act", after);
+        // If act() did not select (DOM headed unset), Enter fallback in
+        // its own capture, recorded separately — never conflated.
+        let fallbackPhrases = null, fallbackSnaps = [];
+        if (after.headedText !== EXPECT[lang].headed) {
+          l.log("act-did-not-select-enter-fallback", { headedText: after.headedText });
+          await combo.focus().catch(() => {});
+          const off2 = (await phrases()).length;
+          const fb = await withLogPoll(l, lang, async () => {
+            await race(async () => screenReader.capture(async () => {
+              await combo.press("Enter"); await page.waitForTimeout(12000);
+            }), 45000, "capture-enter");
+          });
+          fallbackSnaps = fb.snaps;
+          fallbackPhrases = (await phrases()).slice(off2);
+          l.log("enter-fallback", { phrases: fallbackPhrases, regions: await regions() });
+        }
+        const finalRegions = await regions();
+        l.assert("headed-to-dom-text", finalRegions.headedText === EXPECT[lang].headed, finalRegions.headedText);
+        let viewer = "";
+        if (process.platform === "win32") {
+          const v = await winSpeechViewerDump(); viewer = v.out;
+          l.log("speech-viewer-after", v);
+        }
+        l.spoken.headedAtActPhraseLog = np.find((p) => EXPECT[lang].headedPhrase.test(p)) ?? null;
+        l.spoken.headedAtActSrLog = logHit(lang, snaps, viewer);
+        l.spoken.headedAtEnterFallbackPhraseLog = fallbackPhrases?.find((p) => EXPECT[lang].headedPhrase.test(p)) ?? null;
+        l.spoken.headedAtEnterFallbackSrLog = fallbackPhrases ? logHit(lang, fallbackSnaps, viewer) : null;
+        l.spoken.allActCapturePhrases = np;
+        l.spoken.captionSnapshots = snaps.map((s) => ({ t: s.t, caption: s.caption?.slice(0, 600), logHits: s.logHits, err: s.err })).slice(-12);
+        l.log("spoken-verdict", { actPhrase: l.spoken.headedAtActPhraseLog, actLog: l.spoken.headedAtActSrLog,
+          enterPhrase: l.spoken.headedAtEnterFallbackPhraseLog, enterLog: l.spoken.headedAtEnterFallbackSrLog, foundAt });
       } catch (e) { l.log("leg-error", { error: String(e).slice(0, 400) }); l.assert("leg-completed", false, String(e).slice(0, 200)); }
     }
 
-    // --- TURNSTILE production widget SR evaluation, register EN/ES/AR
-    for (const lang of ["en", "es", "ar"]) {
-      const l = leg(`${lang}-turnstile-register-sr`);
-      try {
-        await gotoLang(l, lang, `${lang}-register`, "#/register");
-        await page.locator("#auth-email").waitFor({ state: "visible", timeout: 30000 });
-        // wait for widget host + iframe (challenge script may be slow)
-        let snap = null;
-        for (let i = 0; i < 40; i++) {
-          snap = await page.evaluate(() => {
-            const f = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
-            return {
-              widgetHost: !!document.querySelector(".turnstile-widget"),
-              demoCheckbox: !!document.querySelector(".turnstile-demo"),
-              hint: document.querySelector(".turnstile-widget .hint-text")?.textContent?.trim() ?? null,
-              iframe: f ? { title: f.title, name: f.getAttribute("name"), ariaLabel: f.getAttribute("aria-label"), tabIndex: f.tabIndex } : null,
-              tokenPresent: !!document.querySelector('input[name="cf-turnstile-response"]')?.value,
-              submitDisabled: [...document.querySelectorAll("button[type=submit]")].map((b) => b.disabled),
-            };
-          });
-          if (snap.iframe) break;
-          await page.waitForTimeout(1000);
-        }
-        l.log("widget-snap", snap);
-        l.assert("widget-host-present", snap.widgetHost && !snap.demoCheckbox, JSON.stringify(snap));
-        l.assert("hint-localized-present", !!snap.hint && snap.hint.length > 10, snap.hint);
-        l.spoken.hintDom = snap.hint;
-        l.spoken.tokenPresent = snap.tokenPresent;
-        // frame AX snapshot (cross-origin via Playwright frame API)
-        const frameInfo = [];
-        for (const fr of page.frames()) {
-          if (/challenges\.cloudflare\.com/.test(fr.url())) {
-            const bodyText = await fr.evaluate(() => document.body?.innerText?.slice(0, 300) ?? null).catch((e) => `err:${String(e).slice(0, 120)}`);
-            const focusables = await fr.evaluate(() => [...document.querySelectorAll("input,button,[tabindex]")].map((el) => ({
-              tag: el.tagName, type: el.getAttribute("type"), ariaLabel: el.getAttribute("aria-label"),
-              ariaChecked: el.getAttribute("aria-checked"), role: el.getAttribute("role"),
-              label: el.id ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim() ?? null : null,
-            }))).catch((e) => `err:${String(e).slice(0, 120)}`);
-            frameInfo.push({ url: fr.url().slice(0, 100), bodyText, focusables });
-          }
-        }
-        l.log("frame-ax", { frameInfo });
-        l.spoken.frameInfo = frameInfo;
-        // SR traversal toward widget: focus email, Tab through form inside captures
-        await page.locator("#auth-email").focus();
-        await page.waitForTimeout(2000);
-        const tabPath = [];
-        for (let i = 0; i < 8; i++) {
-          const np = await captureWait(l, `tab-${i}`, () => page.keyboard.press("Tab"), 2500);
-          const foc = await page.evaluate(() => {
-            const a = document.activeElement;
-            return a ? { tag: a.tagName, id: a.id || null, type: a.getAttribute("type"),
-              isTurnstileIframe: a.tagName === "IFRAME" && (a.getAttribute("src") || "").includes("challenges.cloudflare"),
-              label: (a.getAttribute("aria-label") || a.textContent || "").trim().slice(0, 80) } : null;
-          });
-          tabPath.push({ foc, phrases: np });
-          l.log(`tab-focus-${i}`, { foc, phrases: np });
-          if (foc?.isTurnstileIframe) break;
-        }
-        l.spoken.tabPath = tabPath;
-        l.assert("tab-reaches-widget-or-submit", tabPath.some((t) => t.foc?.isTurnstileIframe) || tabPath.length === 8,
-          JSON.stringify(tabPath.map((t) => t.foc)));
-        l.spoken.widgetSpoken = tabPath.flatMap((t) => t.phrases).find((p) => /turnstile|cloudflare|verify|human|bot/i.test(p)) ?? null;
-        l.log("spoken-verdict", { widgetSpoken: l.spoken.widgetSpoken, tokenPresent: snap.tokenPresent });
-      } catch (e) { l.log("leg-error", { error: String(e).slice(0, 400) }); l.assert("leg-completed", false, String(e).slice(0, 200)); }
-    }
+    // Register / Turnstile EN leg for this pairing (token new in Firefox)
+    const l = leg("en-turnstile-register-sr");
+    try {
+      await gotoLang(l, "en", "en-register", "#/register");
+      await page.locator("#auth-email").waitFor({ state: "visible", timeout: 30000 });
+      let snap = null;
+      for (let i = 0; i < 40; i++) {
+        snap = await page.evaluate(() => {
+          const f = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
+          return { widgetHost: !!document.querySelector(".turnstile-widget"),
+            demoCheckbox: !!document.querySelector(".turnstile-demo"),
+            hint: document.querySelector(".turnstile-widget .hint-text")?.textContent?.trim() ?? null,
+            iframe: f ? { title: f.title, name: f.getAttribute("name"), ariaLabel: f.getAttribute("aria-label") } : null,
+            tokenPresent: !!document.querySelector('input[name="cf-turnstile-response"]')?.value,
+            submitDisabled: [...document.querySelectorAll("button[type=submit]")].map((b) => b.disabled) };
+        });
+        if (snap.iframe) break;
+        await page.waitForTimeout(1000);
+      }
+      l.log("widget-snap", snap);
+      l.assert("widget-host-present", snap.widgetHost && !snap.demoCheckbox, JSON.stringify(snap));
+      l.assert("hint-present", !!snap.hint && snap.hint.length > 10, snap.hint);
+      l.spoken.tokenPresent = snap.tokenPresent;
+      await page.locator("#auth-email").focus();
+      await page.waitForTimeout(2000);
+      const tabPath = [];
+      for (let i = 0; i < 8; i++) {
+        const off = (await phrases()).length;
+        await race(async () => screenReader.capture(async () => {
+          await page.keyboard.press("Tab"); await page.waitForTimeout(2500);
+        }), 20000, "capture-tab");
+        const foc = await page.evaluate(() => { const a = document.activeElement;
+          return a ? { tag: a.tagName, id: a.id || null, type: a.getAttribute("type"),
+            isTurnstileIframe: a.tagName === "IFRAME" && (a.getAttribute("src") || "").includes("challenges.cloudflare"),
+            label: (a.getAttribute("aria-label") || a.textContent || "").trim().slice(0, 80) } : null; });
+        const np = (await phrases()).slice(off);
+        tabPath.push({ foc, phrases: np }); l.log(`tab-focus-${i}`, { foc, phrases: np });
+        if (foc?.isTurnstileIframe) break;
+      }
+      l.spoken.tabPath = tabPath;
+      l.spoken.widgetSpoken = tabPath.flatMap((t) => t.phrases).find((p) => /turnstile|cloudflare|verify|human|bot/i.test(p)) ?? null;
+      const snap2 = await page.evaluate(() => ({
+        tokenPresent: !!document.querySelector('input[name="cf-turnstile-response"]')?.value,
+        submitDisabled: [...document.querySelectorAll("button[type=submit]")].map((b) => b.disabled) }));
+      l.spoken.tokenPresentAfterTabs = snap2.tokenPresent;
+      l.log("spoken-verdict", { widgetSpoken: l.spoken.widgetSpoken, token: snap.tokenPresent, tokenAfter: snap2.tokenPresent, submitDisabled: snap2.submitDisabled });
+    } catch (e) { l.log("leg-error", { error: String(e).slice(0, 400) }); l.assert("leg-completed", false, String(e).slice(0, 200)); }
     ev.allPhrases = await phrases();
   } finally {
     ev.finishedAt = new Date().toISOString();
     fs.mkdirSync("test-results", { recursive: true });
-    fs.writeFileSync("test-results/sr-evidence-d402.json", JSON.stringify(ev, null, 2));
-    console.log("D402-SUMMARY " + JSON.stringify(ev.legs.map((l) => ({ leg: l.leg, spoken: { headed: l.spoken.headedAtEnterOrTab ?? null, nav: l.spoken.headedByNavigation ?? null, widget: l.spoken.widgetSpoken ?? null, token: l.spoken.tokenPresent ?? null }, domFails: l.assertions.filter((a) => !a.pass).map((a) => a.name) }))));
+    fs.writeFileSync("test-results/sr-evidence-d458.json", JSON.stringify(ev, null, 2));
+    console.log("D458-SUMMARY " + JSON.stringify(ev.legs.map((x) => ({ leg: x.leg,
+      spoken: { actPhrase: x.spoken.headedAtActPhraseLog ?? null, actLog: x.spoken.headedAtActSrLog ?? null,
+        enterPhrase: x.spoken.headedAtEnterFallbackPhraseLog ?? null, enterLog: x.spoken.headedAtEnterFallbackSrLog ?? null,
+        widget: x.spoken.widgetSpoken ?? null, token: x.spoken.tokenPresent ?? null },
+      domFails: x.assertions.filter((a) => !a.pass).map((a) => a.name) }))));
   }
-  const domFails = ev.legs.flatMap((l) => l.assertions.filter((a) => !a.pass).map((a) => `${l.leg}:${a.name}=${a.detail}`));
+  const domFails = ev.legs.flatMap((x) => x.assertions.filter((a) => !a.pass).map((a) => `${x.leg}:${a.name}=${a.detail}`));
   expect(domFails, `DOM failures: ${JSON.stringify(domFails)}`).toEqual([]);
-  const enHeaded = ev.legs.filter((l) => l.leg === "en-headed-tabflush");
-  expect(enHeaded.some((l) => l.spoken.headedAtEnterOrTab), "EN headed-to spoken at Enter/Tab-flush in D402 leg").toBe(true);
+  const en = ev.legs.filter((x) => x.leg === "en-headed-native-act");
+  expect(en.some((x) => x.spoken.headedAtActPhraseLog || x.spoken.headedAtActSrLog ||
+    x.spoken.headedAtEnterFallbackPhraseLog || x.spoken.headedAtEnterFallbackSrLog),
+    "EN headed-to captured at activation (phrase or SR output log) in D458 leg").toBe(true);
 });
