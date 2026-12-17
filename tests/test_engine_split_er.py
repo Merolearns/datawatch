@@ -49,3 +49,18 @@ def test_parser_round_trip_through_engine():
     assert header == ["order_id", "amount"]
     assert parsed == [{"order_id": "1", "amount": "10"}]
     assert kind == "json"
+
+
+def test_parser_cap_single_source_of_truth(monkeypatch):
+    # Adversarial review: caps validate_rows enforces must move with
+    # the parser caps, one knob in parsers for both halves.
+    import pytest
+
+    monkeypatch.setattr(parsers, "MAX_ROWS", 1)
+    with pytest.raises(ValueError, match="row or"):
+        engine.validate_rows(
+            [{"a": "1"}, {"a": "2"}],
+            {"columns": [{"name": "a"}]},
+        )
+    with pytest.raises(ValueError, match="data rows"):
+        engine.parse_csv_text("a\n1\n2\n")
