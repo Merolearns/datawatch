@@ -15,6 +15,11 @@ ENTRIES = [
             "sighting and alert records moved "
             "into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: run "
+            "execution and fetched-file "
+            "handling moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: dataset "
             "detail and action pages moved "
             "into their own focused module, "

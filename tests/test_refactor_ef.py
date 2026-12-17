@@ -48,6 +48,7 @@ APP_MODULES = [
     "webhook_delivery.py",
     "dataset_detail_routes.py",
     "dataset_crud.py",
+    "run_execution.py",
 ]
 
 
