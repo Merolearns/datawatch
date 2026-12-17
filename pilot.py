@@ -27,6 +27,7 @@ from flask import (
 import checker
 import dbconn
 import store
+import timeutil
 
 bp = Blueprint("pilot", __name__)
 
@@ -627,7 +628,7 @@ def redact_secrets(text):
 
 
 def _now():
-    return datetime.datetime.now(datetime.timezone.utc)
+    return timeutil.utc_now()
 
 
 def _threads(conn, message_ids):

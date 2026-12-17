@@ -29,6 +29,7 @@ import mailer
 import netguard
 import redos
 import store
+import timeutil
 
 logger = logging.getLogger(__name__)
 
@@ -1084,7 +1085,7 @@ def webhook_circuit_resume(db_path, dataset_id):
     if remaining <= 0:
         return None
     return (
-        datetime.datetime.now(datetime.timezone.utc)
+        timeutil.utc_now()
         + datetime.timedelta(seconds=remaining)).isoformat()
 
 
@@ -1112,7 +1113,7 @@ def webhook_circuit_probe_until(db_path, dataset_id):
     if remaining <= 0:
         return None
     return (
-        datetime.datetime.now(datetime.timezone.utc)
+        timeutil.utc_now()
         + datetime.timedelta(seconds=remaining)).isoformat()
 
 
@@ -2326,7 +2327,7 @@ def dispatch_email_alert(db_path, dataset, alert, run=None):
 
 def evaluate_freshness(db_path, now=None):
     """Alert once per local day for datasets with no delivery by their deadline."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or timeutil.utc_now()
     created = []
     for setting in store.list_freshness_settings(db_path):
         dataset_id = setting["dataset_id"]
@@ -2500,7 +2501,7 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     limits or a real delivery backfills it, and cleared with
     an alert when the dataset stops being scheduled-only.
     Archived datasets are excluded throughout."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or timeutil.utc_now()
     now_iso = now.isoformat()
     created = []
     try:
@@ -3101,8 +3102,7 @@ def evaluate_previous_secret_alert(
     url = env.get("DATAWATCH_OPS_WEBHOOK_URL", "")
     if not previous or not url:
         return None
-    moment = now or datetime.datetime.now(
-        datetime.timezone.utc)
+    moment = now or timeutil.utc_now()
     since = store.corrected_previous_secret_since(
         db_path, previous) or env.get(
         "DATAWATCH_SECRET_PREVIOUS_SINCE", "")
@@ -3302,8 +3302,7 @@ def start_scheduler(db_path, interval_seconds=60):
 
     def _loop():
         while True:
-            today = datetime.datetime.now(
-                datetime.timezone.utc).date()
+            today = timeutil.utc_now().date()
             if last_purge_day[0] != today:
                 last_purge_day[0] = today
                 try:
@@ -3330,8 +3329,7 @@ def start_scheduler(db_path, interval_seconds=60):
             # and a webhook configured mid-day alerts the
             # same day. The claim row keeps it once a day.
             hour = (today.isoformat(),
-                    datetime.datetime.now(
-                        datetime.timezone.utc).hour)
+                    timeutil.utc_now().hour)
             if last_alert_hour[0] != hour:
                 last_alert_hour[0] = hour
                 # Hourly, not daily (track CC): limiter

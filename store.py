@@ -17,10 +17,11 @@ from urllib.parse import urlsplit
 import dbconn
 import engine
 import events
+import timeutil
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return timeutil.utc_now_iso()
 
 
 # Per-account aggregate quotas (beta defaults, generous on purpose).
@@ -892,7 +893,7 @@ def previous_secret_age_days(since_text, now=None):
     since = parse_previous_since(since_text)
     if since is None:
         return None
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     return (now.date() - since.date()).days
 
 
@@ -922,7 +923,7 @@ def previous_override_effective(override, override_until="",
     until = parse_previous_since(text)
     if until is None:
         return False
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     return moment.date() <= until.date()
 
 
@@ -1091,7 +1092,7 @@ def record_previous_secret_sighting(
     fresh clock. Returns "" when no previous secret."""
     if not previous_secret:
         return ""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     today = moment.date().isoformat()
     digest = _previous_secret_hash(previous_secret)
     with _connect(db_path) as conn:
@@ -1143,7 +1144,7 @@ def purge_stale_previous_secret_sightings(
     the missing-date clock never resets under a live
     previous secret. Old overdue-alert claims go too.
     Returns the number of rows deleted."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     cutoff = (moment.date() - timedelta(
         days=PREVIOUS_SECRET_SIGHTING_RETENTION_DAYS)
     ).isoformat()
@@ -1249,7 +1250,7 @@ def snooze_previous_secret_alert(
     if not previous_secret or days not in \
             PREVIOUS_SECRET_ALERT_SNOOZE_DAYS:
         return ""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     until = (moment.date() + timedelta(days=days - 1)
              ).isoformat()
     if not previous_override_effective(
@@ -1343,7 +1344,7 @@ def previous_secret_alert_snoozed_until(
 
 
 def _snoozed_until_for_hash(db_path, digest, now=None):
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     try:
         with _connect(db_path) as conn:
             _ensure_sighting_tables(conn)
@@ -1380,7 +1381,7 @@ def correct_previous_secret_since(
     if parsed is None:
         return False, (
             "The corrected date is not a YYYY-MM-DD date.")
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     if (moment.date() - parsed.date()).days < -1:
         return False, (
             "The corrected date is in the future, so the "
@@ -1538,7 +1539,7 @@ def _purge_ops_reauth_rows(conn, stamp):
 
 
 def _ops_reauth_moment(now):
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     return moment.timestamp()
 
 
@@ -2009,7 +2010,7 @@ def recent_overdue_previous_secrets(db_path, now=None,
     their own day. Returns dicts with hash, key id,
     first_seen, and age from first sighting. Hashes and
     labels only, never values."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     recent = (moment.date() - timedelta(
         days=within_days)).isoformat()
     out = []
@@ -2119,7 +2120,7 @@ def previous_secret_for_verification(
             previous_secret, since_text, override,
             override_until, first_seen, now=now):
         return previous_secret
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     key = (str(db_path),
            _previous_secret_hash(previous_secret))
     if _previous_cutoff_logged.get(key) != \
@@ -2202,7 +2203,7 @@ def previous_secret_guard(previous_secret, since_text="",
             "end the rotation window."), ""
     age = previous_secret_age_days(text, now=now)
     if age < -1:
-        today = (now or datetime.now(timezone.utc)).date()
+        today = (now or timeutil.utc_now()).date()
         return (
             "DATAWATCH_SECRET_PREVIOUS_SINCE is "
             f"{text}, in the future (server date "
@@ -2326,7 +2327,7 @@ def _secret_ring(secret, previous_secret="", key_id=None,
 def legacy_token_accepted(now=None):
     """True while pre-key-id three-part create tokens still
     verify; False from LEGACY_TOKEN_SUNSET on."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment < LEGACY_TOKEN_SUNSET
@@ -2335,7 +2336,7 @@ def legacy_token_accepted(now=None):
 def legacy_fingerprint_accepted(now=None):
     """True while legacy unkeyed claim fingerprints still
     replay; False from LEGACY_FINGERPRINT_SUNSET on."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or timeutil.utc_now()
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment < LEGACY_FINGERPRINT_SUNSET
@@ -2574,7 +2575,7 @@ def _claim_create_token(conn, user_id, token, fingerprint,
     was deleted can still be checked for a changed source
     or name even though the source contract is unknowable.
     """
-    cutoff = (datetime.now(timezone.utc)
+    cutoff = (timeutil.utc_now()
               - timedelta(days=7)).isoformat()
     conn.execute(
         "CREATE TABLE IF NOT EXISTS builder_create_tokens ("
@@ -2645,7 +2646,7 @@ def _record_create_token(conn, user_id, token, dataset_id,
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (user_id, hashlib.sha256(token.encode()).hexdigest(),
          dataset_id,
-         datetime.now(timezone.utc).isoformat(), fingerprint,
+         timeutil.utc_now().isoformat(), fingerprint,
          kind, source_id, result_name),
     )
 
@@ -4383,7 +4384,7 @@ def accept_group_rename(
         if transition:
             expires_at = (
                 (
-                    datetime.now(timezone.utc)
+                    timeutil.utc_now()
                     + timedelta(days=transition_days)
                 ).isoformat()
                 if transition_days is not None
@@ -4968,7 +4969,7 @@ def cadence_basis_snapshot(windows, kind, now=None):
         "window_days": window,
         "capped": bool(interval is not None and window >= cap),
         "floored": bool(window <= floor),
-        "set_at": (now or datetime.now(timezone.utc)).isoformat(),
+        "set_at": (now or timeutil.utc_now()).isoformat(),
     }
 
 
@@ -5535,7 +5536,7 @@ def create_warning_acknowledgement(
                 "numeric aggregate warnings (a sum, balance, "
                 "total band, or group sum)."
             )
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     now_iso = now_dt.isoformat()
     # next_delivery also gets a 30-day backstop: if no delivery
     # arrives, the acknowledgement lapses instead of applying
@@ -5969,7 +5970,7 @@ def _record_snapshot_history(
 def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
     """Newest first, each with a plain status word, or None when the
     user does not own the dataset."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         row = _owned_dataset(conn, dataset_id, user_id)
         if row is None:
@@ -6115,7 +6116,7 @@ def active_warning_acknowledgements(
     other. Provisional backfilled guards are flagged on the
     entry so excess wording can say the limits are
     provisional."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         rows = conn.execute(
             "SELECT * FROM warning_acknowledgements"
@@ -6775,7 +6776,7 @@ def raise_acknowledgement_ceiling(
             f"The ceiling must be a whole number between 1 and "
             f"{MAX_ACK_CEILING:,}."
         )
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _owned_dataset(conn, dataset_id, user_id)
@@ -6854,7 +6855,7 @@ def raise_acknowledgement_deviation_bound(
             "The deviation bound must be a number above 0 and at "
             f"most {_decimal_text(MAX_ACK_DEVIATION_BOUND)}."
         )
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _owned_dataset(conn, dataset_id, user_id)
@@ -7047,7 +7048,7 @@ def renew_acknowledgement(
     floods back. Clears the expiry alert markers so the new
     expiry warns again. Owner only, audit-logged. Returns
     (True, None) or (False, plain_error)."""
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     now_iso = now_dt.isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -7134,7 +7135,7 @@ def mark_acknowledgement_alerted(db_path, ack, kind, now=None):
     the expiring-soon warning is an alert, not a state change,
     so it is not audited."""
     column = _ACK_ALERT_MARKERS[kind]
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
@@ -7239,7 +7240,7 @@ def expire_orphan_refill_slots(db_path, now=None):
     even revoked ones, is kept: reactivation rejoins at the slot
     stamp. Each expiry is audited to the dataset owner. Returns
     the expired slots."""
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     cutoff = (
         now_dt - timedelta(days=REFILL_SLOT_ORPHAN_DAYS)
     ).isoformat()
@@ -7442,7 +7443,7 @@ def set_acknowledgement_materiality(
                 f"{_decimal_text(MAX_ACK_MATERIALITY_PERCENT)}, "
                 "or blank to clear it."
             )
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _owned_dataset(conn, dataset_id, user_id)
@@ -7512,7 +7513,7 @@ def backfill_legacy_acknowledgements(
     owner alert; the audit entry is written here, metadata
     only.
     """
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     ack_info = getattr(matcher, "ack_info", None)
     if not ack_info:
         return []
@@ -7739,7 +7740,7 @@ def confirm_backfill_acknowledgement(
 ):
     """Owner confirms provisional recorded guards as final.
     Returns (True, None) or (False, plain_error). Audited."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row, ack, error = _provisional_ack(
@@ -7810,7 +7811,7 @@ def adjust_backfill_acknowledgement(
                 "and at most "
                 f"{_decimal_text(MAX_ACK_DEVIATION_BOUND)}."
             )
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row, ack, error = _provisional_ack(
@@ -7891,7 +7892,7 @@ def rollback_backfill_acknowledgement(
     terms and later deliveries do not re-record guards: the
     decline is explicit and audited. Returns (True, None) or
     (False, plain_error)."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row, ack, error = _provisional_ack(
@@ -7935,7 +7936,7 @@ def rollback_backfill_acknowledgement(
 def provisional_backfills_expiring(db_path, now=None, days=3):
     """Provisional recorded guards whose auto-confirm date
     falls within the next days, for the reminder alert."""
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     until = (now + timedelta(days=days)).isoformat()
     with _connect(db_path) as conn:
         rows = conn.execute(
@@ -7960,7 +7961,7 @@ def confirm_expired_provisional_backfills(db_path, now=None):
     for the owner alert; audited here, metadata only. Sample
     datasets are excluded like other acknowledgement alerts.
     """
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     now_iso = now_dt.isoformat()
     confirmed = []
     with _connect(db_path) as conn:
@@ -8060,7 +8061,7 @@ def mark_ack_review_alerted(db_path, ack, kind, now=None):
         "review_warned": "review_warned_at",
         "review_paused": "review_paused_alerted_at",
     }[kind]
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
@@ -8104,7 +8105,7 @@ def snooze_ack_review_deadline(
         return False, (
             "Keep the snooze reason to 200 characters or fewer."
         )
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     now_iso = now_dt.isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -8243,7 +8244,7 @@ def set_dataset_archived(
     duration, so remaining time is preserved and archive
     cycles cannot mint fresh windows or snoozes. Owner only,
     audited. Returns (True, None) or (False, plain_error)."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _owned_dataset(conn, dataset_id, user_id)
@@ -8358,7 +8359,7 @@ def ack_review_queue(db_path, user_id, now=None):
     deadline (paused ones counted apart). Returns
     {dataset_id: {provisional, review_deadline,
     review_paused, earliest_deadline}}."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         rows = conn.execute(
             "SELECT a.*, d.contract_json"
@@ -8415,7 +8416,7 @@ def near_ceiling_acknowledgements(db_path, user_id, now=None):
     within the near-ceiling share of their ceiling, per dataset,
     for the digest. Returns {dataset_id: [entry, ...]} with the
     numbers shown; sample datasets are excluded by the caller."""
-    now_iso = (now or datetime.now(timezone.utc)).isoformat()
+    now_iso = (now or timeutil.utc_now()).isoformat()
     with _connect(db_path) as conn:
         rows = conn.execute(
             "SELECT a.* FROM warning_acknowledgements a"
@@ -8441,7 +8442,7 @@ def near_ceiling_acknowledgements(db_path, user_id, now=None):
 def upcoming_ack_expiries(db_path, user_id, now=None, days=7):
     """Active acknowledgements expiring within the next days,
     per dataset, for the digest. Returns {dataset_id: count}."""
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = now or timeutil.utc_now()
     horizon = (now_dt + timedelta(days=days)).isoformat()
     now_iso = now_dt.isoformat()
     with _connect(db_path) as conn:
@@ -8509,7 +8510,7 @@ def latest_warning_groups(db_path, dataset_id, limit=50):
     # acknowledged after that run still offered an Acknowledge
     # button, and resubmitting only earned an overlap error.
     # Mark groups an active acknowledgement already covers.
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = timeutil.utc_now().isoformat()
     with _connect(db_path) as conn:
         dataset = conn.execute(
             "SELECT current_contract_version_id FROM datasets"
@@ -9276,7 +9277,7 @@ _SIGNING_ANY = object()
 
 def _signing_moment(now):
     if now is None:
-        return datetime.now(timezone.utc)
+        return timeutil.utc_now()
     if isinstance(now, str):
         parsed = datetime.fromisoformat(now)
     else:
@@ -10171,7 +10172,7 @@ def prune_runs(db_path, dataset_id, now=None) -> int:
                 (dataset_id, row["retention_max_runs"]),
             ).fetchall()
         elif row["retention_days"] is not None:
-            now_dt = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+            now_dt = datetime.fromisoformat(now) if now else timeutil.utc_now()
             cutoff = (now_dt - timedelta(days=row["retention_days"])).isoformat()
             ids = conn.execute(
                 "SELECT id FROM runs WHERE dataset_id = ? AND created_at < ?",
@@ -11205,7 +11206,7 @@ def latest_delivery_run(db_path, dataset_id, after_iso, through_iso):
 
 
 def usage_counts(db_path, user_id, now=None):
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     with _connect(db_path) as conn:
 
@@ -11253,7 +11254,7 @@ def get_ingest_replay(db_path, scope):
 
 
 def save_ingest_replay(conn, scope, run_id, response, payload_hash):
-    expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    expires = (timeutil.utc_now() + timedelta(days=7)).isoformat()
     conn.execute(
         "INSERT INTO ingest_idempotency"
         " (user_id, dataset_id, request_key, run_id, response_json, expires_at, payload_hash)"
@@ -11265,7 +11266,7 @@ def save_ingest_replay(conn, scope, run_id, response, payload_hash):
 def purge_run_sources(
     db_path, user_id, *, now=None, max_bytes=MAX_RUN_SOURCE_BYTES_PER_ACCOUNT
 ):
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     cutoff = (now - timedelta(days=90)).isoformat()
     with _connect(db_path) as conn:
         conn.execute(
@@ -11440,7 +11441,7 @@ WEBHOOK_DROP_REASONS = (
 
 
 def _counter_cutoff_day(today=None):
-    today = today or datetime.now(timezone.utc).date()
+    today = today or timeutil.utc_now().date()
     return (
         today - timedelta(days=WEBHOOK_COUNTER_RETENTION_DAYS)
     ).isoformat()
@@ -11484,7 +11485,7 @@ def _init_webhook_log(conn):
     conn.execute(
         "INSERT OR IGNORE INTO webhook_counter_meta"
         " (id, counting_since) VALUES (1, ?)",
-        (datetime.now(timezone.utc).date().isoformat(),),
+        (timeutil.utc_now().date().isoformat(),),
     )
     conn.execute(
         "DELETE FROM webhook_delivery_counters WHERE day < ?",
@@ -11578,7 +11579,7 @@ def record_webhook_delivery(
     the alert path: callers treat logging as best-effort."""
     now = _utc_now()
     cutoff = (
-        datetime.now(timezone.utc) - timedelta(days=WEBHOOK_LOG_MAX_AGE_DAYS)
+        timeutil.utc_now() - timedelta(days=WEBHOOK_LOG_MAX_AGE_DAYS)
     ).isoformat()
     with _connect(db_path) as conn:
         conn.execute(
@@ -11655,7 +11656,7 @@ def webhook_delivery_summary(db_path, dataset_id, days=7):
     window. Test sends and delivered alerts never count, and
     attempted failures are never part of the dropped total.
     """
-    today = datetime.now(timezone.utc).date()
+    today = timeutil.utc_now().date()
     window_start = today - timedelta(days=max(days, 1) - 1)
     with _connect(db_path) as conn:
         rows = conn.execute(
@@ -11747,7 +11748,7 @@ def create_email_token(db_path, user_id, purpose, email, raw_token, now=None) ->
     per-purpose hourly cap is hit, so token mail cannot be used to spam
     an inbox. Issuing a token invalidates earlier unused ones for the
     same purpose, so only the newest link works."""
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
@@ -11789,7 +11790,7 @@ def peek_email_token(db_path, raw_token, purpose, now=None):
     """The live token row for display, without consuming it. Link
     scanners that prefetch GET requests must not burn the token; only
     the confirming POST consumes it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     with _connect(db_path) as conn:
         row = conn.execute(
             "SELECT id, user_id, purpose, email, expires_at FROM email_tokens"
@@ -11803,7 +11804,7 @@ def peek_email_token(db_path, raw_token, purpose, now=None):
 def consume_email_token(db_path, raw_token, purpose, now=None):
     """Atomically mark the token used and return its row, or None when
     it is unknown, expired, already used, or for another purpose."""
-    now = now or datetime.now(timezone.utc)
+    now = now or timeutil.utc_now()
     with _connect(db_path) as conn:
         row = conn.execute(
             "UPDATE email_tokens SET used_at = ? WHERE token_hash = ?"

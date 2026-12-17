@@ -8,6 +8,18 @@ keeps the list dated and in descending order.
 
 ENTRIES = [
     {
+        "date": "2026-12-16",
+        "title": "One clock for the whole system",
+        "items": [
+            "Reliability: every part of the app "
+            "now reads the current time and "
+            "formats stored timestamps through "
+            "one shared helper, so times stay "
+            "consistent, with stored times "
+            "keeping the same format as before.",
+        ],
+    },
+    {
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [

@@ -23,6 +23,7 @@ The sample dataset always sorts last and never counts as a problem.
 """
 
 import datetime
+import timeutil
 
 DUE_SOON = datetime.timedelta(hours=2)
 STATUS_ORDER = {
@@ -42,15 +43,7 @@ STATUS_FILTERS = {
 
 
 def _parse_iso(value):
-    if not value:
-        return None
-    try:
-        parsed = datetime.datetime.fromisoformat(value)
-    except (TypeError, ValueError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-    return parsed
+    return timeutil.parse_iso(value)
 
 
 def freshness_state(row, now):
@@ -98,7 +91,7 @@ def freshness_state(row, now):
 
 def dataset_status(row, now=None):
     """Attach freshness_state and status to a health row; return status."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or timeutil.utc_now()
     if row.get("archived_at"):
         row["freshness_state"] = "not set"
         row["status"] = "Archived"

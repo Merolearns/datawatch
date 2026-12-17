@@ -48,6 +48,7 @@ import monitor
 import netguard
 import print_identity
 import store
+import timeutil
 
 bp = Blueprint("recurring", __name__)
 api_bp = Blueprint("recurring_api", __name__, url_prefix="/api")
@@ -105,7 +106,7 @@ def _csv_safe(value):
 
 
 def _now():
-    return datetime.datetime.now(datetime.timezone.utc)
+    return timeutil.utc_now()
 
 
 def _source_header(settings):
