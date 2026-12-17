@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-16",
         "title": "One clock for the whole system",
         "items": [
+            "Internal maintenance: the file "
+            "parsers moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance only. No "
             "change to your file checks, and "
             "no action needed.",
