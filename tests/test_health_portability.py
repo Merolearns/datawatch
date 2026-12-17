@@ -7,6 +7,7 @@ import json
 import pytest
 
 import health
+import datasets
 import store
 from app import create_app
 
@@ -337,7 +338,7 @@ def test_contract_import_rejects_invalid(client, db, text):
 
 
 def test_contract_import_quota_enforced(client, db, monkeypatch):
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     make_dataset(db)
     resp = client.post(
         "/datasets/import-contract",

@@ -8,6 +8,7 @@ import pytest
 import engine
 import events
 import onboarding
+import datasets
 import store
 from app import create_app
 
@@ -379,7 +380,7 @@ def test_inference_errors_and_quota_do_not_save(authed_client, db, monkeypatch):
     assert b"not a valid XLSX workbook" in corrupt.data
     assert store.list_datasets(db, user_id(db)) == []
 
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     store.create_dataset(
         db,
         user_id(db),

@@ -11,6 +11,7 @@ import pytest
 import checker
 import events
 import health
+import datasets
 import store
 from app import create_app
 
@@ -242,7 +243,7 @@ def test_template_page_save_required_unavailable_for_klaviyo(authed, db):
 def test_template_page_save_quota_unchanged(authed, db, monkeypatch):
     contract = checker.template_contract("gusto-team-members", "required")
     store.create_dataset(db, user_id(db), contract["name"], contract)
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     page = authed.get("/check/gusto-team-members").get_data(as_text=True)
     resp = authed.post(
         "/check/save",
@@ -372,7 +373,7 @@ def test_builder_validation_error_preserves_variant(authed, db):
 def test_builder_required_quota_precheck_and_save(authed, db, monkeypatch):
     contract = checker.template_contract("gusto-team-members", "required")
     store.create_dataset(db, user_id(db), contract["name"], contract)
-    monkeypatch.setattr(store, "MAX_DATASETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(datasets, "MAX_DATASETS_PER_ACCOUNT", 1)
     page = authed.get("/datasets/new?template=gusto-team-members&variant=required")
     assert page.status_code == 400
     assert b"Dataset limit reached" in page.data

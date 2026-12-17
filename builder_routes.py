@@ -43,6 +43,7 @@ import events
 import monitor
 import onboarding
 import route_helpers
+import datasets
 import store
 import suggestions
 from auth import login_required
@@ -218,12 +219,12 @@ def dataset_infer():
         )
     if (
         len(store.list_datasets(current_app.config["DB_PATH"], session["user_id"]))
-        >= store.MAX_DATASETS_PER_ACCOUNT
+        >= datasets.MAX_DATASETS_PER_ACCOUNT
     ):
         return _render_dataset_new(
             error=(
                 "Dataset limit reached "
-                f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                f"({datasets.MAX_DATASETS_PER_ACCOUNT} per account during "
                 "beta). Delete a dataset you no longer need, then try "
                 "again."
             ),
@@ -303,12 +304,12 @@ def dataset_new():
                 )
             if (
                 len(store.list_datasets(current_app.config["DB_PATH"], session["user_id"]))
-                >= store.MAX_DATASETS_PER_ACCOUNT
+                >= datasets.MAX_DATASETS_PER_ACCOUNT
             ):
                 return _render_dataset_new(
                     error=(
                         "Dataset limit reached "
-                        f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                        f"({datasets.MAX_DATASETS_PER_ACCOUNT} per account during "
                         "beta). Delete a dataset you no longer need, then try "
                         "again."
                     ),
@@ -350,12 +351,12 @@ def dataset_new():
             )
         if (
             len(store.list_datasets(current_app.config["DB_PATH"], session["user_id"]))
-            >= store.MAX_DATASETS_PER_ACCOUNT
+            >= datasets.MAX_DATASETS_PER_ACCOUNT
         ):
             return _render_dataset_new(
                 error=(
                     "Dataset limit reached "
-                    f"({store.MAX_DATASETS_PER_ACCOUNT} per account during "
+                    f"({datasets.MAX_DATASETS_PER_ACCOUNT} per account during "
                     "beta). Delete a dataset you no longer need, then try "
                     "again."
                 ),
