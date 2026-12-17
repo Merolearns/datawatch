@@ -1,12 +1,14 @@
 """Warning acknowledgement creation (track FP acks split).
 
-Extracted verbatim from acks.py: creating, listing, and
-revoking warning acknowledgements, with the cross-rule
-attribution helpers creation needs. acks re-exports every
-name here so existing callers are unchanged; patch them in
-this module, the canonical home. Leaf module: imports
-ack_core, ack_matcher, audit, engine, timeutil, and the
-standard library only.
+Extracted verbatim from acks.py: creating warning
+acknowledgements, with the cross-rule attribution helpers
+creation needs. Listing and revoking moved to
+ack_list_revoke.py (track HT) and are re-exported here.
+acks re-exports every name here so existing callers are
+unchanged; patch creation names in this module and
+list/revoke in ack_list_revoke, the canonical homes.
+Leaf module: imports ack_core, ack_matcher, audit,
+engine, timeutil, and the standard library only.
 """
 
 import json
@@ -32,10 +34,6 @@ MAX_ACTIVE_ACKNOWLEDGEMENTS = (
     _ack_core_module.MAX_ACTIVE_ACKNOWLEDGEMENTS
 )
 NUMERIC_AGGREGATE_RULES = _ack_core_module.NUMERIC_AGGREGATE_RULES
-ACK_MATCHED_TREND_SHOW = _ack_core_module.ACK_MATCHED_TREND_SHOW
-ACK_SNAPSHOT_HISTORY_SHOW = (
-    _ack_core_module.ACK_SNAPSHOT_HISTORY_SHOW
-)
 _connect = _ack_core_module._connect
 _decimal_or_none = _ack_core_module._decimal_or_none
 _decimal_text = _ack_core_module._decimal_text
@@ -43,17 +41,11 @@ _deviation_bounds_by_group_text = (
     _ack_core_module._deviation_bounds_by_group_text
 )
 _owned_dataset = _ack_core_module._owned_dataset
-_parse_cadence_basis = _ack_core_module._parse_cadence_basis
-_utc_now = _ack_core_module._utc_now
 ack_ceiling_for = _ack_core_module.ack_ceiling_for
 ack_deviation_bound_for = _ack_core_module.ack_deviation_bound_for
-ack_is_legacy = _ack_core_module.ack_is_legacy
-ack_near_ceiling = _ack_core_module.ack_near_ceiling
-ack_review_paused = _ack_core_module.ack_review_paused
 
 import ack_matcher as _ack_matcher_module
 _ack_is_active = _ack_matcher_module._ack_is_active
-_ack_status = _ack_matcher_module._ack_status
 
 
 def _cross_rule_attributed_columns(rule):
@@ -546,133 +538,13 @@ def create_warning_acknowledgement(
         return ack_id, None
 
 
-def list_warning_acknowledgements(db_path, dataset_id, user_id, now=None):
-    """Newest first, each with a plain status word, or None when the
-    user does not own the dataset."""
-    now_iso = (now or timeutil.utc_now()).isoformat()
-    with _connect(db_path) as conn:
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return None
-        rows = conn.execute(
-            "SELECT * FROM warning_acknowledgements"
-            " WHERE dataset_id = ? ORDER BY id DESC LIMIT 100",
-            (dataset_id,),
-        ).fetchall()
-    trend = {}
-    if rows:
-        with _connect(db_path) as conn:
-            history = conn.execute(
-                "SELECT acknowledgement_id, matched_count"
-                " FROM ack_matched_history"
-                " WHERE acknowledgement_id IN (%s)"
-                " ORDER BY id DESC"
-                % ",".join("?" for _ in rows),
-                [ack["id"] for ack in rows],
-            ).fetchall()
-        for item in history:
-            bucket = trend.setdefault(item["acknowledgement_id"], [])
-            if len(bucket) < ACK_MATCHED_TREND_SHOW:
-                bucket.append(item["matched_count"])
-    snapshot_history = {}
-    snapshot_history_total = {}
-    if rows:
-        with _connect(db_path) as conn:
-            history_rows = conn.execute(
-                "SELECT acknowledgement_id, kind, event,"
-                " basis_json, window_days, operative_date,"
-                " created_at FROM ack_snapshot_history"
-                " WHERE acknowledgement_id IN (%s)"
-                " ORDER BY id DESC"
-                % ",".join("?" for _ in rows),
-                [ack["id"] for ack in rows],
-            ).fetchall()
-        for item in history_rows:
-            snapshot_history_total[item["acknowledgement_id"]] = (
-                snapshot_history_total.get(
-                    item["acknowledgement_id"], 0
-                ) + 1
-            )
-            bucket = snapshot_history.setdefault(
-                item["acknowledgement_id"], []
-            )
-            if len(bucket) < ACK_SNAPSHOT_HISTORY_SHOW:
-                bucket.append({
-                    "kind": item["kind"],
-                    "event": item["event"],
-                    "basis": _parse_cadence_basis(
-                        item["basis_json"]
-                    ),
-                    "window_days": item["window_days"],
-                    "operative_date": item["operative_date"],
-                    "created_at": item["created_at"],
-                })
-    result = []
-    for ack in rows:
-        entry = dict(ack)
-        entry["status"] = _ack_status(
-            ack, row["current_contract_version_id"], now_iso
-        )
-        entry["active"] = entry["status"] == "active"
-        entry["near_ceiling"] = bool(
-            entry["active"] and ack_near_ceiling(entry)
-        )
-        entry["provisional"] = bool(
-            entry["active"]
-            and entry.get("backfill_provisional_until")
-            and entry["backfill_provisional_until"] > now_iso
-        )
-        entry["review_paused"] = bool(
-            entry["active"]
-            and ack_review_paused(entry, now_iso)
-        )
-        entry["legacy"] = ack_is_legacy(entry)
-        entry["provisional_basis"] = _parse_cadence_basis(
-            entry.get("provisional_basis")
-        )
-        entry["review_basis"] = _parse_cadence_basis(
-            entry.get("review_basis")
-        )
-        # Last deliveries matched volume, oldest first, as plain
-        # numbers. Acknowledgements from before the history fall
-        # back to their latest matched count alone.
-        matched_trend = list(reversed(trend.get(entry["id"], [])))
-        if not matched_trend and entry.get("last_matched_count") is not None:
-            matched_trend = [entry["last_matched_count"]]
-        entry["matched_trend"] = matched_trend
-        entry["snapshot_history"] = snapshot_history.get(
-            entry["id"], []
-        )
-        entry["snapshot_history_total"] = (
-            snapshot_history_total.get(entry["id"], 0)
-        )
-        result.append(entry)
-    return result
-
-
-def revoke_warning_acknowledgement(db_path, ack_id, dataset_id, user_id):
-    """Owner only. Returns True when an active acknowledgement was
-    revoked; the warning counts again from the next run."""
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return False
-        cur = conn.execute(
-            "UPDATE warning_acknowledgements SET revoked_at = ?"
-            " WHERE id = ? AND dataset_id = ? AND revoked_at IS NULL"
-            " AND consumed_at IS NULL",
-            (_utc_now(), ack_id, dataset_id),
-        )
-        if cur.rowcount == 0:
-            return False
-        _audit(
-            conn,
-            "warning_acknowledgement_revoked",
-            "Warning acknowledgement revoked",
-            user_id,
-            row["workspace_id"],
-            dataset_id,
-            acknowledgement_id=ack_id,
-        )
-        return True
+# Track HT: list/revoke live in ack_list_revoke.py;
+# re-exported here so every existing caller is unchanged.
+# Patch them in ack_list_revoke, the canonical module.
+import ack_list_revoke as _ack_list_revoke_module
+list_warning_acknowledgements = (
+    _ack_list_revoke_module.list_warning_acknowledgements
+)
+revoke_warning_acknowledgement = (
+    _ack_list_revoke_module.revoke_warning_acknowledgement
+)

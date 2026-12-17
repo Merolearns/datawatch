@@ -15,6 +15,10 @@ ENTRIES = [
             "alerts, and run pages moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: listing and "
+            "revoking warning acknowledgements "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: dataset tags "
             "moved into their own focused "
             "module, with behavior unchanged.",
