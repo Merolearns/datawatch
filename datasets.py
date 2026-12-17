@@ -13,7 +13,6 @@ import json
 import audit as _audit_module
 import dbconn
 import engine
-import events
 import timeutil
 from acks import _is_sample_contract_json
 from schedules_alerts import (  # noqa: F401  (re-exported)
