@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: recurring "
+            "settings and manual fetch moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: cross-rule "
             "builder form helpers moved into "
             "their own focused module, with "
