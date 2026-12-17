@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_MODULES = [
     "app.py", "auth.py", "checker.py", "checker_routes.py", "checker_templates.py", "digest.py", "edge.py",
     "engine.py", "events.py", "mailer.py", "mail_circuit.py", "monitor.py", "pilot.py",
-    "recurring.py", "store.py", "trust.py", "admin_ops.py",
+    "recurring.py", "ingest_account.py", "store.py", "trust.py", "admin_ops.py",
     "admin_ops_actions.py",
     "support_routes.py", "support_drafts.py",
     "support_notes.py", "parsers.py", "cross_rules.py",
