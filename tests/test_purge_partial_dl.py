@@ -236,6 +236,7 @@ def test_ops_page_interrupted_warning(
     assert "signing_overlap_purge_error" in page
     # Scheduler wiring: the hourly block retries.
     import inspect
-    source = inspect.getsource(monitor.start_scheduler)
+    import scheduler
+    source = inspect.getsource(scheduler.start_scheduler)
     assert "retry_interrupted_signing_purge" in source
     assert later is not None
