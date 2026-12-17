@@ -1,22 +1,20 @@
 import { devices } from "@playwright/test";
 import { withGuidepup } from "@guidepup/playwright";
 
-// NVDA+Chromium on Windows, VoiceOver+WebKit (Desktop Safari) on
-// macOS by default; SR_BROWSER=chromium on macOS = VoiceOver+Chromium
-// headed (D402 untried pairing). Linux = Orca+Chromium PARTIAL only.
-// Node >=24 required (guidepup 0.41.0 / setup 0.30.0 engines).
+// D458: SR_BROWSER=firefox (NVDA+Firefox Windows / VoiceOver+Firefox
+// macOS, both untried pairings), =chromium (NVDA/VO Chromium control),
+// default macOS = VoiceOver+WebKit. Headed via Guidepup.
 const isWin = process.platform === "win32";
 const isMac = process.platform === "darwin";
-const macChrome = isMac && process.env.SR_BROWSER === "chromium";
+const b = process.env.SR_BROWSER || "";
+const device = b === "firefox" ? devices["Desktop Firefox"]
+  : isMac && b !== "chromium" ? devices["Desktop Safari"]
+  : devices["Desktop Chrome"];
+const name = `${isWin ? "nvda" : isMac ? "voiceover" : "orca"}-${b || (isMac ? "webkit" : "chromium")}`;
 export default withGuidepup({
   timeout: 5 * 60 * 1000,
   retries: 0,
   workers: 1,
   reporter: [["list"]],
-  projects: [
-    {
-      name: isWin ? "nvda-chrome" : macChrome ? "voiceover-chromium" : isMac ? "voiceover-webkit" : "orca-chromium-PARTIAL",
-      use: isMac && !macChrome ? { ...devices["Desktop Safari"] } : { ...devices["Desktop Chrome"] },
-    },
-  ],
+  projects: [{ name, use: { ...device } }],
 });
