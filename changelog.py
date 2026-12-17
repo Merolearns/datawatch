@@ -15,6 +15,10 @@ ENTRIES = [
             "validation and run comparison "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the fair "
+            "webhook queue moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: measurement "
             "event definitions moved into "
             "their own focused module, with "
