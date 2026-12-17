@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import monitor
-import signing
+import signing_purge
 import store
 from app import create_app
 
@@ -80,7 +80,7 @@ def _crash_after_first_batch(db, monkeypatch):
     for name in ("a", "b", "c"):
         _expired(db, name)
     monkeypatch.setattr(
-        signing, "SIGNING_PURGE_BATCH", 2)
+        signing_purge, "SIGNING_PURGE_BATCH", 2)
     real = store._purge_expired_overlap
     calls = [0]
 
@@ -91,13 +91,13 @@ def _crash_after_first_batch(db, monkeypatch):
         return real(conn, dataset_id, moment)
 
     monkeypatch.setattr(
-        signing, "_purge_expired_overlap", flaky)
+        signing_purge, "_purge_expired_overlap", flaky)
     later = T0 + timedelta(seconds=3601)
     with pytest.raises(RuntimeError):
         store.purge_expired_signing_overlaps(
             db, now=later)
     monkeypatch.setattr(
-        signing, "_purge_expired_overlap", real)
+        signing_purge, "_purge_expired_overlap", real)
     return later
 
 
@@ -170,7 +170,7 @@ def test_retry_bound_is_enforced(
         raise RuntimeError("boom")
 
     monkeypatch.setattr(
-        signing, "_purge_expired_overlap", always_boom)
+        signing_purge, "_purge_expired_overlap", always_boom)
     moment = later
     for attempt in range(
             store.SIGNING_PURGE_MAX_RETRIES):
@@ -196,7 +196,7 @@ def test_retry_bound_is_enforced(
     # A fresh daily run resets the bound and, once
     # the cause is fixed, completes.
     monkeypatch.setattr(
-        signing, "_purge_expired_overlap", real)
+        signing_purge, "_purge_expired_overlap", real)
     assert store.purge_expired_signing_overlaps(
         db, now=moment) == 1
     status = store.signing_overlap_purge_status(

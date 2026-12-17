@@ -60,6 +60,7 @@ APP_MODULES = [
     "signing_crypto.py",
     "events_report.py",
     "guard_metadata.py",
+    "signing_purge.py",
 ]
 
 
