@@ -24,7 +24,7 @@ APP_MODULES = [
     "engine.py", "events.py", "mailer.py", "monitor.py", "pilot.py",
     "recurring.py", "store.py", "trust.py", "admin_ops.py",
     "support_routes.py", "support_drafts.py",
-    "support_notes.py", "parsers.py",
+    "support_notes.py", "parsers.py", "cross_rules.py",
 ]
 
 
