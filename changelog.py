@@ -15,6 +15,10 @@ ENTRIES = [
             "validation moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: public "
+            "checker pages moved into their "
+            "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: public share "
             "links moved into their own focused "
             "module, with behavior unchanged.",
