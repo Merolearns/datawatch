@@ -15,6 +15,10 @@ ENTRIES = [
             "signing overlap cleanup moved "
             "into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: account "
+            "and dataset deletion moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: guard "
             "disclosure and truncation wording "
             "moved into their own focused "
