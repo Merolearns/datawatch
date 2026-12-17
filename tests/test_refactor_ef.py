@@ -25,6 +25,7 @@ APP_MODULES = [
     "recurring.py", "store.py", "trust.py", "admin_ops.py",
     "support_routes.py", "support_drafts.py",
     "support_notes.py", "parsers.py", "cross_rules.py",
+    "cross_core.py",
     "webhook_guards.py", "primitives.py", "alerts.py",
     "ack_routes.py", "scheduler.py", "builder_routes.py",
     "route_helpers.py",
