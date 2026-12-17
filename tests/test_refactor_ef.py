@@ -75,6 +75,7 @@ APP_MODULES = [
     "signing_purge.py",
     "group_rename_transitions.py",
     "recurring_settings.py",
+    "group_rename_suggestions.py",
 ]
 
 
