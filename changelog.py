@@ -15,6 +15,10 @@ ENTRIES = [
             "contract import, digest, alerts, and "
             "run pages moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: account "
+            "export and deletion moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: secret "
             "rotation and form-token helpers "
             "moved into their own focused "
