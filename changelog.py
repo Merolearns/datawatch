@@ -17,6 +17,9 @@ ENTRIES = [
             "one shared helper, so times stay "
             "consistent, with stored times "
             "keeping the same format as before.",
+            "Internal maintenance: reorganized "
+            "some admin pages. No change to your "
+            "file checks, and no action needed.",
         ],
     },
     {
