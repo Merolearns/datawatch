@@ -15,6 +15,11 @@ ENTRIES = [
             "acknowledgement limits and helper "
             "rules moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: contract "
+            "version, clone, and dataset "
+            "deletion storage moved into its "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the admin "
             "support inbox moved into its own "
             "focused module, with behavior "
