@@ -8,6 +8,7 @@ import openpyxl
 import pytest
 
 import engine
+import parsers
 import monitor
 import netguard
 import recurring
@@ -155,7 +156,7 @@ def test_parse_xlsx_caps(monkeypatch):
     # Cell length cap (openpyxl truncates at Excel's 32767 on write, so
     # shrink the cap to prove the check fires on crafted files).
     long_cell = [["order_id", "amount"], [1, "x" * 100]]
-    monkeypatch.setattr(engine, "MAX_CELL", 50)
+    monkeypatch.setattr(parsers, "MAX_CELL", 50)
     with pytest.raises(ValueError, match="characters"):
         engine.parse_xlsx_bytes(xlsx_bytes(long_cell))
     monkeypatch.undo()
@@ -174,7 +175,7 @@ def test_parse_xlsx_caps(monkeypatch):
 
 
 def test_parse_xlsx_deadline(monkeypatch):
-    monkeypatch.setattr(engine, "XLSX_PARSE_DEADLINE", -1)
+    monkeypatch.setattr(parsers, "XLSX_PARSE_DEADLINE", -1)
     rows = [["order_id", "amount"]] + [[i, 1] for i in range(600)]
     with pytest.raises(ValueError, match="took too long"):
         engine.parse_xlsx_bytes(xlsx_bytes(rows))
