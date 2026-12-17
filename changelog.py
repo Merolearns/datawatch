@@ -15,6 +15,10 @@ ENTRIES = [
             "suggestions moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the step-up "
+            "password check audit notes moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: acknowledgement "
             "lifecycle alerts moved into their own "
             "focused module, with behavior unchanged.",

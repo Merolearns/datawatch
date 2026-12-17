@@ -76,6 +76,7 @@ APP_MODULES = [
     "group_rename_transitions.py",
     "recurring_settings.py",
     "group_rename_suggestions.py",
+    "reauth_audit.py",
 ]
 
 
