@@ -15,6 +15,7 @@ import os
 import profile
 import queue
 import re
+import sqlite3
 import threading
 import time
 import uuid
@@ -254,7 +255,7 @@ def _circuit_state_persisted(db_path, dataset_id):
             return (row[0] or 0.0, row[1] or 0.0)
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
 
 
@@ -281,7 +282,7 @@ def _claim_probe_persisted(db_path, dataset_id):
             return None
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
 
 
@@ -301,7 +302,7 @@ def _release_probe_persisted(db_path, dataset_id,
             conn.commit()
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         pass
 
 
@@ -349,7 +350,7 @@ def _renew_probe_claim(db_path, dataset_id, probe_claim):
                 return None
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
     with _webhook_guard_lock:
         _webhook_probe_until[key] = (
@@ -529,7 +530,7 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
             return None
         finally:
             conn.close()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         if pending and not backfilled:
             # Backfill did not land: restore the claimed
             # rows ahead of any appended meanwhile, so a
@@ -620,7 +621,7 @@ def last_webhook_backfill(db_path):
             conn.commit()
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
     if not row:
         return None
@@ -655,7 +656,7 @@ def webhook_backfill_history(db_path, limit=10):
             conn.commit()
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return []
     return [
         (row[0], datetime.datetime.fromtimestamp(
@@ -964,7 +965,7 @@ def _note_webhook_outcome(db_path, dataset_id, result,
             conn.commit()
         finally:
             conn.close()
-    except Exception as exc:
+    except sqlite3.Error as exc:
         logger.warning(
             "event=webhook_circuit_persist_failed error_type=%s",
             type(exc).__name__)
@@ -1074,7 +1075,7 @@ def webhook_circuit_resume(db_path, dataset_id):
                 row[0], datetime.timezone.utc).isoformat()
         if row:
             return None
-    except Exception:
+    except sqlite3.Error:
         pass
     with _webhook_guard_lock:
         until = _webhook_open_until.get(
@@ -1132,7 +1133,7 @@ def reset_webhook_circuit(db_path, dataset_id):
             conn.commit()
         finally:
             conn.close()
-    except Exception as exc:
+    except sqlite3.Error as exc:
         logger.warning(
             "event=webhook_circuit_reset_failed error_type=%s",
             type(exc).__name__)
@@ -1165,7 +1166,7 @@ def _reset_webhook_guards():
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
+        except sqlite3.Error:
             pass
 
 
@@ -1472,7 +1473,7 @@ def execute_run(db_path, dataset, text, filename, source="manual", *, on_save=No
                         db_path, ack_matcher, run_id
                     )
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning(
                     "event=ack_backfill_error error_type=%s",
                     type(exc).__name__,
@@ -1512,7 +1513,7 @@ def _after_delivery(db_path, dataset, source):
         completed = store.record_group_rename_delivery(
             db_path, dataset["id"]
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=rename_transition_error error_type=%s",
             type(exc).__name__,
@@ -1578,7 +1579,7 @@ def evaluate_group_rename_transitions(db_path, now=None):
 def _purge_run_sources(db_path, user_id):
     try:
         store.purge_run_sources(db_path, user_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning("event=source_purge_error error_type=%s", type(exc).__name__)
 
 
@@ -1881,7 +1882,7 @@ def _signing_secret_for(db_path, dataset_id):
         if store.webhook_signing_status(
                 db_path, dataset_id) is None:
             return None, False
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=webhook_signing_unavailable "
             "dataset_id=%s error_type=%s",
@@ -1935,7 +1936,7 @@ def _deliver_webhook(url, payload, is_probe=False,
                 result["ok"] = True
                 return result
             logger.warning("event=webhook_failed attempt=%s status=%s", attempt, status)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
             result["http_status"] = None
             result["error_type"] = type(exc).__name__
             logger.warning(
@@ -1967,7 +1968,7 @@ def _record_delivery(db_path, dataset_id, alert_id, is_test,
             attempts=result["attempts"],
             is_probe=is_probe,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=webhook_log_failed error_type=%s", type(exc).__name__
         )
@@ -2020,7 +2021,7 @@ def _execute_webhook_job(db_path, job):
         jobqueue.complete(
             db_path, job["id"],
             claimed_at=job.get("claimed_at"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=webhook_worker_failed "
             "dataset_id=%s error_type=%s",
@@ -2056,7 +2057,7 @@ def drain_job_queue(db_path, limit=20):
                 jobqueue.complete(
                     db_path, job["id"],
                     claimed_at=job.get("claimed_at"))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning(
                     "event=fetch_job_failed "
                     "dataset_id=%s error_type=%s",
@@ -2107,7 +2108,7 @@ def _webhook_worker():
                     db_path, dataset_id, alert_id, False,
                     result,
                     is_probe=probe_claim is not None)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
             logger.warning(
                 "event=webhook_worker_failed "
                 "dataset_id=%s error_type=%s",
@@ -2119,7 +2120,7 @@ def _webhook_worker():
                      "error_type": type(exc).__name__,
                      "attempts": 0},
                     is_probe=item[5] is not None)
-            except Exception:
+            except Exception:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 pass
         finally:
             _webhook_queue.task_done(item)
@@ -2207,7 +2208,7 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
             {"ok": False, "http_status": None,
              "error_type": "queue_full", "attempts": 0},
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning("event=webhook_dispatch_error error_type=%s", type(exc).__name__)
         return None
 
@@ -2316,7 +2317,7 @@ def dispatch_email_alert(db_path, dataset, alert, run=None):
         if not queued:
             store.release_alert_email(db_path, alert.get("id"))
         return queued
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=email_alert_dispatch_error error_type=%s", type(exc).__name__
         )
@@ -2504,7 +2505,7 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     created = []
     try:
         store.expire_orphan_refill_slots(db_path, now=now)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=refill_slot_expiry_error error_type=%s",
             type(exc).__name__,
@@ -2515,7 +2516,7 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 db_path, now=now
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning(
             "event=ack_auto_confirm_error error_type=%s",
             type(exc).__name__,
@@ -2715,7 +2716,7 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
                 )
                 if alert is not None:
                     created.append(alert)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
             logger.warning(
                 "event=ack_review_error ack_id=%s "
                 "error_type=%s",
@@ -2926,7 +2927,7 @@ def run_due_checks(db_path, now=None, only_dataset_id=None):
                     schedule["last_run_at"],
                     next_run_at,
                 )
-            except Exception as touch_exc:
+            except Exception as touch_exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning(
                     "event=scheduler_touch_error dataset_id=%s error_type=%s",
                     dataset_id,
@@ -2945,7 +2946,7 @@ def run_due_checks(db_path, now=None, only_dataset_id=None):
                     schedule["last_run_at"],
                     next_run_at,
                 )
-            except Exception as touch_exc:
+            except Exception as touch_exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 # The schedule stays overdue and retries next tick; log it
                 # instead of swallowing so the churn is visible.
                 logger.warning(
@@ -2963,13 +2964,13 @@ def _retention_cleanup(db_path, now):
     a schedule. One failing dataset must not stop the others."""
     try:
         dataset_ids = store.list_retention_dataset_ids(db_path)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning("event=retention_list_error error_type=%s", type(exc).__name__)
         return
     for dataset_id in dataset_ids:
         try:
             store.prune_runs(db_path, dataset_id, now=now)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
             logger.warning(
                 "event=retention_skip dataset_id=%s error_type=%s",
                 dataset_id,
@@ -3307,20 +3308,20 @@ def start_scheduler(db_path, interval_seconds=60):
                 last_purge_day[0] = today
                 try:
                     purge_support_drafts(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=support_draft_purge_error"
                         " error_type=%s", type(exc).__name__)
                 try:
                     purge_previous_secret_sightings(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=previous_secret_sighting_"
                         "purge_error error_type=%s",
                         type(exc).__name__)
                 try:
                     purge_expired_signing_overlaps(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=signing_overlap_purge_error"
                         " error_type=%s",
@@ -3339,7 +3340,7 @@ def start_scheduler(db_path, interval_seconds=60):
                 # hour on an idle system.
                 try:
                     purge_ops_reauth_failures(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=ops_reauth_purge_error"
                         " error_type=%s", type(exc).__name__)
@@ -3350,28 +3351,28 @@ def start_scheduler(db_path, interval_seconds=60):
                 try:
                     retry_interrupted_signing_purge(
                         db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=signing_overlap_purge_"
                         "error error_type=%s",
                         type(exc).__name__)
                 try:
                     evaluate_previous_secret_alert(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=previous_secret_alert_error"
                         " error_type=%s", type(exc).__name__)
             try:
                 evaluate_freshness(db_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning("event=freshness_tick_error error_type=%s", type(exc).__name__)
             try:
                 evaluate_acknowledgement_alerts(db_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning("event=ack_alert_tick_error error_type=%s", type(exc).__name__)
             try:
                 evaluate_group_rename_transitions(db_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning("event=rename_transition_tick_error error_type=%s", type(exc).__name__)
             try:
                 # Durable queue (track EC): due fetches
@@ -3395,12 +3396,12 @@ def start_scheduler(db_path, interval_seconds=60):
                             max_pending_per_dataset=5)
                     drain_job_queue(db_path)
                     jobqueue.purge(db_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                     logger.warning(
                         "event=job_queue_tick_error "
                         "error_type=%s", type(exc).__name__)
                     run_due_checks(db_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
                 logger.warning("event=scheduler_tick_error error_type=%s", type(exc).__name__)
             time.sleep(interval_seconds)
 
@@ -3408,6 +3409,6 @@ def start_scheduler(db_path, interval_seconds=60):
     try:
         thread = threading.Thread(target=_loop, daemon=True)
         thread.start()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning("event=scheduler_start_error error_type=%s", type(exc).__name__)
     return thread

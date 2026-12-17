@@ -382,7 +382,7 @@ def register_edge(app):
                     _store.audit_security_event(
                         app.config["DB_PATH"], actor,
                         "refused_object_access", rule.endpoint)
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: audit logging must never change the 404
             pass
         return render_error(
             404,

@@ -16,6 +16,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import unicodedata
@@ -1058,7 +1059,7 @@ def _signing_step_up(dataset_id, action):
                 extended = store.\
                     heartbeat_ops_reauth_reservation(
                         _db(), reserved)
-            except Exception:
+            except sqlite3.Error:
                 continue
             if not extended:
                 break

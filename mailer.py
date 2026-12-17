@@ -63,6 +63,7 @@ import os
 import queue
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -338,7 +339,7 @@ def _persistent_reserve(pools, today, recipient=None):
             return True
         finally:
             conn.close()
-    except Exception as exc:
+    except sqlite3.Error as exc:
         logger.warning(
             "event=mail_guard_persist_failed error_type=%s",
             type(exc).__name__)
@@ -395,7 +396,7 @@ def _circuit_state_persisted():
             return (row[0] or 0.0, row[1] or 0.0)
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
 
 
@@ -419,7 +420,7 @@ def _claim_probe_persisted():
             return claim_until if cur.rowcount else None
         finally:
             conn.close()
-    except Exception:
+    except sqlite3.Error:
         return None
 
 
@@ -443,7 +444,7 @@ def _release_probe(probe_claim):
                     conn.commit()
                 finally:
                     conn.close()
-        except Exception:
+        except sqlite3.Error:
             pass
     with _guard_lock:
         mirror = (probe_claim[2]
@@ -579,7 +580,7 @@ def circuit_state():
                         datetime.timezone.utc).isoformat()
                     if probe else None),
             }
-    except Exception:
+    except sqlite3.Error:
         pass
     with _guard_lock:
         remaining = _guard["open_until"] - time.monotonic()
@@ -680,7 +681,7 @@ def reset_circuit(actor_user_id=None):
                 persisted = True
             finally:
                 conn.close()
-    except Exception as exc:
+    except (sqlite3.Error, TypeError, ValueError) as exc:  # json.dumps inside try
         persisted = False
         logger.warning(
             "event=mail_circuit_reset_failed error_type=%s",
@@ -884,7 +885,7 @@ def _record_outcome(ok, count_failure=True, probe_claim=None):
                 persisted = True
             finally:
                 conn.close()
-    except Exception as exc:
+    except sqlite3.Error as exc:
         logger.warning(
             "event=mail_circuit_persist_failed error_type=%s",
             type(exc).__name__)
@@ -965,7 +966,7 @@ def usage():
                 return (row[0] if row else 0), daily_cap()
             finally:
                 conn.close()
-        except Exception:
+        except sqlite3.Error:
             pass
     with _guard_lock:
         attempts = (
@@ -1001,7 +1002,7 @@ def pool_usage():
                 counts = dict(rows)
             finally:
                 conn.close()
-        except Exception:
+        except sqlite3.Error:
             counts = None
     if counts is None:
         with _guard_lock:
@@ -1045,7 +1046,7 @@ def _reset_send_guards():
                 conn.commit()
             finally:
                 conn.close()
-    except Exception:
+    except sqlite3.Error:
         pass
 
 
@@ -1213,7 +1214,7 @@ def dispatch(to, subject, text, *, kind="mail"):
         total = _count("dropped")
         logger.warning("event=mail_queue_full kind=%s dropped_total=%s", kind, total)
         return False
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: mail must never break a user action
         total = _count("failed")
         logger.warning(
             "event=mail_dispatch_error kind=%s error_type=%s failures_total=%s",

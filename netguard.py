@@ -150,7 +150,7 @@ def resolve_public_ips(hostname, resolver=socket.getaddrinfo, *, deadline=None):
     def resolve():
         try:
             answers = resolver(hostname, 443, type=socket.SOCK_STREAM)
-        except Exception:
+        except (OSError, UnicodeError, ValueError, OverflowError):
             answers = None
         # Deliver before releasing: a release failure must never starve
         # the caller waiting on the result queue.

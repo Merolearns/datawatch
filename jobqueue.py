@@ -137,7 +137,7 @@ def enqueue(db_path, kind, dataset_id, payload,
             )
             conn.execute("COMMIT")
             return cursor.lastrowid
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: rollback then re-raise
             conn.execute("ROLLBACK")
             raise
 
@@ -207,7 +207,7 @@ def claim(db_path, kinds=None, now=None):
             job["claimed_at"] = _iso(now)
             job["payload"] = json.loads(job.pop("payload_json"))
             return job
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: rollback then re-raise
             conn.execute("ROLLBACK")
             raise
 
@@ -342,6 +342,6 @@ def claim_id(db_path, job_id, now=None):
             job["claimed_at"] = _iso(now)
             job["payload"] = json.loads(job.pop("payload_json"))
             return job
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: rollback then re-raise
             conn.execute("ROLLBACK")
             raise

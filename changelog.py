@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-15",
         "title": "Breaker decay and persisted hourly caps",
         "items": [
+            "Reliability: database fallback paths now catch "
+            "only database errors, so real bugs surface "
+            "instead of being silently swallowed.",
             "Reliability: the pilot rehearsal "
             "late-delivery step now proves the "
             "freshness alert at every time of day, "

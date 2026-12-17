@@ -383,7 +383,7 @@ def isolated(conn):
     conn.execute("SAVEPOINT measurement_event")
     try:
         yield
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - deliberate: measurement savepoint rollback, then logged
         conn.execute("ROLLBACK TO measurement_event")
         logging.getLogger(__name__).warning(
             "measurement failure: %s", type(exc).__name__

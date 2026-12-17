@@ -186,7 +186,7 @@ def create_sample_dataset(db_path, user_id):
         try:
             dataset = store.get_dataset(db_path, dataset_id)
             run_id, result = _run_sample(db_path, dataset)
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: cleanup then re-raise
             store.delete_dataset(db_path, dataset_id, user_id)
             raise
         return dataset_id, run_id, True, result

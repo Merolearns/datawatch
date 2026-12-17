@@ -1130,7 +1130,7 @@ def previous_secret_first_seen(db_path, previous_secret):
                 "WHERE secret_hash = ?",
                 (_previous_secret_hash(previous_secret),)
             ).fetchone()
-    except Exception:
+    except sqlite3.Error:
         return ""
     return row[0] if row else ""
 
@@ -1352,7 +1352,7 @@ def _snoozed_until_for_hash(db_path, digest, now=None):
                 "previous_secret_alert_snoozes "
                 "WHERE secret_hash = ?",
                 (digest,)).fetchone()
-    except Exception:
+    except sqlite3.Error:
         return ""
     if not row:
         return ""
@@ -1446,7 +1446,7 @@ def corrected_previous_secret_since(db_path,
                 "WHERE secret_hash = ?",
                 (_previous_secret_hash(previous_secret),)
             ).fetchone()
-    except Exception:
+    except sqlite3.Error:
         return ""
     return row[0] if row else ""
 
@@ -2022,7 +2022,7 @@ def recent_overdue_previous_secrets(db_path, now=None,
                 "previous_secret_sightings "
                 "WHERE COALESCE(NULLIF(last_seen, ''), "
                 "first_seen) >= ?", (recent,)).fetchall()
-    except Exception:
+    except sqlite3.Error:
         return out
     for digest, key_id, first_seen, last_seen in rows:
         age = previous_secret_age_days(
@@ -2103,7 +2103,7 @@ def previous_secret_for_verification(
         first_seen = record_previous_secret_sighting(
             db_path, previous_secret, previous_key_id,
             now=now)
-    except Exception:
+    except sqlite3.Error:
         if parse_previous_since(since_text) is None:
             # No date and no sighting record: fail closed
             # for the previous secret only, so a database

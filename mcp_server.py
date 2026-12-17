@@ -151,7 +151,7 @@ class DataWatchMCP:
                     actor_user_id=key["user_id"],
                     dataset_id=dataset_id, **meta)
                 conn.commit()
-        except Exception:
+        except Exception:  # noqa: BLE001 - deliberate: tool boundary returns error result
             pass
 
     def _owned_dataset(self, dataset_id):
@@ -382,7 +382,7 @@ def handle(server, message):
                     "isError": True,
                 },
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: tool boundary returns error result
             return {
                 "jsonrpc": "2.0", "id": msg_id,
                 "result": {

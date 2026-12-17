@@ -9,6 +9,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -1050,7 +1051,7 @@ def _measurement_hooks(app):
             ids.setdefault("user_id", session.get("user_id"))
             with events.connect(app.config["DB_PATH"]) as conn:
                 events.record(conn, event_type, properties, **ids)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
             app.logger.warning("measurement failure: %s", type(exc).__name__)
 
     def prepare_measurement_context():
@@ -1150,7 +1151,7 @@ def _measurement_hooks(app):
                 with events.connect(app.config["DB_PATH"]) as conn:
                     events.prune(conn)
                 app.config["_MEASUREMENT_PRUNED"] = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
                 app.logger.warning("measurement failure: %s", type(exc).__name__)
 
     @app.before_request
@@ -1159,7 +1160,7 @@ def _measurement_hooks(app):
             return
         try:
             prepare_measurement_context()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
             app.logger.warning("measurement failure: %s", type(exc).__name__)
 
     @app.teardown_request
@@ -1210,7 +1211,7 @@ def _measurement_hooks(app):
                 else:
                     failure = "parse_error"
                 g.measurement_failure = failure
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
             app.logger.warning("measurement failure: %s", type(exc).__name__)
 
     app.extensions["measurement_render_receiver"] = rendered
@@ -1324,7 +1325,7 @@ def _measurement_hooks(app):
                     "measurement_last_slug"
                 )
                 session["measurement_template_at"] = time.time()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
             app.logger.warning("measurement failure: %s", type(exc).__name__)
         return response
 
@@ -2471,7 +2472,7 @@ def _measurement_hooks(app):
                     extended = \
                         store.heartbeat_ops_reauth_reservation(
                             db_path, reserved)
-                except Exception:
+                except sqlite3.Error:
                     # Transient lock contention is the
                     # plausible stall (track CE review):
                     # retry on the next tick instead of
@@ -2771,7 +2772,7 @@ def create_app(db_path=None):
                 db_path,
                 app.config["SECRET_KEY_PREVIOUS"],
                 app.config["SECRET_KEY_PREVIOUS_ID"])
-        except Exception:
+        except sqlite3.Error:
             app.logger.warning(
                 "previous secret sighting could not be "
                 "recorded at startup")
@@ -2889,7 +2890,7 @@ def create_app(db_path=None):
                 g.guard_notice = store.guard_notice_pending(
                     db_path, session["user_id"]
                 )
-            except Exception:
+            except sqlite3.Error:
                 g.unread_alerts = 0
                 g.guard_notice = False
 
@@ -2918,7 +2919,7 @@ def create_app(db_path=None):
                 db_path, session["user_id"],
                 session.get("username"),
                 created_at=user.get("created_at"))
-        except Exception:
+        except sqlite3.Error:
             return None
         if state["blocked"]:
             return redirect(
