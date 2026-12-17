@@ -29,6 +29,11 @@ ENTRIES = [
             "largest module into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Reliability: the admin step-up "
+            "password checks moved out of the "
+            "largest module into their own "
+            "focused module, with behavior "
+            "unchanged.",
         ],
     },
     {
