@@ -18,8 +18,7 @@ _audit = _audit_module._audit
 _ensure_audit_table = _audit_module._ensure_audit_table
 
 
-def _connect(db_path):
-    return dbconn.connect(db_path)
+_connect = dbconn.connect
 
 
 def _ensure_sighting_tables(conn):

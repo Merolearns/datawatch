@@ -21,12 +21,11 @@ _audit = _audit_module._audit
 _add_column_if_missing = dbconn.add_column_if_missing
 
 
-def _utc_now() -> str:
-    return timeutil.utc_now_iso()
+# Track EP: canonical helper, aliased so callers are unchanged.
+_utc_now = timeutil.utc_now_iso
 
 
-def _connect(db_path):
-    return dbconn.connect(db_path)
+_connect = dbconn.connect
 
 
 # --- Webhook signing secrets (track DA) ---
