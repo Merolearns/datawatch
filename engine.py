@@ -61,6 +61,21 @@ from parsers import (  # noqa: F401
 # cross_rules.py; re-exported here so every existing caller is
 # unchanged. Constants have one source of truth in cross_rules.
 import cross_rules  # noqa: F401
+import primitives  # noqa: F401
+from primitives import (  # noqa: F401
+    _ISO_DATE,
+    _SLASH_DATE,
+    _comparable,
+    _decimal,
+    _decimal_sum,
+    _exact_decimal,
+    _semantic_number,
+    _show_decimal,
+    _show_rule_number,
+    _violation,
+    parse_date,
+    type_is_valid,
+)
 from cross_rules import (  # noqa: F401
     COMPARE_OPS,
     CROSS_RULE_KINDS,
@@ -78,15 +93,11 @@ from cross_rules import (  # noqa: F401
     _RuleViolations,
     _band_words,
     _column_total,
-    _comparable,
-    _decimal,
-    _decimal_sum,
     _describe_cross_rule,
     _edit_distance,
     _evaluate_aggregate_rule,
     _evaluate_cross_rules,
     _evaluate_group_rule,
-    _exact_decimal,
     _excluded_note,
     _expected_group_failures,
     _expected_group_words,
@@ -97,12 +108,7 @@ from cross_rules import (  # noqa: F401
     _normalize_group_name,
     _report_group_failures,
     _require_numeric,
-    _ISO_DATE,
-    _SLASH_DATE,
     _semantic_cross_rule,
-    _semantic_number,
-    _show_decimal,
-    _show_rule_number,
     _summary_groups,
     _validate_aggregate_value,
     _validate_band,
@@ -111,7 +117,6 @@ from cross_rules import (  # noqa: F401
     _validate_expected_lists,
     _validate_filter,
     _validate_tolerance,
-    _violation,
     _zero_filter_failure,
     cross_rule_columns,
     cross_rule_fingerprint,
@@ -122,8 +127,6 @@ from cross_rules import (  # noqa: F401
     group_values_problem,
     materialize_expected_list,
     pair_group_renames,
-    parse_date,
-    type_is_valid,
 )
 
 TYPES = frozenset(("string", "integer", "number", "boolean", "date", "email"))
