@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: cross-rule "
             "builder form helpers moved into "
             "their own focused module, with "
+            "Internal maintenance: account "
+            "and legal pages moved into their "
+            "own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: group "
             "rename pairing moved into its "
