@@ -5,6 +5,7 @@ import threading
 import pytest
 
 import netguard
+import netguard_resolve
 from netguard import NetGuardError
 
 PUBLIC = "93.184.216.34"
@@ -341,7 +342,7 @@ def test_unicode_target_is_encoded_and_fragment_removed():
 
 
 def test_dns_timeout_and_fail_fast_when_resolvers_are_busy(monkeypatch):
-    monkeypatch.setattr(netguard, "_DNS_SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(netguard_resolve, "_DNS_SLOTS", threading.BoundedSemaphore(1))
     entered = threading.Event()
     release = threading.Event()
 
