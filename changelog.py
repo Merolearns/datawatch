@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: account export "
             "sections moved into their own focused "
+            "Internal maintenance: the admin pilot "
+            "dashboard code moved into its own focused "
             "module, with behavior unchanged.",
             "Internal maintenance: the trust "
             "migration moved into its own focused "
