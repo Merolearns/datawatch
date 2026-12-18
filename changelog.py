@@ -15,6 +15,10 @@ ENTRIES = [
             "page and API key views moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: account email "
+            "and password reset pages moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: cross-rule "
             "validation helpers moved into their own "
             "focused module, with behavior unchanged.",
