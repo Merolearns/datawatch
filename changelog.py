@@ -11,8 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: expected "
+            "group lists and rename suggestions "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: reading run "
             "history moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the recurring "
             "delivery tables and source header "
             "setup moved into their own focused "
