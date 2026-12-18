@@ -55,6 +55,7 @@ APP_MODULES = [
     "builder_rule_rows.py",
     "secret_tokens.py",
     "create_tokens.py", "create_token_keys.py",
+    "create_token_fingerprints.py",
     "previous_secret.py",
     "netguard_resolve.py",
     "previous_secret_sightings.py",
