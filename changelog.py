@@ -15,6 +15,9 @@ ENTRIES = [
             "and client address checks moved into "
             "their own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: signing overlap "
+            "status reads moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: provisional "
             "acknowledgement expiry checks moved into "
             "their own focused module, with behavior "
