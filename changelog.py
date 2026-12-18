@@ -15,6 +15,10 @@ ENTRIES = [
             "thread helpers moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the mail "
+            "guard state and circuit connection "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the signing "
             "overlap cleanup record moved into "
             "its own focused module, with "
