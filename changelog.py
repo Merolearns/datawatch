@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the public "
+            "info pages and canonical-origin "
+            "helpers moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: security "
             "audit events and audit log reads "
             "moved into their own focused "
