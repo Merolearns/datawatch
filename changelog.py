@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: the signing "
             "overlap cleanup record moved into "
             "its own focused module, with "
+            "Internal maintenance: webhook "
+            "signing secret changes moved into "
+            "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: the dataset "
             "inference page moved into its own "
