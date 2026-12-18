@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: webhook "
             "delivery core moved into its own focused "
+            "Internal maintenance: acknowledgement "
+            "alert dispatch moved into its own focused "
             "module, with behavior unchanged.",
             "Internal maintenance: create-token "
             "key handling moved into its own focused "
