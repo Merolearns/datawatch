@@ -13,6 +13,7 @@ ENTRIES = [
         "items": [
             "Internal maintenance: pilot record "
             "updates moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: signing secret "
             "reads moved into their own focused "
             "module, with behavior unchanged.",
