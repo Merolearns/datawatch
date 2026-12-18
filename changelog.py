@@ -13,6 +13,7 @@ ENTRIES = [
         "items": [
             "Internal maintenance: create-token "
             "key handling moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: outbound "
             "address checks moved into their own focused "
             "module, with behavior unchanged.",
