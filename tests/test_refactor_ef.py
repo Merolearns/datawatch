@@ -76,6 +76,7 @@ APP_MODULES = [
     "run_history.py", "ack_alerts.py",
     "cross_aggregate.py",
     "cross_group.py",
+    "cross_group_helpers.py",
     "cross_rename.py",
     "cross_descriptions.py",
     "cross_validation.py",

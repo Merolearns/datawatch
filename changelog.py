@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: shared grouped-"
+            "check helpers moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: admin ops note "
             "sections moved into their own focused "
             "module, with behavior unchanged.",

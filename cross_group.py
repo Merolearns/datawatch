@@ -1,137 +1,34 @@
 """Grouped cross-rule evaluation (track HJ).
 
 Extracted verbatim from cross_aggregate.py: grouped aggregate
-rules, expected-group presence, group failure reporting, and the
-filter, column-total, and note helpers grouped and whole-file
-aggregate rules share. cross_aggregate re-exports every name
-here so existing callers are unchanged. This leaf never imports
-cross_aggregate, cross_rules, or engine; patch names here, not
-on cross_aggregate, for internal calls.
+rules, expected-group presence, and group failure reporting.
+The filter, column-total, grouping, and note helpers grouped
+and whole-file aggregate rules share live in
+cross_group_helpers.py (track JM) and are re-exported here.
+cross_aggregate re-exports every name here so existing callers
+are unchanged. This leaf never imports cross_aggregate,
+cross_rules, or engine; patch grouped and helper names here,
+not on cross_aggregate or cross_group_helpers, for the
+resident calls in this module.
 """
 
 from decimal import Decimal
 
+from cross_group_helpers import (  # noqa: F401
+    _column_total,
+    _excluded_note,
+    _filter_note,
+    _filtered_rows,
+    _group_rows,
+)
 from cross_rename import pair_group_renames
 from primitives import (
     _decimal,
-    _decimal_sum,
     _exact_decimal,
     _show_decimal,
     _violation,
     type_is_valid,
 )
-
-
-def _column_total(rows, header, col_type):
-    """Sum one numeric column the way a spreadsheet SUM does.
-
-    Blank and type-invalid cells are excluded, never guessed at;
-    their own required or type violations already flag them. Returns
-    (total, excluded) so the caller can disclose the exclusion
-    instead of presenting a partial sum as the whole story.
-    """
-    values = []
-    excluded = 0
-    for row in rows:
-        value = row.get(header, "")
-        number = (
-            _decimal(value)
-            if value != "" and type_is_valid(value, col_type)
-            else None
-        )
-        if number is None:
-            excluded += 1
-        else:
-            values.append(number)
-    return _decimal_sum(values), excluded
-
-
-def _excluded_note(excluded, column):
-    if not excluded:
-        return ""
-    cells = "cell was" if excluded == 1 else "cells were"
-    return (
-        f"; {excluded} blank or invalid {column} {cells} "
-        "excluded from the sum, so fix or confirm those cells "
-        "first and the total may change"
-    )
-
-
-def _filtered_rows(rule, rows, columns, headers):
-    """Rows a filtered rule counts, with delivery indexes.
-
-    Returns (matched, filtered, skipped), matched as
-    (index, row) pairs. Matching is exact string
-    equality on the delivered cell, the same rule required-if
-    triggers use. A well-formed cell that does not match is a
-    chosen exclusion, counted as filtered and disclosed separately
-    from skipped cells. A blank or type-invalid filter cell is
-    broken data, not a choice, so it counts as skipped; its own
-    required or type violation already flags it. Filtered rows
-    are never examined further, so their other cells cannot also
-    count as skipped.
-    """
-    filter_column = rule.get("filter_column")
-    if filter_column is None:
-        return list(enumerate(rows)), 0, 0
-    wanted = set(rule.get("filter_values") or [])
-    header = headers[filter_column]
-    filter_type = columns[filter_column].get("type", "string")
-    filter_format = columns[filter_column].get("date_format")
-    matched, filtered, skipped = [], 0, 0
-    for index, row in enumerate(rows):
-        value = row.get(header, "")
-        if value == "" or not type_is_valid(
-            value, filter_type, filter_format
-        ):
-            skipped += 1
-        elif value in wanted:
-            # Keep the delivery index: a row-blaming rule must
-            # name the row in the file, not its filtered position.
-            matched.append((index, row))
-        else:
-            filtered += 1
-    return matched, filtered, skipped
-
-
-def _filter_note(rule, filtered, matched=None):
-    if rule.get("filter_column") is None:
-        return ""
-    if matched == 0:
-        return (
-            "; no rows matched the filter, so nothing was "
-            "counted; check the filter spelling (matching is "
-            "exact, including capitalization) or whether this "
-            "delivery should contain matching rows"
-        )
-    rows_word = "row" if filtered == 1 else "rows"
-    return (
-        f"; only rows matching the filter counted, "
-        f"{filtered} {rows_word} did not match"
-    )
-
-
-def _group_rows(rows, header, group_column):
-    """Rows bucketed by group value, plus ungroupable row count.
-
-    A blank or type-invalid group cell cannot be attributed to a
-    group, so the row is not judged by the group rule; its own
-    required or type violation already flags it. Counted as
-    skipped so the exclusion is disclosed, never silent.
-    """
-    groups = {}
-    skipped = 0
-    for row in rows:
-        group = row.get(header, "")
-        if group == "" or not type_is_valid(
-            group,
-            group_column.get("type", "string"),
-            group_column.get("date_format"),
-        ):
-            skipped += 1
-            continue
-        groups.setdefault(group, []).append(row)
-    return groups, skipped
 
 
 def _report_group_failures(
