@@ -15,6 +15,10 @@ ENTRIES = [
             "key-count safety checks moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: expected-list "
+            "builder form checks moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: QR code "
             "encoding for printed reports moved "
             "into its own focused module, with "

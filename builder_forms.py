@@ -1,8 +1,10 @@
 """Dataset builder form helpers (track FA).
 
 Extracted verbatim from builder_routes.py: contract form
-parsing, expected-list and cross-rule form parsing, and the
-builder prefill row builders. Leaf module: imports only math
+parsing and the builder prefill row builders. Expected-list
+form helpers live in builder_list_forms.py (track KN) and
+cross-rule form parsing in builder_cross_forms.py; both are
+re-exported below. Leaf module: imports only math
 and engine, never builder_routes or app. builder_routes
 re-exports every name below identically, so existing callers
 (including the app.py re-exports for the trust route) are
@@ -16,6 +18,11 @@ from builder_cross_forms import (  # noqa: F401  (re-exported)
     _builder_rule_prefill,
     _parse_cross_rules_form,
     _rule_rows,
+)
+from builder_list_forms import (  # noqa: F401  (re-exported)
+    _builder_list_prefill,
+    _list_rows,
+    _parse_expected_lists_form,
 )
 
 
@@ -196,90 +203,6 @@ def _parse_contract_form(form):
         return None, str(exc)
     return contract, None
 
-
-
-def _parse_expected_lists_form(form):
-    """Named expected lists from the builder. Returns (lists, error).
-
-    One row per list: a name plus values one per line. Blank rows
-    are the spare row and are skipped; a name without values or
-    values without a name is unfinished, never dropped quietly.
-    Shape caps are judged by engine.validate_contract.
-    """
-    names = form.getlist("list_name")
-    values_list = form.getlist("list_values")
-    if len(names) > engine.MAX_EXPECTED_LISTS + 1:
-        return None, (
-            f"A contract can have up to {engine.MAX_EXPECTED_LISTS} "
-            "named expected lists."
-        )
-    lists = {}
-    for i, raw_name in enumerate(names):
-        name = raw_name.strip()
-        raw_values = values_list[i] if i < len(values_list) else ""
-        values = [
-            value.strip()
-            for value in raw_values.splitlines()
-            if value.strip()
-        ]
-        if not name and not values:
-            continue
-        if not name:
-            return None, (
-                "One expected list has values but no name. Name "
-                "it so rules can reference it, or clear its values."
-            )
-        if not values:
-            return None, (
-                f"Expected list {name!r} has no groups. Add one "
-                "group per line, or clear its name."
-            )
-        if name in lists:
-            return None, f"Expected list {name!r} is defined twice."
-        lists[name] = values
-    return lists, None
-
-
-def _list_rows(lists):
-    """Normalize contract expected lists to builder row shape.
-
-    Accepts the contract dict or already-built builder rows (a
-    rejected form's prefill), so callers never double-convert.
-    """
-    if isinstance(lists, list):
-        return lists
-    rows = []
-    if isinstance(lists, dict):
-        for name, values in lists.items():
-            rows.append(
-                {
-                    "name": name,
-                    "groups": "\n".join(values or []),
-                }
-            )
-    return rows
-
-
-def _builder_list_prefill(form):
-    """Rebuild expected-list rows from a rejected form."""
-    names = form.getlist("list_name")[:engine.MAX_EXPECTED_LISTS + 1]
-    values_list = form.getlist("list_values")
-    rows = []
-    for i, name in enumerate(names):
-        rows.append(
-            {
-                "name": name[:engine.MAX_EXPECTED_LIST_NAME],
-                "groups": (
-                    values_list[i][
-                        : engine.MAX_EXPECTED_GROUPS
-                        * (engine.MAX_ALLOWED_VALUE + 2)
-                    ]
-                    if i < len(values_list)
-                    else ""
-                ),
-            }
-        )
-    return rows
 
 CONTRACT_EXPORT_FORMAT = "datawatch-contract"
 CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
