@@ -60,12 +60,10 @@ import json
 import logging
 import os
 import queue
-import re
 import secrets
 import threading
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 
 from mail_circuit import (  # noqa: F401  (re-exported)
     CIRCUIT_DECAY_SECONDS,
@@ -102,6 +100,15 @@ from mail_caps import (  # noqa: F401  (re-exported)
     daily_cap,
     pool_usage,
     usage,
+)
+
+from mail_config import (  # noqa: F401  (re-exported)
+    _EMAIL_RE,
+    _recipient_domain,
+    configured_origin,
+    is_enabled,
+    normalize_email,
+    transport_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,79 +162,6 @@ def _probe_idempotency_key(incident, kind, to, subject,
 _queue = queue.Queue(maxsize=100)
 _workers = []
 _workers_lock = threading.Lock()
-
-_EMAIL_RE = re.compile(
-    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
-    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
-)
-
-
-def normalize_email(raw):
-    """(normalized email or None, error or None) for an optional address.
-
-    Blank input is (None, None): email stays optional. The stored form
-    is stripped and casefolded so one address maps to one account.
-    Display-name forms, multiple addresses, and header-injection
-    characters are rejected by the pattern.
-    """
-    value = (raw or "").strip()
-    if not value:
-        return None, None
-    if len(value) > 254 or not _EMAIL_RE.fullmatch(value):
-        return None, "Enter a valid email address, or leave it blank."
-    local, _, domain = value.partition("@")
-    if len(local) > 64 or ".." in value:
-        return None, "Enter a valid email address, or leave it blank."
-    return value.casefold(), None
-
-
-def transport_name():
-    name = os.environ.get("DATAWATCH_MAIL_TRANSPORT", "log").strip().lower()
-    return name if name in ("log", "resend") else "log"
-
-
-def configured_origin():
-    """Configured public HTTPS origin for links in email, or "".
-
-    Only DATAWATCH_PUBLIC_ORIGIN / DATAWATCH_BASE_URL count. Request
-    headers are never consulted here.
-    """
-    for var in ("DATAWATCH_PUBLIC_ORIGIN", "DATAWATCH_BASE_URL"):
-        value = os.environ.get(var, "").strip().rstrip("/")
-        if not value:
-            continue
-        try:
-            parts = urlsplit(value)
-            if (
-                parts.scheme == "https"
-                and parts.hostname
-                and parts.username is None
-                and parts.password is None
-                and not (parts.path or parts.query or parts.fragment)
-                and not any(char.isspace() or ord(char) < 32 for char in value)
-                and "\\" not in parts.netloc
-                and (parts.port is None or parts.port > 0)
-            ):
-                return value
-        except ValueError:
-            continue
-    return ""
-
-
-def is_enabled():
-    """True only when a real transport and link origin are configured."""
-    return (
-        transport_name() == "resend"
-        and bool(os.environ.get("DATAWATCH_RESEND_API_KEY", "").strip())
-        and bool(os.environ.get("DATAWATCH_MAIL_FROM", "").strip())
-        and bool(configured_origin())
-    )
-
-
-def _recipient_domain(address):
-    domain = (address or "").rpartition("@")[2].strip().lower()
-    return domain if _EMAIL_RE.fullmatch("x@" + domain) else "invalid"
 
 
 def _post_json(url, payload, headers, timeout):
