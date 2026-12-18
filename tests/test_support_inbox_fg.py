@@ -99,12 +99,17 @@ def test_admin_views_come_from_inbox_module(tmp_path):
         view = app.view_functions[endpoint]
         # Track GU: draft actions live in support_admin_drafts.
         # Track HH: thread list/reply live in support_admin_thread.
+        # Track JC: note actions live in support_admin_notes.
         if endpoint in (
                 "pilot.admin_support_stale_back",
                 "pilot.admin_support_draft_discard",
                 "pilot.admin_support_draft_undiscard",
                 "pilot.admin_support_draft_restore"):
             expected = "support_admin_drafts"
+        elif endpoint in (
+                "pilot.admin_support_note",
+                "pilot.admin_support_note_corrects"):
+            expected = "support_admin_notes"
         elif endpoint in (
                 "pilot.admin_support",
                 "pilot.admin_support_reply"):

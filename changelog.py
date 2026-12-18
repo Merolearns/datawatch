@@ -15,6 +15,11 @@ ENTRIES = [
             "draft parking storage moved into "
             "its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: admin "
+            "support internal note actions "
+            "moved into their own focused "
+            "module, with behavior "
+            "unchanged.",
             "Internal maintenance: acknowledgement "
             "cadence windows moved into their own "
             "focused module, with behavior "

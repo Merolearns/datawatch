@@ -77,6 +77,7 @@ def test_support_views_come_from_new_module(tmp_path):
         # Track FG: admin inbox views live in support_inbox.
         # Track GU: draft actions live in support_admin_drafts.
         # Track HH: thread list/reply live in support_admin_thread.
+        # Track JC: note actions live in support_admin_notes.
         # Track HW: user thread views live in support_user_routes.
         if endpoint in (
                 "pilot.admin_support_stale_back",
@@ -84,6 +85,10 @@ def test_support_views_come_from_new_module(tmp_path):
                 "pilot.admin_support_draft_undiscard",
                 "pilot.admin_support_draft_restore"):
             expected = "support_admin_drafts"
+        elif endpoint in (
+                "pilot.admin_support_note",
+                "pilot.admin_support_note_corrects"):
+            expected = "support_admin_notes"
         elif endpoint in (
                 "pilot.admin_support",
                 "pilot.admin_support_reply"):
