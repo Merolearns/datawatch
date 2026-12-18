@@ -70,9 +70,10 @@ def test_views_live_in_dashboard_routes(tmp_path):
     for _, _, endpoint in DASHBOARD_ROUTES:
         view = app.view_functions[endpoint]
         # Track IT moved the dashboard home group to
-        # dashboard_home_routes; contract export/import stay.
+        # dashboard_home_routes; track KS moved contract
+        # export/import to contract_io_routes.
         expected = (
-            "dashboard_routes"
+            "contract_io_routes"
             if endpoint in ("dataset_contract_export",
                             "dataset_contract_import")
             else "dashboard_home_routes")
