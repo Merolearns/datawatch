@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the previous-"
+            "secret sighting and age checks moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: shared support "
             "thread helpers moved into their own "
             "focused module, with behavior "
