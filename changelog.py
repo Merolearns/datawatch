@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: dataset archive "
             "checks moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: webhook hourly "
+            "guard storage and backfill reads moved into "
+            "their own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: weekly report "
             "window helpers moved into their own "
             "focused module, with behavior unchanged.",
