@@ -11,8 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: security "
+            "audit events and audit log reads "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: account "
             "email and verification tokens moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the previous-"
             "secret sighting and age checks moved "
             "into their own focused module, with "
