@@ -1,9 +1,10 @@
 """Public checker routes (track GH).
 
-Extracted from checker.py: the landing/check/template/example/save
-routes, the anonymous-check gate, pending-contract claim, and the
-public info pages (api docs, accessibility, changelog, robots,
-sitemap). checker.py keeps parsing, inference, and sanitizing and
+Extracted from checker.py: the landing/check/template/example
+routes, the anonymous-check gate, and the public info pages (api
+docs, accessibility, changelog, robots, sitemap). The
+save-as-contract group lives in checker_save_routes (track JT).
+checker.py keeps parsing, inference, and sanitizing and
 re-exports every name here, so existing callers are unchanged.
 
 The blueprint is defined here first, then checker core is imported;
@@ -16,7 +17,6 @@ import collections
 import csv
 import io
 import json
-import secrets
 import threading
 import time
 
@@ -25,78 +25,26 @@ from flask import (
     Response,
     abort,
     current_app,
-    redirect,
     render_template,
     request,
     session,
-    url_for,
 )
 
 import engine
-import store
 
 bp = Blueprint("checker", __name__)
 
+from checker_save_routes import (  # noqa: E402,F401  (re-exported)
+    _create_dataset,
+    _form_page,
+    claim_pending_contract,
+    save,
+)
+from checker_save_routes import register as register_save_routes  # noqa: E402
 
-
-def claim_pending_contract(db_path, user_id):
-    """After login/register: turn a pending contract into a dataset.
-    Returns the dataset URL, or None when there is nothing pending.
-
-    The session cookie carries only a random token; the contract waits in
-    the database, is deleted on claim, and is ignored once expired."""
-    token = session.pop("pending_contract_token", None)
-    if not isinstance(token, str):
-        return None
-    contract = _core.sanitize_contract(
-        store.take_pending_contract(db_path, token, time.time())
-    )
-    if contract is None:
-        return None
-    try:
-        return _create_dataset(db_path, user_id, contract)
-    except store.QuotaExceeded:
-        # At the dataset quota the pending contract cannot be saved.
-        # Login still succeeds; the user frees a dataset and re-checks.
-        return None
-
-
-def _create_dataset(db_path, user_id, contract):
-    dataset_id = store.create_dataset(db_path, user_id, contract["name"], contract)
-    return url_for("dataset_detail", dataset_id=dataset_id)
 
 
 # ---- routes -------------------------------------------------------------------
-
-
-def _form_page(template_name, slug=None, error=None, status=200):
-    tpl = _core.TEMPLATES.get(slug)
-    ex = _core.EXAMPLES.get(slug)
-    required_contract = _core.template_contract(slug, "required") if tpl else None
-    return render_template(
-        template_name,
-        templates=_core.TEMPLATES,
-        examples=_core.EXAMPLES,
-        slug=slug,
-        tpl=tpl,
-        ex=ex,
-        error=error,
-        max_rows=_core.MAX_ROWS,
-        save_json=(
-            json.dumps(_core._compact(_core.template_contract(slug)))
-            if tpl
-            else json.dumps(_core._compact(_core.example_contract(slug)))
-            if ex
-            else None
-        ),
-        save_required_json=(
-            json.dumps(_core._compact(required_contract)) if required_contract else None
-        ),
-        template_total_columns=len(tpl["columns"]) if tpl else 0,
-        template_required_columns=(
-            len(required_contract["columns"]) if required_contract else 0
-        ),
-    ), status
 
 
 def landing():
@@ -356,71 +304,7 @@ def example_sample(slug):
     )
 
 
-@bp.route("/check/save", methods=["POST"])
-def save():
-    # The checked contract comes back in the form, not the session cookie, so
-    # a 100-column contract cannot overflow the cookie. It is untrusted input:
-    # sanitize_contract keeps whitelisted keys, types, and patterns only.
-    raw = request.form.get("contract", "")
-    try:
-        contract = (
-            _core.sanitize_contract(json.loads(raw)) if len(raw) <= _core.SAVE_FIELD_MAX else None
-        )
-    except (ValueError, RecursionError):  # bad or deeply nested JSON
-        contract = None
-    form_slug = request.form.get("template", "")
-    if contract is None and form_slug not in _core.EXAMPLES:
-        # Example saves rebuild server-side below and never read the
-        # hidden field, so a missing or garbled field cannot block them.
-        return redirect(url_for("checker.check"))
-    form_variant = request.form.get("template_variant", "")
-    if form_slug in _core.EXAMPLES:
-        # Example-page save: rebuild the full example contract
-        # server-side, whatever the hidden form field carried.
-        contract = _core.example_contract(form_slug)
-        session.pop("measurement_template_variant", None)
-    elif form_slug in _core.TEMPLATES and form_variant in _core.TEMPLATE_VARIANTS:
-        # Template-page save: rebuild the chosen variant server-side so
-        # the saved contract always matches the disclosed column count,
-        # whatever the hidden form field carried.
-        variant_contract = _core.template_contract(form_slug, form_variant)
-        if variant_contract is None:
-            return _form_page(
-                "check.html",
-                form_slug,
-                "That template has no required-only contract. "
-                "Save the full template, or trim it in the builder.",
-                400,
-            )
-        contract = variant_contract
-        session["measurement_template_variant"] = form_variant
-    else:
-        session.pop("measurement_template_variant", None)
-    if _core._entry(form_slug) is not None or form_slug == "inferred":
-        session["measurement_last_slug"] = form_slug
-        session["measurement_template_slug"] = form_slug
-    db_path = current_app.config["DB_PATH"]
-    if session.get("user_id"):
-        try:
-            return redirect(_create_dataset(db_path, session["user_id"], contract))
-        except store.QuotaExceeded as exc:
-            return _form_page("check.html", error=str(exc), status=400)
-    old = session.pop("pending_contract_token", None)
-    if isinstance(old, str):
-        store.take_pending_contract(db_path, old, time.time())
-    token = secrets.token_urlsafe(32)
-    now = time.time()
-    if not store.add_pending_contract(
-        db_path, token, _core._compact(contract), now + _core.PENDING_TTL, now, _core.PENDING_MAX_LIVE
-    ):
-        return _form_page(
-            "check.html",
-            error="Too many contracts are waiting to be saved right now. "
-            "Create an account first, then check and save the file again.",
-            status=429,
-        )
-    session["pending_contract_token"] = token
-    return redirect(url_for("register"))
+register_save_routes(bp)
 
 
 from public_pages import (  # noqa: E402,F401  (re-exported)

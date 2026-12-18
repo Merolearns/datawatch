@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: dataset clone "
             "and deletion moved into their own focused "
+            "Internal maintenance: save-as-contract "
+            "checker routes moved into their own focused "
             "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "delivery core moved into its own focused "
