@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: previous-secret "
+            "rotation-date corrections moved into their "
+            "own focused module, with behavior unchanged.",
             "Internal maintenance: JSON "
             "key-count safety checks moved into "
             "their own focused module, with "
