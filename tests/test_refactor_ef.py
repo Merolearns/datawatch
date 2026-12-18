@@ -79,7 +79,7 @@ APP_MODULES = [
     "ack_ceiling.py",
     "store_init.py", "trust_migration.py",
     "recurring_schema.py",
-    "run_history.py", "ack_alerts.py",
+    "run_history.py", "ack_alerts.py", "ack_schema.py",
     "cross_aggregate.py",
     "cross_group.py",
     "cross_group_helpers.py",
