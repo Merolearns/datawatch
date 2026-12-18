@@ -58,6 +58,7 @@ APP_MODULES = [
     "account_export.py", "account_export_sections.py",
     "account_delete.py", "export_caps.py",
     "support_admin_notes.py",
+    "mcp_server.py", "mcp_tools.py",
     "support_inbox.py",
     "support_inbox_core.py",
     "support_admin_drafts.py",
