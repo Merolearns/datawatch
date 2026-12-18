@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: confirming, "
+            "adjusting, or rolling back provisional "
+            "acknowledgement limits moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: reading run "
             "history moved into its own focused "
             "Internal maintenance: the recurring "

@@ -54,6 +54,7 @@ APP_MODULES = [
     "keys_share.py",
     "ack_matcher.py", "ack_active.py",
     "ack_lifecycle.py", "ack_review.py",
+    "ack_provisional.py",
     "users_settings.py", "ack_create.py",
     "ack_list_revoke.py",
     "ack_ceiling.py",
