@@ -25,6 +25,7 @@ APP_MODULES = [
     "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "admin_ops.py",
     "ingest_account.py",
     "admin_ops_actions.py",
+    "admin_ops_reauth.py",
     "admin_ops_note.py",
     "admin_ops_note_sections.py",
     "support_routes.py", "support_schema.py",

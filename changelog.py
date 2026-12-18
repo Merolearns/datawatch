@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: acknowledgement "
             "request checks moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the admin "
+            "password confirmation gate moved into "
+            "its own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the agent "
             "tool catalog moved into its own focused "
             "module, with behavior unchanged.",
