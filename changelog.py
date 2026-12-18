@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: admin ops note "
             "sections moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: cross-rule "
+            "builder row helpers moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: account export "
             "sections moved into their own focused "
             "module, with behavior unchanged.",
