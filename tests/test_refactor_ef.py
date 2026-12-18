@@ -51,6 +51,7 @@ APP_MODULES = [
     "builder_new_routes.py",
     "route_helpers.py",
     "builder_forms.py", "builder_cross_forms.py",
+    "builder_list_forms.py",
     "builder_rule_rows.py",
     "secret_tokens.py",
     "create_tokens.py", "create_token_keys.py",
