@@ -15,6 +15,11 @@ ENTRIES = [
             "attribution helpers moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "acknowledgement queues moved into "
+            "their own focused module, and the "
+            "review queue no longer fails when a "
+            "legacy acknowledgement has a review "
+            "deadline.",
             "Internal maintenance: group rename "
             "accept and dismiss actions moved "
             "into their own focused module, with "
