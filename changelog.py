@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the dashboard "
+            "home pages and sample dataset "
+            "actions moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: warning "
             "attribution helpers moved into their "
             "own focused module, with behavior "

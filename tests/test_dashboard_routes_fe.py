@@ -69,7 +69,14 @@ def test_views_live_in_dashboard_routes(tmp_path):
     app = create_app(db_path=str(tmp_path / "fe.db"))
     for _, _, endpoint in DASHBOARD_ROUTES:
         view = app.view_functions[endpoint]
-        assert view.__module__ == "dashboard_routes", endpoint
+        # Track IT moved the dashboard home group to
+        # dashboard_home_routes; contract export/import stay.
+        expected = (
+            "dashboard_routes"
+            if endpoint in ("dataset_contract_export",
+                            "dataset_contract_import")
+            else "dashboard_home_routes")
+        assert view.__module__ == expected, endpoint
     # Track HU moved the digest/alerts/runs group to run_routes.
     for _, _, endpoint in RUN_ROUTES:
         view = app.view_functions[endpoint]

@@ -46,7 +46,7 @@ APP_MODULES = [
     "secret_tokens.py",
     "create_tokens.py", "previous_secret.py",
     "previous_secret_sightings.py",
-    "auth_routes.py", "dashboard_routes.py", "run_routes.py",
+    "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "run_routes.py",
     "account_export.py", "account_delete.py", "export_caps.py",
     "support_inbox.py",
     "support_inbox_core.py",
