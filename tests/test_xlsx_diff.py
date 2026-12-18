@@ -9,7 +9,7 @@ import pytest
 
 import engine
 import parser_caps
-import parsers
+import xlsx_parsers
 import monitor
 import netguard
 import ingest_account
@@ -177,7 +177,7 @@ def test_parse_xlsx_caps(monkeypatch):
 
 
 def test_parse_xlsx_deadline(monkeypatch):
-    monkeypatch.setattr(parsers, "XLSX_PARSE_DEADLINE", -1)
+    monkeypatch.setattr(xlsx_parsers, "XLSX_PARSE_DEADLINE", -1)
     rows = [["order_id", "amount"]] + [[i, 1] for i in range(600)]
     with pytest.raises(ValueError, match="took too long"):
         engine.parse_xlsx_bytes(xlsx_bytes(rows))
