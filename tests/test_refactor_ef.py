@@ -120,6 +120,7 @@ APP_MODULES = [
     "events_pilot.py",
     "webhook_signing_routes.py",
     "redos_parser.py",
+    "print_qr_codewords.py",
 ]
 
 
