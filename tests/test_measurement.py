@@ -11,6 +11,7 @@ import pytest
 import checker
 import checker_parsing
 import events
+import events_record
 import dataset_crud
 import store
 from app import create_app
@@ -855,6 +856,7 @@ def test_measurement_failure_does_not_break_response(client, monkeypatch):
         raise RuntimeError("private failure content")
 
     monkeypatch.setattr(events, "record", fail)
+    monkeypatch.setattr(events_record, "record", fail)
     assert client.get("/check").status_code == 200
     assert upload(client).status_code == 200
 
@@ -943,6 +945,7 @@ def test_context_isolation_and_no_raw_failure_logging(client, db, monkeypatch, c
         raise RuntimeError("private-sensitive-details")
 
     monkeypatch.setattr(events, "record", fail)
+    monkeypatch.setattr(events_record, "record", fail)
     client.get("/check")
     assert "RuntimeError" in caplog.text
     assert "private-sensitive-details" not in caplog.text
@@ -1208,6 +1211,7 @@ def test_measurement_failure_does_not_break_product_writes(db, monkeypatch):
         raise RuntimeError("measurement store unavailable")
 
     monkeypatch.setattr(events, "record", fail)
+    monkeypatch.setattr(events_record, "record", fail)
     did = store.create_dataset(db, uid, "contract", {"columns": []})
     assert store.get_dataset(db, did) is not None
     rid = store.save_run(db, did, "private_filename", result())

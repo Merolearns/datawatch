@@ -86,6 +86,7 @@ APP_MODULES = [
     "reauth_audit.py",
     "reauth_limiter.py",
     "events_account.py",
+    "events_record.py",
 ]
 
 
