@@ -13,6 +13,7 @@ ENTRIES = [
         "items": [
             "Internal maintenance: the support "
             "schema moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: dataset "
             "read queries moved into their own focused "
             "module, with behavior unchanged.",
