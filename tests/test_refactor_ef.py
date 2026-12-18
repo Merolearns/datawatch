@@ -40,6 +40,7 @@ APP_MODULES = [
     "parser_caps.py", "cross_rules.py",
     "cross_core.py",
     "webhook_guards.py", "webhook_hourly.py",
+    "webhook_hourly_store.py",
     "webhook_breaker.py",
     "webhook_breaker_outcome.py",
     "webhook_breaker_probe.py",

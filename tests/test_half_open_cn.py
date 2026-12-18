@@ -17,6 +17,7 @@ import pytest
 import mailer
 import monitor
 import webhook_hourly
+import webhook_hourly_store
 import netguard
 import store
 from app import create_app
@@ -217,19 +218,19 @@ def test_fallback_admissions_backfilled_on_recovery(
         lambda *a, **k: posts.append(1) or 200)
     # Hourly guard database unreachable: the in-process
     # fallback admits, and remembers the admission.
-    real_conn = webhook_hourly._hourly_guard_conn
+    real_conn = webhook_hourly_store._hourly_guard_conn
 
     def down(db_path):
         raise sqlite3.OperationalError("down")
 
-    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", down)
+    monkeypatch.setattr(webhook_hourly_store, "_hourly_guard_conn", down)
     assert monitor.dispatch_webhook(
         db, dataset, ALERT)["ok"] is True
     assert len(monitor._webhook_pending_backfill[db]) == 1
     # Recovery: the fallback admission is backfilled
     # before counting, so a cap of one already stops the
     # next dispatch with no network call.
-    monkeypatch.setattr(webhook_hourly, "_hourly_guard_conn", real_conn)
+    monkeypatch.setattr(webhook_hourly_store, "_hourly_guard_conn", real_conn)
     monkeypatch.setattr(
         webhook_hourly, "WEBHOOK_DATASET_HOURLY_CAP", 1)
     blocked = monitor.dispatch_webhook(db, dataset, ALERT)
