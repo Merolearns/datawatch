@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: account "
             "email and verification tokens moved "
+            "Internal maintenance: the previous-"
+            "secret sighting and age checks moved "
             "into their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: shared support "
