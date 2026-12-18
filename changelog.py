@@ -21,6 +21,10 @@ ENTRIES = [
             "Easier to read: pale table headings in shared "
             "reports are fixed, and our main pages are now "
             "checked for cut-off or hard-to-read text.",
+            "Internal maintenance: the keyboard check "
+            "for run reports now allows for the sideways-"
+            "scrolling tables a keyboard user tabs to "
+            "on a phone, with behavior unchanged.",
             "Internal maintenance: support "
             "draft parking storage moved into "
             "its own focused module, with "

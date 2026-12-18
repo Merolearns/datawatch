@@ -121,10 +121,16 @@ AX_DUPLICATE_ALLOWLIST = [
 # Tab-stop bounds (track AZ): recorded full-Tab counts plus
 # headroom. A page that grows past its bound fails until a
 # person decides the extra stops are worth it and raises it.
+# Run 22 to 24 (track JG): the track JF nowrap table headers
+# widened two run-page tables past the 375px phone width, so
+# Chrome makes each horizontally scrolling table a keyboard
+# stop. Those stops are how a keyboard user scrolls the
+# table sideways; removing them (tabindex -1) would strand
+# the overflowed columns, so the bound records them instead.
 TAB_STOP_BOUNDS = {
     "landing": 44, "checker": 42, "share": 8,
     "dashboard": 32, "builder": 160, "dataset": 64,
-    "run": 22, "digest": 18, "not-found": 16, "login": 24,
+    "run": 24, "digest": 18, "not-found": 16, "login": 24,
     "expired-share": 4, "empty-dashboard": 27,
     "beta-accept": 26, "pilot-data-terms": 16,
 }
