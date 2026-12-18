@@ -15,6 +15,10 @@ ENTRIES = [
             "inference page moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: contract "
+            "sanitizing for the free checker "
+            "moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "payloads and signature headers moved "
             "into their own focused module, with "
