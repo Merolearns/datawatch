@@ -13,6 +13,7 @@ ENTRIES = [
         "items": [
             "Internal maintenance: mail delivery "
             "outcome checks moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: contract import "
             "and export pages moved into their own "
             "focused module, with behavior unchanged.",
