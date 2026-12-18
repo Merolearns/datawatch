@@ -11,8 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: cross-rule "
+            "builder row helpers moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: account export "
             "sections moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the admin pilot "
             "dashboard code moved into its own focused "
             "module, with behavior unchanged.",
