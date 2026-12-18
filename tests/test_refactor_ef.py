@@ -87,6 +87,7 @@ APP_MODULES = [
     "webhook_payload.py",
     "dataset_detail_routes.py",
     "dataset_crud.py",
+    "dataset_read.py",
     "run_read.py",
     "run_execution.py",
     "recurring_helpers.py", "share_links.py",
