@@ -15,6 +15,9 @@ ENTRIES = [
             "connection message handling moved into "
             "its own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: webhook circuit "
+            "breaker outcome checks moved into their "
+            "own focused module, with behavior unchanged.",
             "Internal maintenance: mail delivery "
             "outcome checks moved into their own "
             "focused module, with behavior unchanged.",
