@@ -38,7 +38,7 @@ APP_MODULES = [
     "primitives.py", "alerts.py",
     "ack_alert_lifecycle.py",
     "ack_routes.py", "scheduler.py", "scheduler_purges.py",
-    "builder_routes.py",
+    "builder_routes.py", "builder_infer_routes.py",
     "route_helpers.py",
     "builder_forms.py", "builder_cross_forms.py",
     "secret_tokens.py",

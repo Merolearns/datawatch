@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the dataset "
+            "inference page moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: webhook "
             "payloads and signature headers moved "
             "into their own focused module, with "
