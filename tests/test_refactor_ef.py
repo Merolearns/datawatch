@@ -26,6 +26,7 @@ APP_MODULES = [
     "ingest_account.py",
     "admin_ops_actions.py",
     "admin_ops_note.py",
+    "admin_ops_note_sections.py",
     "support_routes.py", "support_user_routes.py",
     "support_helpers.py",
     "audit_events.py",
