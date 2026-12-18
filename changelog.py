@@ -11,8 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the previous-"
+            "secret overdue alert moved into its "
+            "own focused module, and the hourly "
+            "scheduler check now reaches it "
+            "instead of failing before it runs.",
             "Internal maintenance: XLSX "
             "workbook parsing moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the pattern "
             "safety parser moved into its own "
             "focused module, with behavior "

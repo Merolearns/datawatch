@@ -313,4 +313,6 @@ def start_scheduler(db_path, interval_seconds=60):
             evaluate_group_rename_transitions(*a, **k)),
         drain_job_queue=lambda *a, **k: drain_job_queue(
             *a, **k),
-        run_due_checks=lambda *a, **k: run_due_checks(*a, **k))
+        run_due_checks=lambda *a, **k: run_due_checks(*a, **k),
+        evaluate_previous_secret_alert=lambda *a, **k:
+            evaluate_previous_secret_alert(*a, **k))
