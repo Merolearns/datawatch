@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: mail delivery "
+            "outcome checks moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: create-token "
             "payload fingerprints moved into their own "
             "focused module, with behavior unchanged.",
