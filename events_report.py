@@ -1,55 +1,24 @@
 """Weekly measurement report for DataWatch.
 
 Extracted from events.py (track GR). This module is the patch
-target for the moved names: patch events_report.<name>, not
-events.<name>, because report resolves its helpers here.
+target for report: patch events_report.report, not
+events.report. The window helpers and FUNNEL live in
+events_report_window (track KW) and are re-exported here;
+report resolves them through these bindings.
 """
 
-import calendar
 import json
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import timeutil
+from events_report_window import (  # noqa: F401  (re-exported)
+    FUNNEL,
+    now,
+    retention_cutoff,
+    week_start,
+)
 from events_schema import SOURCES, STAGES
-
-
-def now():
-    return timeutil.utc_now_iso()
-
-
-def retention_cutoff(timestamp=None):
-    dt = datetime.fromisoformat(timestamp) if timestamp else timeutil.utc_now()
-    month = dt.year * 12 + dt.month - 1 - 13
-    year, month = divmod(month, 12)
-    cutoff = dt.replace(
-        year=year,
-        month=month + 1,
-        day=min(dt.day, calendar.monthrange(year, month + 1)[1]),
-    )
-    return cutoff
-
-
-def week_start(value=None):
-    d = date.fromisoformat(value) if value else timeutil.utc_now().date()
-    return d - timedelta(days=d.weekday())
-
-
-FUNNEL = [
-    ("page view", ("checker_page_view",)),
-    ("checker run completed", ("checker_run_completed",)),
-    ("checker download beacon", ("checker_download",)),
-    ("signup", ("signup_completed",)),
-    ("first contract", ("contract_saved",)),
-    ("contract run", ("contract_run",)),
-    ("repeat-3", ("contract_repeat_3",)),
-    (
-        "share opened or second contract",
-        ("share_link_opened", "second_contract_created"),
-    ),
-    ("price stated", ("price_stated",)),
-    ("paid pilot", ("paid_pilot_started",)),
-]
 
 
 def report(conn, week=None, save_snapshot=False):
