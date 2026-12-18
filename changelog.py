@@ -15,6 +15,10 @@ ENTRIES = [
             "cadence windows moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: warning "
+            "acknowledgement creation sections "
+            "moved into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: webhook "
             "circuit breaker probe admission "
             "moved into its own focused module, "
