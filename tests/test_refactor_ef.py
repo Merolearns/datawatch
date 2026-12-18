@@ -52,6 +52,7 @@ APP_MODULES = [
     "secret_tokens.py",
     "create_tokens.py", "create_token_keys.py",
     "previous_secret.py",
+    "netguard_resolve.py",
     "previous_secret_sightings.py",
     "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "run_routes.py",
     "account_export.py", "account_export_sections.py",
