@@ -48,6 +48,7 @@ APP_MODULES = [
     "ack_routes.py", "ack_review_routes.py", "scheduler.py", "scheduler_purges.py",
     "scheduler_secret_alert.py",
     "builder_routes.py", "builder_infer_routes.py",
+    "builder_new_routes.py",
     "route_helpers.py",
     "builder_forms.py", "builder_cross_forms.py",
     "builder_rule_rows.py",
