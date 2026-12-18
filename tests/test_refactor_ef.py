@@ -52,7 +52,7 @@ APP_MODULES = [
     "support_admin_thread.py",
     "datasets.py", "ack_core.py",
     "contracts.py", "ack_allocation.py",
-    "webhook_email_tags.py", "dataset_tags.py",
+    "webhook_email_tags.py", "dataset_tags.py", "email_tokens.py",
     "keys_share.py",
     "ack_matcher.py", "ack_active.py",
     "ack_lifecycle.py", "ack_review.py",
