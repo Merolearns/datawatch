@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: admin "
+            "support internal note actions "
+            "moved into their own focused "
+            "module, with behavior "
+            "unchanged.",
             "Internal maintenance: acknowledgement "
             "cadence windows moved into their own "
             "focused module, with behavior "

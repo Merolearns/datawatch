@@ -50,6 +50,7 @@ APP_MODULES = [
     "previous_secret_sightings.py",
     "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "run_routes.py",
     "account_export.py", "account_delete.py", "export_caps.py",
+    "support_admin_notes.py",
     "support_inbox.py",
     "support_inbox_core.py",
     "support_admin_drafts.py",
