@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: the trust "
             "migration moved into its own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: warning "
+            "acknowledgement matcher sections "
+            "moved into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: support "
             "draft parking storage moved into "
             "its own focused module, with "
