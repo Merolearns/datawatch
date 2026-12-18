@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: group rename "
+            "accept and dismiss actions moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: security "
             "audit events and audit log reads "
             "moved into their own focused "
