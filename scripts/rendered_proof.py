@@ -204,7 +204,10 @@ def seed(db_path, password):
         db_path, "proof-owner", auth.hash_password(password))
     dataset_id = store.create_dataset(
         db_path, user_id,
-        "Weekly client orders with a deliberately long dataset name",
+        # 63 characters: the frozen state matrix long-name case
+        # (docs/uiux-state-matrix.md) is at least 60.
+        "Weekly client orders with a deliberately long dataset "
+        "name here",
         CONTRACT)
     dataset = store.get_dataset(db_path, dataset_id)
     run_id, _ = monitor.execute_run(
@@ -526,6 +529,32 @@ def contrast_ratio(foreground, background):
     return (hi + 0.05) / (lo + 0.05)
 
 
+def _text_contrast(sample):
+    """WCAG contrast of one text sample over its background layers.
+
+    Layers arrive innermost first; semi-transparent layers
+    composite over the ones beneath, and an unclosed stack
+    composites over the white browser canvas. Returns None
+    when a color does not parse (never guessed).
+    """
+    fg = _parse_color(sample.get("color"))
+    layers = [_parse_color(layer)
+              for layer in sample.get("layers") or []]
+    if fg is None or not layers or any(
+            layer is None for layer in layers):
+        return None
+    bg = (255.0, 255.0, 255.0)
+    for layer in reversed(layers):
+        alpha = layer[3]
+        bg = tuple(layer[i] * alpha + bg[i] * (1 - alpha)
+                   for i in range(3))
+    alpha = fg[3] * sample.get("opacity", 1)
+    blended = tuple(
+        fg[i] * alpha + bg[i] * (1 - alpha) for i in range(3))
+    lo, hi = sorted((_luminance(blended), _luminance(bg)))
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def _focus_contrast(stop):
     """Contrast of the focus indicator against the page behind it."""
     background = stop.get("background")
@@ -621,6 +650,39 @@ def classify(result):
         defects.append(
             f"{where}: primary control {item['element']} is "
             f"covered at its center by {item['hit']}")
+    # Non-pixel invariants (track JF): clipped text and text
+    # contrast at or above WCAG AA (4.5:1, 3:1 for large text:
+    # at least 24px, or at least 18.66px bold).
+    for item in audit.get("clippedText", []):
+        defects.append(
+            f"{where}: text clipped on the {item['axis']} axis in "
+            f"{item['element']} (scroll {item['scrollWidth']}x"
+            f"{item['scrollHeight']} in client "
+            f"{item['clientWidth']}x{item['clientHeight']})")
+    # Caps and skips fail visibly: a truncated or skipped
+    # audit is incomplete, never a pass (track JF review).
+    for key, label in (
+            ("clippedTruncated", "clipped-text samples"),
+            ("contrastTruncated", "text-contrast samples"),
+            ("contrastSkippedBackground",
+             "text samples over image or gradient backgrounds")):
+        if audit.get(key):
+            defects.append(
+                f"{where}: audit incomplete, {audit[key]} "
+                f"{label} not judged")
+    for sample in audit.get("textContrast", []):
+        ratio = _text_contrast(sample)
+        if ratio is None:
+            continue
+        large = sample.get("fontSize", 16) >= 24 or (
+            sample.get("fontSize", 16) >= 18.66
+            and sample.get("fontWeight", 400) >= 700)
+        minimum = 3.0 if large else 4.5
+        if ratio < minimum:
+            defects.append(
+                f"{where}: text on {sample['element']} contrasts "
+                f"{ratio:.2f}:1 with its background "
+                f"(minimum {minimum:.1f}:1)")
     tabs = result["tabs"]
     if not tabs:
         defects.append(f"{where}: Tab traversal reached no element")
@@ -1328,6 +1390,13 @@ def write_report(path, browser_name, results, defects, weasy,
         "  center (elementFromPoint), not covered by sticky bars.",
         "- Focus indicator contrast at least 3:1 against the",
         "  background behind the focused element.",
+        "- Clipped text: no element with its own text hides part",
+        "  of it behind overflow hidden or clip (form fields and",
+        "  designed ellipsis with a title are exempt).",
+        "- Text contrast at or above WCAG AA: 4.5:1, 3:1 for",
+        "  large text, measured on computed color over the",
+        "  effective background layers (disabled controls and",
+        "  image or gradient backgrounds are not judged).",
         "- Keyboard: real Tab-key traversal, skip link first, every",
         "  stop shows an outline or shadow indicator and sits in the",
         "  viewport. Details sections are expanded first, and on",

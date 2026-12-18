@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Easier to read: pale table headings in shared "
+            "reports are fixed, and our main pages are now "
+            "checked for cut-off or hard-to-read text.",
             "Internal maintenance: support "
             "draft parking storage moved into "
             "its own focused module, with "

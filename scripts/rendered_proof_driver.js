@@ -266,6 +266,103 @@ const AUDIT_JS = `(() => {
     blindSpots.push({ kind: "script-injected-interactive",
       element: item });
   }
+  // Non-pixel invariants (track JF, threads-uiux report):
+  // clipped text and text contrast. These survive intentional
+  // restyles where pixel diffs turn into bulk-accept. Only
+  // elements carrying their own direct text are judged, so a
+  // container is never blamed for a child. Form fields are
+  // exempt from clipping: their value scrolls by design.
+  // Disabled controls are exempt from contrast (WCAG inactive
+  // component exception); backgrounds with an image or
+  // gradient layer cannot be judged from computed style and
+  // are skipped, never guessed.
+  const clippedText = [];
+  const textContrast = [];
+  // Caps and skips must fail visibly (track JF review): a
+  // truncated or skipped audit is incomplete, never a pass.
+  let clippedTruncated = 0;
+  let contrastTruncated = 0;
+  let contrastSkippedBackground = 0;
+  const contrastSeen = new Set();
+  function directText(el) {
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3 && node.textContent.trim()) return true;
+    }
+    return false;
+  }
+  function alphaOf(color) {
+    const m = /rgba?\\(\\s*[\\d.]+[, ]\\s*[\\d.]+[, ]\\s*[\\d.]+(?:[,/]\\s*([\\d.]+%?))?\\s*\\)/
+      .exec(color || "");
+    if (!m) return 1;
+    if (m[1] === undefined) return 1;
+    return m[1].endsWith("%") ? parseFloat(m[1]) / 100
+      : parseFloat(m[1]);
+  }
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+    if (!visible(el) || clipped(el) || !directText(el)) continue;
+    const st = getComputedStyle(el);
+    if (st.opacity === "0") continue;
+    if (!/^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(el.tagName)) {
+      const clipX = /^(hidden|clip)$/.test(st.overflowX) &&
+        el.scrollWidth > el.clientWidth + 1;
+      const clipY = /^(hidden|clip)$/.test(st.overflowY) &&
+        el.scrollHeight > el.clientHeight + 1;
+      // Ellipsis with the full text in title is a designed
+      // truncation a person can still read in full.
+      const title = (el.getAttribute("title") || "").trim();
+      const designed = st.textOverflow === "ellipsis" && title &&
+        title === (el.textContent || "").trim()
+          .replace(/\s+/g, " ");
+      if ((clipX || clipY) && !designed) {
+        if (clippedText.length >= 12) clippedTruncated++;
+        else clippedText.push({
+          element: describe(el),
+          axis: clipX && clipY ? "both" : clipX ? "x" : "y",
+          scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        });
+      }
+    }
+    if (el.closest("[disabled], [aria-disabled='true']")) continue;
+    const layers = [];
+    let node = el;
+    let judgeable = true;
+    while (node && node !== document.documentElement) {
+      const nst = getComputedStyle(node);
+      if (nst.backgroundImage && nst.backgroundImage !== "none") {
+        judgeable = false;
+        break;
+      }
+      const bg = nst.backgroundColor;
+      if (bg && alphaOf(bg) > 0) {
+        layers.push(bg);
+        if (alphaOf(bg) >= 1) break;
+      }
+      node = node.parentElement;
+    }
+    if (!judgeable) { contrastSkippedBackground++; continue; }
+    if (!layers.length) continue;
+    const fontSize = parseFloat(st.fontSize) || 16;
+    const fontWeight = parseInt(st.fontWeight, 10) || 400;
+    // Ancestor opacity blends text toward the background;
+    // carry the product so the classifier composites it.
+    let opacity = 1;
+    for (let n = el; n && n !== document.documentElement;
+         n = n.parentElement) {
+      opacity *= parseFloat(getComputedStyle(n).opacity) || 0;
+    }
+    const key = [st.color, layers.join("|"), fontSize,
+      fontWeight, opacity].join(";");
+    if (contrastSeen.has(key)) continue;
+    contrastSeen.add(key);
+    if (textContrast.length >= 60) contrastTruncated++;
+    else textContrast.push({
+      element: describe(el), color: st.color, layers,
+      fontSize, fontWeight, opacity,
+    });
+  }
   return {
     covered,
     focusable,
@@ -281,6 +378,11 @@ const AUDIT_JS = `(() => {
     scrollWidth: document.documentElement.scrollWidth,
     overflow: overflow.map((o) => o.item),
     interactive,
+    clippedText,
+    textContrast,
+    clippedTruncated,
+    contrastTruncated,
+    contrastSkippedBackground,
   };
 })()`;
 
