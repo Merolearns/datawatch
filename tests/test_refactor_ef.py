@@ -115,6 +115,7 @@ APP_MODULES = [
     "reauth_limiter.py",
     "events_account.py",
     "events_record.py",
+    "events_pilot.py",
     "webhook_signing_routes.py",
     "redos_parser.py",
 ]

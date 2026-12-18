@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: pilot record "
+            "updates moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: trusted-proxy "
             "and client address checks moved into "
             "their own focused module, with behavior "
