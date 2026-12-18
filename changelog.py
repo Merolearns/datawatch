@@ -15,6 +15,9 @@ ENTRIES = [
             "acknowledgement expiry checks moved into "
             "their own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: beta terms "
+            "pages and archive moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the account "
             "page and API key views moved into their "
             "own focused module, with behavior "
