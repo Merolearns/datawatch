@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: create-token "
             "payload fingerprints moved into their own "
             "focused module, with behavior unchanged.",
+            "Internal maintenance: previous-secret "
+            "rotation-date corrections moved into their "
+            "own focused module, with behavior unchanged.",
             "Internal maintenance: JSON "
             "key-count safety checks moved into "
             "their own focused module, with "
