@@ -65,6 +65,7 @@ APP_MODULES = [
     "cross_rename.py",
     "cross_descriptions.py",
     "cross_validation.py",
+    "expected_groups.py",
     "schedules_alerts.py",
     "webhook_delivery.py",
     "dataset_detail_routes.py",
