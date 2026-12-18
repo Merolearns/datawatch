@@ -78,6 +78,7 @@ APP_MODULES = [
     "ack_matcher.py", "ack_active.py",
     "ack_matcher_sections.py",
     "ack_lifecycle.py", "ack_review.py", "ack_queues.py",
+    "ack_archive.py",
     "ack_provisional.py", "ack_provisional_expiry.py",
     "users_settings.py", "ack_create.py",
     "ack_create_sections.py", "ack_create_validate.py",

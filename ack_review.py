@@ -3,7 +3,8 @@
 Extracted verbatim from ack_lifecycle.py: the snapshot history
 writer, review deadlines and snoozes, and dataset archive.
 The review/near-ceiling/expiry queues moved to
-ack_queues.py (track IR) and are re-exported here. ack_lifecycle re-exports every
+ack_queues.py (track IR) and dataset archive moved to
+ack_archive.py (track KX); both are re-exported here. ack_lifecycle re-exports every
 name here so existing callers are unchanged; patch them in this
 module, the canonical home. Leaf module: imports ack_core,
 ack_matcher, audit, timeutil, and the standard library only.
@@ -41,6 +42,12 @@ near_ceiling_acknowledgements = (
 )
 upcoming_ack_expiries = _ack_queues_module.upcoming_ack_expiries
 latest_warning_groups = _ack_queues_module.latest_warning_groups
+
+# Dataset archive lives in ack_archive.py; re-exported here
+# so every existing caller is unchanged. Patch it in
+# ack_archive.
+import ack_archive as _ack_archive_module
+set_dataset_archived = _ack_archive_module.set_dataset_archived
 
 
 def _record_snapshot_history(
@@ -301,69 +308,3 @@ def clear_ack_review_deadline(db_path, ack, now=None):
             acknowledgement_id=ack["id"],
         )
         return True
-
-
-def set_dataset_archived(
-    db_path, dataset_id, user_id, archived, now=None
-):
-    """Archive or unarchive a dataset. Archiving keeps all
-    data and stops scheduling, freshness and acknowledgement
-    lifecycle alerts. Review deadlines and provisional
-    windows freeze: unarchiving shifts them by the archived
-    duration, so remaining time is preserved and archive
-    cycles cannot mint fresh windows or snoozes. Owner only,
-    audited. Returns (True, None) or (False, plain_error)."""
-    now_iso = (now or timeutil.utc_now()).isoformat()
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return False, "Dataset not found."
-        if archived and row["archived_at"]:
-            return False, "That dataset is already archived."
-        if not archived and not row["archived_at"]:
-            return False, "That dataset is not archived."
-        conn.execute(
-            "UPDATE datasets SET archived_at = ? WHERE id = ?",
-            (now_iso if archived else None, dataset_id),
-        )
-        if not archived and row["archived_at"]:
-            frozen = (
-                datetime.fromisoformat(now_iso)
-                - datetime.fromisoformat(row["archived_at"])
-            )
-            if frozen.total_seconds() > 0:
-                for column in (
-                    "review_deadline_at",
-                    "backfill_provisional_until",
-                ):
-                    rows = conn.execute(
-                        f"SELECT id, {column} AS stamp"
-                        " FROM warning_acknowledgements"
-                        f" WHERE dataset_id = ?"
-                        f" AND {column} IS NOT NULL",
-                        (dataset_id,),
-                    ).fetchall()
-                    for ack_row in rows:
-                        shifted = (
-                            datetime.fromisoformat(
-                                ack_row["stamp"]
-                            )
-                            + frozen
-                        ).isoformat()
-                        conn.execute(
-                            "UPDATE warning_acknowledgements"
-                            f" SET {column} = ? WHERE id = ?",
-                            (shifted, ack_row["id"]),
-                        )
-        _audit(
-            conn,
-            "dataset_archived" if archived
-            else "dataset_unarchived",
-            "Dataset archived" if archived
-            else "Dataset unarchived",
-            user_id,
-            row["workspace_id"],
-            dataset_id,
-        )
-        return True, None
