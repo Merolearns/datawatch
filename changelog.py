@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: agent "
+            "connection message handling moved into "
+            "its own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: mail delivery "
             "outcome checks moved into their own "
             "focused module, with behavior unchanged.",
