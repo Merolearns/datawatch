@@ -15,6 +15,10 @@ ENTRIES = [
             "audit events and audit log reads "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: backfill "
+            "review and archive actions moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: account "
             "email and verification tokens moved "
             "into their own focused module, with "
