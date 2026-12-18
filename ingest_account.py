@@ -1,105 +1,39 @@
-"""Account page, API keys, and the ingest API (track GM).
+"""Ingest API, plus account page re-exports (tracks GM, KC).
 
 Extracted verbatim from recurring.py. recurring re-exports every
 name here and registers the views on its blueprints in the
 original position, so endpoint names, URLs, and methods are
 unchanged. This module is canonical for patching the ingest
-limiters and MAX_INGEST_BYTES.
+limiters and MAX_INGEST_BYTES; the account page and API key
+views live in account_page_routes, re-exported here.
 """
 
 import csv
 import hashlib
 import re
-import secrets
 import threading
 
-from flask import (
-    Response,
-    abort,
-    jsonify,
-    redirect,
-    render_template,
-    request,
-    session,
-    url_for,
-)
+from flask import jsonify, request, url_for
 
 import engine
-import mailer
 import monitor
 import store
+from account_page_routes import (  # noqa: F401  (re-exported)
+    MAX_ACTIVE_KEYS,
+    _account_page,
+    account,
+    create_api_key,
+    render_account_page,
+    revoke_api_key,
+)
 from recurring_helpers import (
     KeyRateLimiter,
     _db,
     _invalid_attempt,
-    _login_required,
-    _no_store,
 )
 
-MAX_ACTIVE_KEYS = 10
 MAX_INGEST_BYTES = 5 * 1024 * 1024
 API_VIOLATION_LIMIT = 100
-
-
-def render_account_page(new_key=None, error=None, message=None, status=200):
-    """The one account page: identity, usage, API keys, password, export,
-    delete. trust.py renders through here too, so every path supplies the
-    full template context and the no-store headers."""
-    user_id = session["user_id"]
-    import pilot as _pilot
-    receipt = _pilot.beta_acceptance_receipt(
-        _db(), user_id, session.get("username"))
-    resp = Response(
-        render_template(
-            "account.html",
-            user=store.get_user_by_id(_db(), user_id),
-            workspace=store.get_personal_workspace(_db(), user_id),
-            usage=store.usage_counts(_db(), user_id),
-            keys=store.list_api_keys(_db(), user_id),
-            new_key=new_key,
-            error=error,
-            message=message,
-            max_keys=MAX_ACTIVE_KEYS,
-            mail_enabled=mailer.is_enabled(),
-            beta_receipt=receipt,
-        ),
-        status=status,
-    )
-    return _no_store(resp)
-
-
-_account_page = render_account_page
-
-
-@_login_required
-def account():
-    return _account_page()
-
-
-@_login_required
-def create_api_key():
-    name = (request.form.get("name") or "").strip()
-    if not name or len(name) > 60:
-        return _account_page(
-            error="Give the key a name of 1 to 60 characters.", status=400
-        )
-    raw_key = "dw_live_" + secrets.token_urlsafe(32)
-    if (
-        store.create_api_key(_db(), session["user_id"], name, raw_key, MAX_ACTIVE_KEYS)
-        is None
-    ):
-        return _account_page(
-            error=f"You already have {MAX_ACTIVE_KEYS} active keys. Revoke one first.",
-            status=400,
-        )
-    return _account_page(new_key={"name": name, "value": raw_key})
-
-
-@_login_required
-def revoke_api_key(key_id):
-    if not store.revoke_api_key(_db(), key_id, session["user_id"]):
-        abort(404)
-    return redirect(url_for("recurring.account"))
 
 
 # --- Ingest API ---

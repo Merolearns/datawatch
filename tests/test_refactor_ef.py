@@ -24,6 +24,7 @@ APP_MODULES = [
     "engine.py", "events.py", "events_schema.py", "mailer.py", "mail_circuit.py", "mail_circuit_probe.py", "mail_caps.py", "mail_guard_state.py", "monitor.py", "pilot.py", "pilot_dashboard_routes.py",
     "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "admin_ops.py",
     "ingest_account.py",
+    "account_page_routes.py",
     "admin_ops_actions.py",
     "admin_ops_reauth.py",
     "admin_ops_note.py",
