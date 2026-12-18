@@ -9,17 +9,13 @@ cross_rules, to affect internal calls.
 """
 
 import json
-import math
 
 import parser_caps
 from cross_core import (
     COMPARE_OPS,
     CROSS_RULE_KINDS,
-    FILTERABLE_KINDS,
-    MAX_AGGREGATE_VALUE,
     MAX_ALLOWED_VALUE,
     MAX_CROSS_RULES,
-    MAX_FILTER_VALUES,
     MAX_TOLERANCE,
     SEVERITIES,
     cross_rule_columns,
@@ -38,125 +34,13 @@ from cross_descriptions import (  # noqa: F401
     _summary_groups,
     describe_cross_rule,
 )
-
-
-def _validate_tolerance(rule, key, maximum):
-    value = rule.get(key)
-    if value is None:
-        return
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value < 0
-        or value > maximum
-    ):
-        raise ValueError(
-            f"Cross-field rule {key} must be a number from 0 to {maximum:g}."
-        )
-
-
-def _require_numeric(types, names, label):
-    for name in names:
-        if types[name] not in ("integer", "number"):
-            raise ValueError(
-                f"{label} needs numeric columns; "
-                f"{name!r} is {types[name]}."
-            )
-
-
-def _validate_aggregate_value(rule, key):
-    value = rule.get(key)
-    if value is None:
-        return
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or abs(value) > MAX_AGGREGATE_VALUE
-    ):
-        raise ValueError(
-            f"Cross-field rule {key} must be a number from "
-            f"-{MAX_AGGREGATE_VALUE:g} to {MAX_AGGREGATE_VALUE:g}."
-        )
-
-
-def _validate_band(rule, low_key, high_key, label):
-    _validate_aggregate_value(rule, low_key)
-    _validate_aggregate_value(rule, high_key)
-    if rule.get(low_key) is None and rule.get(high_key) is None:
-        raise ValueError(
-            f"A {label.lower()} needs a minimum, a maximum, or both."
-        )
-    if (
-        rule.get(low_key) is not None
-        and rule.get(high_key) is not None
-        and rule[low_key] > rule[high_key]
-    ):
-        raise ValueError(f"{label} minimum is above its maximum.")
-
-
-def _validate_filter(rule, columns):
-    """Optional row filter on aggregate and grouped rules.
-
-    filter_column plus filter_values: only rows whose filter cell
-    exactly matches one of the values count toward the aggregate.
-    A value outside the filter column's allowed list is dead on
-    arrival (no clean row can match), so it is rejected at save
-    like a required-if trigger.
-    """
-    kind = rule.get("kind")
-    filter_column = rule.get("filter_column")
-    filter_values = rule.get("filter_values")
-    if filter_column is None and filter_values is None:
-        return
-    if kind not in FILTERABLE_KINDS:
-        raise ValueError(
-            "Only sum, balance, total band, and grouped rules can "
-            "count filtered rows."
-        )
-    if (filter_column is None) != (filter_values is None):
-        raise ValueError(
-            "A filtered rule needs both a filter column and the "
-            "values that count."
-        )
-    if (
-        not isinstance(filter_values, list)
-        or not 1 <= len(filter_values) <= MAX_FILTER_VALUES
-        or any(
-            not isinstance(value, str)
-            or not value
-            or value != value.strip()
-            or "\n" in value
-            or "\r" in value
-            or len(value) > MAX_ALLOWED_VALUE
-            for value in filter_values
-        )
-        or len(set(filter_values)) != len(filter_values)
-    ):
-        raise ValueError(
-            f"Filter values must be 1 to {MAX_FILTER_VALUES} "
-            f"different values of 1 to {MAX_ALLOWED_VALUE} "
-            "characters, with no leading or trailing spaces or "
-            "line breaks."
-        )
-    allowed = next(
-        (
-            column.get("allowed")
-            for column in columns
-            if isinstance(column, dict)
-            and column.get("name") == filter_column
-        ),
-        None,
-    )
-    if allowed:
-        dead = [v for v in filter_values if v not in allowed]
-        if dead:
-            raise ValueError(
-                f"Filter value {dead[0]!r} is not one of "
-                f"{filter_column!r}'s allowed values, so no clean "
-                "row could ever count."
-            )
+from cross_validation_helpers import (  # noqa: F401
+    _require_numeric,
+    _validate_aggregate_value,
+    _validate_band,
+    _validate_filter,
+    _validate_tolerance,
+)
 
 
 def _validate_cross_rules(contract, columns):

@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: cross-rule "
+            "validation helpers moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: acknowledgement "
             "request checks moved into their own focused "
             "module, with behavior unchanged.",
