@@ -13,6 +13,7 @@ ENTRIES = [
         "items": [
             "Internal maintenance: the agent "
             "tool catalog moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the dataset "
             "clone page moved into its own focused "
             "module, with behavior unchanged.",
