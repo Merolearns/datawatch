@@ -13,7 +13,7 @@ import logging
 import engine
 import store
 import timeutil
-from ack_alert_lifecycle import (  # noqa: F401  (re-exported; patch ack_alert_lifecycle)
+from ack_alert_lifecycle import (  # noqa: F401  (re-exported; patch ack_alert_dispatch / ack_alert_lifecycle)
     _dispatch_ack_lifecycle_alert,
     dispatch_ack_backfill_alerts,
     evaluate_acknowledgement_alerts,
