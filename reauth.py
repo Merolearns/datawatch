@@ -1,317 +1,41 @@
 """Ops step-up re-authentication (track EM store split phase 3).
 
-Extracted verbatim from store.py; store re-exports every name here
-so existing callers are unchanged. Leaf module: imports dbconn,
-timeutil, reauth_audit, and the standard library only. The
-sighting schema helper moved with this slice because it also
-creates the ops_reauth_failures table; store re-exports it for
-the previous-secret functions that remain there. The audit
-writers live in reauth_audit (track HP) and are re-exported
-here; patch them there, not here.
+Extracted verbatim from store.py; store re-exports every name
+here so existing callers are unchanged. The limiter core
+(constants, purge and moment helpers, locked / failures /
+spray checks, and the shared sighting schema helper) lives in
+reauth_limiter (track IC) and is re-exported here; patch those
+names there, not here. The audit writers live in reauth_audit
+(track HP) and are re-exported here; patch them there. What
+remains here is the reservation lifecycle: record, heartbeat,
+release, confirm, purge, settle, in-flight scope, and reset.
 """
 
-from datetime import datetime, timezone
-
-import dbconn
-import timeutil
+import reauth_limiter
 from reauth_audit import (  # noqa: F401  (re-exported)
     audit_ops_reauth_failure,
     audit_ops_reauth_inflight_refusal,
     audit_ops_reauth_spray_lock,
 )
-
-_connect = dbconn.connect
-
-
-def _ensure_sighting_tables(conn):
-    """Sighting and alert-claim tables, with columns added
-    by later tracks migrated in place."""
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS "
-        "previous_secret_sightings ("
-        "secret_hash TEXT PRIMARY KEY, "
-        "key_id TEXT, first_seen TEXT NOT NULL, "
-        "last_seen TEXT NOT NULL DEFAULT '')")
-    columns = [row[1] for row in conn.execute(
-        "PRAGMA table_info(previous_secret_sightings)")]
-    if "last_seen" not in columns:
-        conn.execute(
-            "ALTER TABLE previous_secret_sightings "
-            "ADD COLUMN last_seen TEXT NOT NULL "
-            "DEFAULT ''")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS "
-        "previous_secret_alerts ("
-        "secret_hash TEXT NOT NULL, "
-        "alert_date TEXT NOT NULL, "
-        "sent INTEGER NOT NULL DEFAULT 0, "
-        "PRIMARY KEY (secret_hash, alert_date))")
-    # Track BT: alert snoozes and rotation-date
-    # corrections, keyed by secret hash like sightings.
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS "
-        "previous_secret_alert_snoozes ("
-        "secret_hash TEXT PRIMARY KEY, "
-        "key_id TEXT, snoozed_until TEXT NOT NULL, "
-        "created_at TEXT NOT NULL)")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS "
-        "previous_secret_since_corrections ("
-        "secret_hash TEXT PRIMARY KEY, "
-        "key_id TEXT, corrected_since TEXT NOT NULL, "
-        "reason TEXT NOT NULL, "
-        "actor_user_id INTEGER, "
-        "created_at TEXT NOT NULL)")
-    # Track BX: step-up re-auth failures persist in
-    # the database so a restart cannot reset the limit.
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS "
-        "ops_reauth_failures ("
-        "user_id INTEGER NOT NULL, "
-        "failed_at REAL NOT NULL)")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS "
-        "ops_reauth_failures_user_time "
-        "ON ops_reauth_failures (user_id, failed_at)")
-    # Track BY: hashed client address per failure, so
-    # spraying many admins from one address, or many
-    # addresses at once, hits its own cap. Hash only,
-    # same keying as the login throttle.
-    reauth_columns = [row[1] for row in conn.execute(
-        "PRAGMA table_info(ops_reauth_failures)")]
-    if "ip_key" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN ip_key TEXT NOT NULL DEFAULT ''")
-    # Track CA: reserved attempt rows carry a short
-    # lease, and a success clears only the admin scope
-    # while address and global history stays counted.
-    if "reserved" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN reserved INTEGER NOT NULL "
-            "DEFAULT 0")
-    if "admin_cleared" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN admin_cleared INTEGER NOT NULL "
-            "DEFAULT 0")
-    # Track CC: expired reservations are kept as cycle
-    # history so repeated reserve-and-expire cycles count
-    # toward the admin cap past a free threshold, and a
-    # heartbeat can extend a live reservation lease only
-    # within a bounded total from when it was reserved.
-    if "cycle" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN cycle INTEGER NOT NULL "
-            "DEFAULT 0")
-    if "admin_only" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN admin_only INTEGER NOT NULL "
-            "DEFAULT 0")
-    if "reserved_since" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN reserved_since REAL NOT NULL "
-            "DEFAULT 0")
-    # Track DC: step-up checks for webhook signing
-    # changes share this limiter machinery but not
-    # the ops pool, so signing failures cannot lock
-    # admin ops actions and the reverse.
-    if "pool" not in reauth_columns:
-        conn.execute(
-            "ALTER TABLE ops_reauth_failures "
-            "ADD COLUMN pool TEXT NOT NULL "
-            "DEFAULT 'ops'")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS "
-        "ops_reauth_failures_ip_time "
-        "ON ops_reauth_failures (ip_key, failed_at)")
-    columns = [row[1] for row in conn.execute(
-        "PRAGMA table_info(previous_secret_alerts)")]
-    if "sent" not in columns:
-        # Claims from before the pending/sent split were
-        # burned at claim time, so they count as sent.
-        conn.execute(
-            "ALTER TABLE previous_secret_alerts "
-            "ADD COLUMN sent INTEGER NOT NULL DEFAULT 1")
-
-
-
-OPS_REAUTH_LIMIT = 5
-OPS_REAUTH_IP_LIMIT = 15
-OPS_REAUTH_GLOBAL_LIMIT = 30
-OPS_REAUTH_WINDOW_SECONDS = 900
-# Track CE: an unheartbeated reservation (hung or
-# crashed check) frees its slot after thirty seconds;
-# a live check heartbeats well inside that, so the
-# shorter lease only bites checks nobody is running.
-OPS_REAUTH_RESERVATION_LEASE_SECONDS = 30
-# Track CE: in-flight reservations cap separately from
-# the failure caps above. Hung reservations can fill
-# the in-flight slots and make new checks wait half a
-# minute, but they never trigger a fifteen-minute
-# failure lockout for anyone: only confirmed failures
-# (and converted cycle expiries, admin scope only)
-# count toward the failure caps. The in-flight caps
-# are the parallel-guess bound while checks run.
-OPS_REAUTH_INFLIGHT_ADMIN_LIMIT = 2
-OPS_REAUTH_INFLIGHT_IP_LIMIT = 5
-OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT = 12
-# Track CC: the first few expired reservations inside
-# the window are free (a crash mid-check stays cheap);
-# each expiry past that counts as a failure toward the
-# admin cap, so one session cannot hold step-up checks
-# blocked forever by reserving and letting slots expire.
-OPS_REAUTH_CYCLE_FREE_LIMIT = 3
-# A heartbeat may extend a reservation lease while
-# verification is still running, but never past this
-# total from the original reservation. The bound stays
-# well under a third of the window (track CC review):
-# even at maximum lease length, repeated expiries
-# convert fast enough to reach the admin cap inside
-# one window instead of cycling forever below it.
-OPS_REAUTH_RESERVATION_MAX_SECONDS = 150
-
-
-def _purge_ops_reauth_rows(conn, stamp):
-    """Drop rows past the fifteen-minute window and
-    settle reserved rows past their lease (tracks CA,
-    CC): a crash between reserving an attempt slot and
-    verifying the password must not count for the whole
-    window, but repeated expired reservations past the
-    free threshold convert into failures counted toward
-    the admin cap only, stamped at lease expiry so a
-    late purge cannot stretch the penalty. Free expiries
-    stay as cycle history until they leave the window.
-    Returns rows deleted plus expiries settled."""
-    expired = conn.execute(
-        "SELECT rowid, user_id, failed_at, pool "
-        "FROM ops_reauth_failures "
-        "WHERE reserved = 1 AND failed_at <= ? "
-        "AND failed_at > ? "
-        "ORDER BY failed_at, rowid",
-        (stamp - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
-         stamp - OPS_REAUTH_WINDOW_SECONDS
-         - OPS_REAUTH_RESERVATION_LEASE_SECONDS)).fetchall()
-    for row in expired:
-        prior = conn.execute(
-            "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ? AND pool = ? "
-            "AND cycle = 1 AND failed_at > ?",
-            (row[1], row[3],
-             stamp - OPS_REAUTH_WINDOW_SECONDS)
-        ).fetchone()[0]
-        expiry = row[2] + OPS_REAUTH_RESERVATION_LEASE_SECONDS
-        if prior >= OPS_REAUTH_CYCLE_FREE_LIMIT:
-            conn.execute(
-                "UPDATE ops_reauth_failures "
-                "SET reserved = 0, cycle = 1, "
-                "admin_only = 1, failed_at = ? "
-                "WHERE rowid = ? AND reserved = 1",
-                (expiry, row[0]))
-        else:
-            conn.execute(
-                "UPDATE ops_reauth_failures "
-                "SET reserved = 2, cycle = 1, "
-                "admin_only = 1, failed_at = ? "
-                "WHERE rowid = ? AND reserved = 1",
-                (expiry, row[0]))
-    cursor = conn.execute(
-        "DELETE FROM ops_reauth_failures "
-        "WHERE failed_at <= ?",
-        (stamp - OPS_REAUTH_WINDOW_SECONDS,))
-    return cursor.rowcount + len(expired)
-
-
-def _ops_reauth_moment(now):
-    moment = now or timeutil.utc_now()
-    return moment.timestamp()
-
-
-def ops_reauth_locked(db_path, user_id, now=None,
-                      pool="ops"):
-    """True when this admin has five failed step-up
-    checks inside fifteen minutes (track BX). Stored
-    in the database, so the limit survives a restart;
-    rows past the window are purged on every check."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
-        row = conn.execute(
-            "SELECT COUNT(*) FROM ops_reauth_failures "
-            "WHERE user_id = ? AND pool = ? "
-            "AND admin_cleared = 0 AND reserved = 0",
-            (user_id, pool)).fetchone()
-    return bool(row and row[0] >= OPS_REAUTH_LIMIT)
-
-
-def ops_reauth_failures_in_window(db_path, user_id,
-                                   now=None, pool="ops"):
-    """Failed step-up checks inside the window, and
-    when the oldest leaves it (track BX review: the
-    operator sees attempts left and the unlock time
-    instead of a surprise lockout)."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
-        rows = conn.execute(
-            "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE user_id = ? AND pool = ? "
-            "AND admin_cleared = 0 AND reserved = 0 "
-            "ORDER BY failed_at",
-            (user_id, pool)).fetchall()
-    unlock = ""
-    if rows:
-        unlock = datetime.fromtimestamp(
-            rows[0][0] + OPS_REAUTH_WINDOW_SECONDS,
-            timezone.utc).strftime("%H:%M UTC")
-    return len(rows), unlock
-
-
-def ops_reauth_spray_locked(db_path, ip_key, now=None,
-                            pool="ops",
-                            global_cap=True):
-    """Spray caps across admins (track BY): one client
-    address failing against many admins, or failures
-    from everywhere at once, lock step-up checks even
-    when no single admin reached the per-admin limit.
-    Returns (scope, unlock) with scope "ip", "global",
-    or "" when neither cap is hit. Signing in is never
-    affected; this only gates the ops password check."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
-        ip_rows = conn.execute(
-            "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE ip_key = ? AND pool = ? "
-            "AND admin_only = 0 AND reserved = 0 "
-            "ORDER BY failed_at",
-            (ip_key or "", pool)).fetchall() if ip_key else []
-        all_rows = conn.execute(
-            "SELECT failed_at FROM ops_reauth_failures "
-            "WHERE pool = ? AND admin_only = 0 "
-            "AND reserved = 0 "
-            "ORDER BY failed_at", (pool,)).fetchall()
-    caps = [("ip", ip_rows, OPS_REAUTH_IP_LIMIT)]
-    if global_cap:
-        caps.append(("global", all_rows,
-                     OPS_REAUTH_GLOBAL_LIMIT))
-    for scope, rows, limit in caps:
-        if len(rows) >= limit:
-            unlock = datetime.fromtimestamp(
-                rows[0][0] + OPS_REAUTH_WINDOW_SECONDS,
-                timezone.utc).strftime("%H:%M UTC")
-            return scope, unlock
-    return "", ""
+from reauth_limiter import (  # noqa: F401  (re-exported)
+    OPS_REAUTH_CYCLE_FREE_LIMIT,
+    OPS_REAUTH_GLOBAL_LIMIT,
+    OPS_REAUTH_INFLIGHT_ADMIN_LIMIT,
+    OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT,
+    OPS_REAUTH_INFLIGHT_IP_LIMIT,
+    OPS_REAUTH_IP_LIMIT,
+    OPS_REAUTH_LIMIT,
+    OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+    OPS_REAUTH_RESERVATION_MAX_SECONDS,
+    OPS_REAUTH_WINDOW_SECONDS,
+    _connect,
+    _ensure_sighting_tables,
+    _ops_reauth_moment,
+    _purge_ops_reauth_rows,
+    ops_reauth_failures_in_window,
+    ops_reauth_locked,
+    ops_reauth_spray_locked,
+)
 
 
 def record_ops_reauth_failure(db_path, user_id,
@@ -328,14 +52,14 @@ def record_ops_reauth_failure(db_path, user_id,
     caps, so hung checks cannot lock anyone out.
     Failures past any failure limit are not recorded,
     so retrying while locked never extends the wait."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         # Atomic purge, count, and insert (track BX
         # review): parallel requests must not all read
         # a count below the limit in one burst.
         conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
+        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
         counts = conn.execute(
             "SELECT "
             "SUM(user_id = ? AND admin_cleared = 0 "
@@ -355,19 +79,19 @@ def record_ops_reauth_failure(db_path, user_id,
             counts[2] or 0, counts[3] or 0,
             counts[4] or 0, counts[5] or 0)
         failures_ok = (
-            user_count < OPS_REAUTH_LIMIT
+            user_count < reauth_limiter.OPS_REAUTH_LIMIT
             and (not ip_key
-                 or ip_count < OPS_REAUTH_IP_LIMIT)
+                 or ip_count < reauth_limiter.OPS_REAUTH_IP_LIMIT)
             and (not global_cap
-                 or total < OPS_REAUTH_GLOBAL_LIMIT))
+                 or total < reauth_limiter.OPS_REAUTH_GLOBAL_LIMIT))
         inflight_ok = (
             user_inflight
-            < OPS_REAUTH_INFLIGHT_ADMIN_LIMIT
+            < reauth_limiter.OPS_REAUTH_INFLIGHT_ADMIN_LIMIT
             and (not ip_key
                  or ip_inflight
-                 < OPS_REAUTH_INFLIGHT_IP_LIMIT)
+                 < reauth_limiter.OPS_REAUTH_INFLIGHT_IP_LIMIT)
             and total_inflight
-            < OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT)
+            < reauth_limiter.OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT)
         if failures_ok and (inflight_ok
                             or not reserve):
             cursor = conn.execute(
@@ -393,9 +117,9 @@ def heartbeat_ops_reauth_reservation(db_path, row_id,
     never resurrected. Returns True when extended."""
     if not row_id:
         return False
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         cursor = conn.execute(
             "UPDATE ops_reauth_failures "
             "SET failed_at = MIN(?, reserved_since + ?) "
@@ -404,11 +128,11 @@ def heartbeat_ops_reauth_reservation(db_path, row_id,
             "AND reserved_since > 0 "
             "AND reserved_since > ?",
             (stamp,
-             OPS_REAUTH_RESERVATION_MAX_SECONDS
-             - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+             reauth_limiter.OPS_REAUTH_RESERVATION_MAX_SECONDS
+             - reauth_limiter.OPS_REAUTH_RESERVATION_LEASE_SECONDS,
              row_id,
-             stamp - OPS_REAUTH_RESERVATION_LEASE_SECONDS,
-             stamp - OPS_REAUTH_RESERVATION_MAX_SECONDS))
+             stamp - reauth_limiter.OPS_REAUTH_RESERVATION_LEASE_SECONDS,
+             stamp - reauth_limiter.OPS_REAUTH_RESERVATION_MAX_SECONDS))
         return cursor.rowcount > 0
 
 
@@ -420,8 +144,8 @@ def release_ops_reauth_attempt(db_path, row_id):
     in-flight caps."""
     if not row_id:
         return
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute(
             "DELETE FROM ops_reauth_failures "
             "WHERE rowid = ? AND reserved = 1",
@@ -439,9 +163,9 @@ def confirm_ops_reauth_failure(db_path, row_id,
     failure if a slow verification outlived the lease
     and the row was already purged, so slowing the
     check down cannot make a failure vanish."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             "UPDATE ops_reauth_failures "
@@ -466,11 +190,11 @@ def purge_ops_reauth_failures(db_path, now=None):
     failures. The scheduler runs this hourly so rows do
     not linger until the next password check. Returns
     the count deleted plus expiries settled."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
-        return _purge_ops_reauth_rows(conn, stamp)
+        return reauth_limiter._purge_ops_reauth_rows(conn, stamp)
 
 
 def settle_interrupted_reservations(db_path, now=None,
@@ -488,15 +212,15 @@ def settle_interrupted_reservations(db_path, now=None,
     restart does not settle them again. A check that
     somehow still confirms afterwards records its
     failure as usual. Returns how many settled."""
-    stamp = _ops_reauth_moment(now)
+    stamp = reauth_limiter._ops_reauth_moment(now)
     scope = ""
-    params = [OPS_REAUTH_RESERVATION_LEASE_SECONDS, stamp]
+    params = [reauth_limiter.OPS_REAUTH_RESERVATION_LEASE_SECONDS, stamp]
     if started_before is not None:
         scope = (" AND (reserved_since = 0 "
                  "OR reserved_since < ?)")
         params.append(started_before)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             "UPDATE ops_reauth_failures "
@@ -515,11 +239,11 @@ def ops_reauth_inflight(db_path, now=None, pool="ops"):
     page. Count and age only, never whose checks they
     are. Expired reservations settle first, so a hung
     check stops showing once its lease runs out."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
+        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
         row = conn.execute(
             "SELECT COUNT(*), "
             "MIN(CASE WHEN reserved_since > 0 "
@@ -540,11 +264,11 @@ def ops_reauth_inflight_scope(db_path, user_id,
     "admin", "ip", "global", or "" when none is, so
     the busy refusal can name the scope instead of
     leaving the operator to guess."""
-    stamp = _ops_reauth_moment(now)
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    stamp = reauth_limiter._ops_reauth_moment(now)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         conn.execute("BEGIN IMMEDIATE")
-        _purge_ops_reauth_rows(conn, stamp)
+        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
         counts = conn.execute(
             "SELECT "
             "SUM(user_id = ? AND reserved = 1), "
@@ -552,13 +276,13 @@ def ops_reauth_inflight_scope(db_path, user_id,
             "SUM(reserved = 1) "
             "FROM ops_reauth_failures WHERE pool = ?",
             (user_id, ip_key or "", pool)).fetchone()
-    if (counts[0] or 0) >= OPS_REAUTH_INFLIGHT_ADMIN_LIMIT:
+    if (counts[0] or 0) >= reauth_limiter.OPS_REAUTH_INFLIGHT_ADMIN_LIMIT:
         return "admin"
     if ip_key and (counts[1] or 0) >= \
-            OPS_REAUTH_INFLIGHT_IP_LIMIT:
+            reauth_limiter.OPS_REAUTH_INFLIGHT_IP_LIMIT:
         return "ip"
     if (counts[2] or 0) >= \
-            OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT:
+            reauth_limiter.OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT:
         return "global"
     return ""
 
@@ -578,8 +302,8 @@ def reset_ops_reauth_failures(db_path, user_id,
     history from expired reservations (track CC) clears
     with the same bound, so a proven admin regains the
     free expiry threshold."""
-    with _connect(db_path) as conn:
-        _ensure_sighting_tables(conn)
+    with reauth_limiter._connect(db_path) as conn:
+        reauth_limiter._ensure_sighting_tables(conn)
         # The bound includes the successful attempt's
         # own row: if its reservation expired and
         # settled as a converted cycle failure while

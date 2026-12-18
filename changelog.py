@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: the scheduled "
             "housekeeping cleanups moved into "
+            "Internal maintenance: the step-up "
+            "password check limits moved into "
             "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: confirming, "
