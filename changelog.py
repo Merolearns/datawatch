@@ -15,6 +15,9 @@ ENTRIES = [
             "configuration and address checks moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the new-dataset "
+            "builder page moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: pilot record "
             "updates moved into their own focused "
             "module, with behavior unchanged.",

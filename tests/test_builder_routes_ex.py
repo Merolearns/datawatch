@@ -62,14 +62,14 @@ def test_views_live_in_builder_routes(tmp_path):
     for _, _, endpoint in BUILDER_ROUTES:
         view = app.view_functions[endpoint]
         # login_required wraps the view; the wrapped function
-        # is the original. New stays in builder_routes; the
-        # detail group moved to dataset_detail_routes in
-        # track GB and infer to builder_infer_routes in
-        # track IF.
+        # is the original. The detail group moved to
+        # dataset_detail_routes in track GB, infer to
+        # builder_infer_routes in track IF, and new to
+        # builder_new_routes in track KK.
         expected = (
             "builder_infer_routes"
             if endpoint == "dataset_infer"
-            else "builder_routes"
+            else "builder_new_routes"
             if endpoint == "dataset_new"
             else "dataset_detail_routes")
         assert view.__wrapped__.__module__ == expected
