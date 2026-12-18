@@ -31,6 +31,7 @@ APP_MODULES = [
     "audit_events.py",
     "support_drafts.py",
     "support_draft_display.py",
+    "support_draft_parking.py",
     "support_notes.py", "parsers.py", "json_parsers.py", "xlsx_parsers.py",
     "parser_caps.py", "cross_rules.py",
     "cross_core.py",
