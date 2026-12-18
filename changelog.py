@@ -15,6 +15,11 @@ ENTRIES = [
             "accept and dismiss actions moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the public "
+            "info pages and canonical-origin "
+            "helpers moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: security "
             "audit events and audit log reads "
             "moved into their own focused "
