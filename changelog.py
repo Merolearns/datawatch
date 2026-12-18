@@ -11,9 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the mail "
+            "guard state and circuit connection "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the signing "
             "overlap cleanup record moved into "
             "its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: webhook "
             "signing secret changes moved into "
             "their own focused module, with "

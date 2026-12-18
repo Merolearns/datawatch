@@ -1,93 +1,36 @@
-"""Mail circuit breaker and guard state (track GK).
+"""Mail circuit breaker (track GK).
 
 Extracted verbatim from mailer.py: the persisted breaker
 (failure counting with decay, half-open probe claims,
-operator reset) plus the shared guard state and database
-path registration the daily caps in mailer.py also use.
-mailer re-exports every name here so existing callers are
-unchanged. mail_circuit is canonical for patching
-_circuit_conn and the CIRCUIT_* constants.
+operator reset). The CIRCUIT_* constants, shared guard
+state, database path registration, and breaker
+connection live in mail_guard_state.py (track IJ) and
+are re-exported here. mailer re-exports every name
+here so existing callers are unchanged. mail_circuit
+is canonical for patching _circuit_conn and the
+CIRCUIT_* constants.
 """
 
 import datetime
 import json
 import logging
-import os
 import sqlite3
-import threading
 import time
 
-import dbconn
 import timeutil
+from mail_guard_state import (  # noqa: F401  (re-exported)
+    CIRCUIT_DECAY_SECONDS,
+    CIRCUIT_FAILURES,
+    CIRCUIT_OPEN_SECONDS,
+    CIRCUIT_PROBE_SECONDS,
+    _circuit_conn,
+    _guard,
+    _guard_db_path,
+    _guard_lock,
+    set_db_path,
+)
 
 logger = logging.getLogger("mailer")
-
-CIRCUIT_FAILURES = 5
-CIRCUIT_OPEN_SECONDS = 900
-CIRCUIT_DECAY_SECONDS = 3600
-# Half-open probe claim lifetime (track CP): a probe
-# that never resolves releases after this long.
-CIRCUIT_PROBE_SECONDS = 60
-
-_guard_lock = threading.Lock()
-_guard = {"day": None, "pools": {}, "recipients": {},
-          "consecutive_failures": 0, "open_until": 0.0,
-          "last_failure_at": 0.0, "probe_until": 0.0}
-_db_path = None
-
-
-def set_db_path(db_path):
-    """Register the app database path (called by create_app).
-
-    Mail cap and circuit state persist there by default, with no
-    extra environment variable to forget in production.
-    """
-    global _db_path
-    _db_path = str(db_path) if db_path else None
-
-
-def _guard_db_path():
-    path = _db_path or os.environ.get(
-        "DATAWATCH_DB", "").strip() or None
-    # An in-memory database is a fresh empty database per
-    # connection, so persisted guards there would reset on
-    # every check; treat it as unavailable.
-    if path == ":memory:":
-        return None
-    return path
-
-
-def _circuit_conn():
-
-    db_path = _guard_db_path()
-    if not db_path:
-        return None
-    conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS mail_circuit ("
-        "id INTEGER PRIMARY KEY CHECK (id = 1), "
-        "failures INTEGER NOT NULL DEFAULT 0, "
-        "open_until REAL NOT NULL DEFAULT 0, "
-        "last_failure_at REAL NOT NULL DEFAULT 0, "
-        "probe_until REAL NOT NULL DEFAULT 0)")
-    columns = {
-        row[1] for row in conn.execute(
-            "PRAGMA table_info(mail_circuit)")}
-    if "last_failure_at" not in columns:
-        # Pre-decay table (track CL). The existing row
-        # gets 0, an unknown failure time, which decays
-        # on the next failure instead of counting
-        # forever.
-        conn.execute(
-            "ALTER TABLE mail_circuit ADD COLUMN "
-            "last_failure_at REAL NOT NULL DEFAULT 0")
-    if "probe_until" not in columns:
-        # Pre-half-open table (track CP): no probe
-        # claimed.
-        conn.execute(
-            "ALTER TABLE mail_circuit ADD COLUMN "
-            "probe_until REAL NOT NULL DEFAULT 0")
-    return conn
 
 
 def _circuit_state_persisted():
