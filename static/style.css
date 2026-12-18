@@ -379,6 +379,12 @@ h2 {
 
 .table th {
   color: var(--muted);
+  /* Headers are short labels; the anywhere wrap above exists
+     for long values in cells. Without this the dashboard
+     headers break mid-word (Statu/s, Freshne/ss) beside a long
+     dataset name. Narrow screens scroll the table instead
+     (the 720px block rule below). Track JF screenshot critique. */
+  white-space: nowrap;
 }
 
 pre {
@@ -412,11 +418,13 @@ pre code {
 .score-good {
   color: var(--pass);
   font-weight: bold;
+  white-space: nowrap;
 }
 
 .score-warn {
   color: var(--warn);
   font-weight: bold;
+  white-space: nowrap;
 }
 
 .score-bad {
@@ -424,6 +432,7 @@ pre code {
      dashboard status text. */
   color: var(--fail-text);
   font-weight: bold;
+  white-space: nowrap;
 }
 
 .badge {
@@ -938,6 +947,27 @@ a.card:hover {
 .share-body a {
   color: var(--button);
   text-decoration: underline;
+}
+
+/* The generic skip-link chip is dark-theme ink on surface; the
+   share link color above would put button teal on that dark
+   chip at 2.71:1. The share chip is paper with share ink
+   (9.68:1), found by the text-contrast invariant (track JF). */
+.share-body .skip-link {
+  background: var(--share-surface);
+  color: var(--share-ink);
+  outline-color: var(--button);
+}
+
+/* Table headers inherit dark-theme muted, 2.63:1 on the share
+   background; share muted clears AA at 5.58:1 (track JF). */
+.share-body .table th {
+  color: var(--share-muted);
+}
+
+.share-body .table th,
+.share-body .table td {
+  border-bottom-color: var(--share-border);
 }
 
 .share-wrap {

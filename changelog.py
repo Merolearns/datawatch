@@ -18,6 +18,9 @@ ENTRIES = [
             "acknowledgement matcher sections "
             "moved into their own focused module, "
             "with behavior unchanged.",
+            "Easier to read: pale table headings in shared "
+            "reports are fixed, and our main pages are now "
+            "checked for cut-off or hard-to-read text.",
             "Internal maintenance: support "
             "draft parking storage moved into "
             "its own focused module, with "
