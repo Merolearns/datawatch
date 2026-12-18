@@ -15,6 +15,10 @@ ENTRIES = [
             "payloads and signature headers moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: measurement "
+            "event recording and contract hooks "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the scheduled "
             "housekeeping cleanups moved into "
             "their own focused module, with "
