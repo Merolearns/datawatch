@@ -81,6 +81,7 @@ APP_MODULES = [
     "events_report.py",
     "guard_metadata.py",
     "signing_purge.py",
+    "signing_purge_meta.py",
     "group_rename_transitions.py",
     "recurring_settings.py",
     "group_rename_suggestions.py",
