@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: changelog "
+            "items that had merged together "
+            "are separate again, and a check "
+            "now catches that merging before "
+            "it can come back.",
             "Internal maintenance: admin ops note "
             "sections moved into their own focused "
             "module, with behavior unchanged.",
@@ -85,6 +90,7 @@ ENTRIES = [
             "attribution helpers moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: warning "
             "acknowledgement queues moved into "
             "their own focused module, and the "
             "review queue no longer fails when a "
@@ -231,6 +237,7 @@ ENTRIES = [
             "support thread list and reply "
             "moved into their own focused "
             "module, with behavior "
+            "unchanged.",
             "Internal maintenance: support "
             "draft display and listing "
             "helpers moved into their own "
@@ -238,6 +245,8 @@ ENTRIES = [
             "unchanged.",
             "Internal maintenance: plain word "
             "cross-rule descriptions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: recurring "
             "settings and manual fetch moved "
             "into their own focused module, "
@@ -245,6 +254,7 @@ ENTRIES = [
             "Internal maintenance: cross-rule "
             "builder form helpers moved into "
             "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: account "
             "and legal pages moved into their "
             "own focused module, with "
@@ -252,6 +262,7 @@ ENTRIES = [
             "Internal maintenance: group "
             "rename pairing moved into its "
             "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: JSON "
             "delivery parsing and the shared "
             "parser limits moved into their "
@@ -368,6 +379,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: cross-rule "
             "validation and descriptions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: schedules, "
             "alert rules, and alerts moved "
             "into their own focused module, "
@@ -377,6 +390,8 @@ ENTRIES = [
             "module, with behavior unchanged.",
             "Internal maintenance: webhook "
             "delivery moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: dataset and "
             "run storage moved into its own "
             "focused module, with behavior "
@@ -419,6 +434,7 @@ ENTRIES = [
             "acknowledgement lifecycle and "
             "backfill rules moved into their own "
             "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: user, "
             "dataset settings, and ingest "
             "replay storage moved into their "
@@ -427,6 +443,7 @@ ENTRIES = [
             "Internal maintenance: api key "
             "and share link storage moved "
             "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: warning "
             "acknowledgement matching moved "
             "into its own focused module, "
@@ -477,6 +494,7 @@ ENTRIES = [
             "Internal maintenance: shared "
             "form and measurement helpers moved "
             "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: dataset "
             "builder form helpers moved into "
             "their own focused module, with "
