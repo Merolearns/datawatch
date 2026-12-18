@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: XLSX "
             "workbook parsing moved into its own "
+            "Internal maintenance: the pattern "
+            "safety parser moved into its own "
             "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the dashboard "

@@ -95,6 +95,7 @@ APP_MODULES = [
     "events_account.py",
     "events_record.py",
     "webhook_signing_routes.py",
+    "redos_parser.py",
 ]
 
 
