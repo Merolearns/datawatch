@@ -69,6 +69,7 @@ APP_MODULES = [
     "expected_groups.py",
     "schedules_alerts.py",
     "webhook_delivery.py",
+    "webhook_payload.py",
     "dataset_detail_routes.py",
     "dataset_crud.py",
     "run_read.py",
