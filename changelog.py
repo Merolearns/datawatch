@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: weekly report "
             "window helpers moved into their own "
             "focused module, with behavior unchanged.",
+            "Internal maintenance: legacy "
+            "acknowledgement review-deadline checks moved "
+            "into their own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: agent "
             "connection message handling moved into "
             "its own focused module, with behavior "
