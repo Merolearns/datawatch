@@ -12,7 +12,7 @@ import sqlite3
 
 import pytest
 
-import mail_circuit
+import mail_circuit_probe
 import mailer
 import monitor
 import webhook_breaker
@@ -25,7 +25,8 @@ def test_db_guard_fallback_on_sqlite_error(monkeypatch):
     def boom():
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(mail_circuit, "_circuit_conn", boom)
+    monkeypatch.setattr(
+        mail_circuit_probe, "_circuit_conn", boom)
     assert mailer._circuit_state_persisted() is None
 
 
@@ -33,7 +34,8 @@ def test_db_guard_surfaces_programming_error(monkeypatch):
     def boom():
         raise TypeError("bug")
 
-    monkeypatch.setattr(mail_circuit, "_circuit_conn", boom)
+    monkeypatch.setattr(
+        mail_circuit_probe, "_circuit_conn", boom)
     with pytest.raises(TypeError):
         mailer._circuit_state_persisted()
 

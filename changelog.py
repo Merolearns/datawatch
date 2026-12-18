@@ -14,6 +14,8 @@ ENTRIES = [
             "Internal maintenance: the dashboard "
             "home pages and sample dataset "
             "actions moved into their own "
+            "Internal maintenance: mail circuit "
+            "probe admission moved into its own "
             "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: warning "
