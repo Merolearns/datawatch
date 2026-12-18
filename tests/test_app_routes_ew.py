@@ -87,8 +87,17 @@ def test_total_rule_count_unchanged(tmp_path):
 
 def test_views_and_login_required_identity(tmp_path):
     app = create_app(str(tmp_path / "ew.db"))
+    review = {
+        "dataset_confirm_backfill", "dataset_adjust_backfill",
+        "dataset_rollback_backfill", "dataset_snooze_review",
+        "dataset_archive", "dataset_unarchive",
+    }
     for _rule, _methods, endpoint in ACK_ROUTES:
         view = app.view_functions[endpoint]
-        assert view.__module__ == "ack_routes", endpoint
+        expected = (
+            "ack_review_routes" if endpoint in review
+            else "ack_routes"
+        )
+        assert view.__module__ == expected, endpoint
     assert app_module.login_required is auth.login_required
     assert ack_routes.login_required is auth.login_required
