@@ -1,8 +1,9 @@
 """Warning acknowledgement ceilings (track FR acks split).
 
 Extracted verbatim from acks.py: raising growth ceilings and
-deviation bounds, claiming and consuming next-delivery
-acknowledgements, and renewing 30-day acknowledgements. acks
+deviation bounds, and renewing 30-day acknowledgements.
+Claiming and consuming next-delivery acknowledgements moved
+to ack_next_delivery (track LY) and are re-exported below. acks
 re-exports every name here so existing callers are unchanged;
 patch them in this module, the canonical home. Leaf module:
 imports ack_core, ack_matcher, audit, timeutil, and the
@@ -30,7 +31,6 @@ _owned_dataset = _ack_core_module._owned_dataset
 _parse_deviation_bounds_by_group = (
     _ack_core_module._parse_deviation_bounds_by_group
 )
-_utc_now = _ack_core_module._utc_now
 
 import ack_matcher as _ack_matcher_module
 _ack_is_active = _ack_matcher_module._ack_is_active
@@ -218,64 +218,17 @@ def raise_acknowledgement_deviation_bound(
         return True, None
 
 
-def claim_next_delivery_acknowledgements(db_path, ack_ids):
-    """Atomically claim next-delivery acknowledgements for the
-    delivery being validated. Returns the ids this delivery won;
-    a concurrent delivery that loses the claim does not get the
-    benefit. The run id is attached after the run is saved."""
-    claimed = []
-    if not ack_ids:
-        return claimed
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        for ack_id in ack_ids:
-            cur = conn.execute(
-                "UPDATE warning_acknowledgements"
-                " SET consumed_at = ?"
-                " WHERE id = ? AND consumed_at IS NULL"
-                " AND revoked_at IS NULL"
-                " AND scope = 'next_delivery'",
-                (_utc_now(), ack_id),
-            )
-            if cur.rowcount:
-                claimed.append(ack_id)
-    return claimed
-
-
-def consume_next_delivery_acknowledgements(db_path, ack_ids, run_id):
-    """Attach the claiming delivery's run id to claimed
-    next-delivery acknowledgements and audit the consumption
-    (metadata only: acknowledgement and run ids)."""
-    if not ack_ids:
-        return
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        for ack_id in ack_ids:
-            ack = conn.execute(
-                "SELECT a.dataset_id, d.user_id, d.workspace_id"
-                " FROM warning_acknowledgements a"
-                " JOIN datasets d ON d.id = a.dataset_id"
-                " WHERE a.id = ? AND a.consumed_run_id IS NULL"
-                " AND a.scope = 'next_delivery'",
-                (ack_id,),
-            ).fetchone()
-            if ack is None:
-                continue
-            conn.execute(
-                "UPDATE warning_acknowledgements"
-                " SET consumed_run_id = ? WHERE id = ?",
-                (run_id, ack_id),
-            )
-            _audit(
-                conn,
-                "warning_acknowledgement_consumed",
-                "Next-delivery warning acknowledgement consumed",
-                ack["user_id"],
-                ack["workspace_id"],
-                ack["dataset_id"],
-                acknowledgement_id=ack_id,
-                run_id=run_id,
-            )
+# Track LY: next-delivery claim/consume live in
+# ack_next_delivery.py; re-exported here so acks and store
+# keep resolving them through this module. Patch them in
+# ack_next_delivery, the canonical module.
+import ack_next_delivery as _ack_next_delivery_module
+claim_next_delivery_acknowledgements = (
+    _ack_next_delivery_module.claim_next_delivery_acknowledgements
+)
+consume_next_delivery_acknowledgements = (
+    _ack_next_delivery_module.consume_next_delivery_acknowledgements
+)
 
 
 def renew_acknowledgement(

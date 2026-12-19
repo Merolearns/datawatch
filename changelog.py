@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: the login rate "
             "limiter moved into its own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: next-delivery "
+            "warning claiming moved into its own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the pinned secure "
             "connection machinery moved into its own "
             "focused module, with behavior "
