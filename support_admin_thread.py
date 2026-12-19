@@ -1,51 +1,43 @@
-"""Admin support thread list and reply (track HH).
+"""Admin support thread list (track HH).
 
 Split verbatim from support_inbox.py (the admin thread list
-page plus the operator reply action, including the final
-reply that closes a thread) with no behavior change: same
-URLs, methods, and pilot.* endpoint names, registered by
-support_inbox.register_admin() with bare endpoint names.
+page) with no behavior change: same URL, method, and
+pilot.admin_support endpoint name, registered by
+support_inbox.register_admin() with the bare endpoint name.
 support_inbox re-exports every moved name identically; patch
-this module, not support_inbox, for the moved views and
-their helpers.
+this module, not support_inbox, for the moved view and its
+helpers. The operator reply action moved on to
+support_admin_reply.py (track MJ) and is re-exported here
+identically; patch support_admin_reply for that view.
 """
 
 import datetime
 
-from flask import render_template, request, session, url_for
+from flask import render_template, request, session
 
-import store
-from support_admin_drafts import _admin_back
+from support_admin_reply import admin_support_reply  # noqa: F401
 from support_inbox_core import (
     _carry_clear_salt,
     _cursor_arg,
-    _insert_final_reply,
     _make_snapshot,
     _parse_cursor,
     _parse_snapshot,
-    _record_event,
     _snapshot_arg,
-    _stale_warning,
     _thread_version,
 )
 from support_routes import (
     ADMIN_PAGE_SIZE,
     DRAFT_UNDO_MINUTES,
     DRAFT_VERSION_CAP,
-    MAX_BODY,
     MAX_THREAD_NOTES,
     MAX_THREAD_REPLIES,
     _admin_required,
     _admin_timezone,
     _annotate_notes,
-    _clear_draft,
     _connect,
     _db,
     _discarded_drafts,
-    _draft_versions_left,
     _events,
-    _form_draft_id,
-    _insert_reply_capped,
     _notes,
     _operator_drafts,
     _pop_restore_focus,
@@ -244,71 +236,3 @@ def admin_support():
         max_thread_replies=MAX_THREAD_REPLIES,
         max_thread_notes=MAX_THREAD_NOTES,
     )
-
-
-@_admin_required
-def admin_support_reply(message_id):
-    body = request.form.get("body", "").strip()
-    final = request.form.get("final") == "1"
-    if body and len(body) <= MAX_BODY:
-        with _connect(_db()) as conn:
-            row = conn.execute(
-                "SELECT closed_at FROM support_messages WHERE id=?",
-                (message_id,),
-            ).fetchone()
-            if row is not None:
-                if row["closed_at"]:
-                    return _admin_back(closed=1)
-                stale = _stale_warning(conn, message_id, request.form)
-                if stale is not None:
-                    return render_template(
-                        "admin_support_stale.html", stale=stale,
-                        message_id=message_id, body=body,
-                        final=final, corrects_note_id="",
-                        kind="reply",
-                        cursor=request.args.get("cursor", ""),
-                        snap=request.args.get("snap", ""),
-                        action=url_for(
-                            "pilot.admin_support_reply",
-                            message_id=message_id,
-                            cursor=request.args.get("cursor", ""),
-                            snap=request.args.get("snap", "")),
-                    ), 409
-                if final:
-                    if not _insert_final_reply(conn, message_id, body):
-                        return _admin_back(closed=1)
-                    operator = store.get_user_by_id(
-                        _db(), session.get("user_id"))
-                    _record_event(
-                        conn, message_id, "closed",
-                        operator["username"] if operator else None)
-                    _clear_draft(conn, session.get("user_id"),
-                                 message_id, "reply",
-                                 _form_draft_id(), body)
-                    store._audit(
-                        conn, "support_thread_closed",
-                        "Support conversation closed with final reply",
-                        actor_user_id=session.get("user_id"),
-                        message_id=message_id,
-                    )
-                    left = _draft_versions_left(
-                        conn, session.get("user_id"),
-                        message_id, "reply")
-                    conn.commit()
-                    return _admin_back(
-                        done="final",
-                        draft_left=1 if left else None)
-                if not _insert_reply_capped(
-                        conn, message_id, "operator", body):
-                    return _admin_back(full=1)
-                _clear_draft(conn, session.get("user_id"),
-                             message_id, "reply",
-                             _form_draft_id(), body)
-                left = _draft_versions_left(
-                    conn, session.get("user_id"),
-                    message_id, "reply")
-                conn.commit()
-                return _admin_back(
-                    done="reply",
-                    draft_left=1 if left else None)
-    return _admin_back()
