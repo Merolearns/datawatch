@@ -27,6 +27,9 @@ _init_user_timezone = _webhook_email_tags_module._init_user_timezone
 _init_tags = _webhook_email_tags_module._init_tags
 _migrate_trust = _trust_migration_module._migrate_trust
 normalize_identity = _users_settings_module.normalize_identity
+from store_init_usernames import (
+    _normalize_existing_usernames,
+)
 _init_recurring = _recurring_schema_module._init_recurring
 SOURCE_HEADER_NAMES = _recurring_schema_module.SOURCE_HEADER_NAMES
 SOURCE_HEADER_VALUE_MAX = _recurring_schema_module.SOURCE_HEADER_VALUE_MAX
@@ -299,45 +302,3 @@ def init_db(db_path) -> None:
         _init_user_timezone(conn)
         _init_tags(conn)
         events.init_schema(conn)
-
-
-def _normalize_existing_usernames(conn) -> dict:
-    """One-time backfill: rewrite stored usernames to normalized form.
-
-    Runs inside init_db, so every app start converges legacy rows. Idempotent
-    (already-normalized rows are untouched). On collision, two accounts
-    normalize to the same name: the earliest-created account keeps the name
-    and later ones are renamed to '<name>~<id>' (unique by id) and logged,
-    so no account is silently merged or locked out. Returns a report dict.
-    """
-    rows = conn.execute("SELECT id, username FROM users ORDER BY id").fetchall()
-    raw_names = {row["username"] for row in rows}
-    owner: dict[str, int] = {}
-    renamed = []
-    normalized = 0
-    for row in rows:
-        norm = normalize_identity(row["username"])
-        if norm in owner:
-            # Collision: an earlier account already owns this name.
-            new_name = f"{norm}~{row['id']}"
-            while new_name in owner or new_name in raw_names:
-                new_name = f"{new_name}~{row['id']}"
-            conn.execute(
-                "UPDATE users SET username = ? WHERE id = ?", (new_name, row["id"])
-            )
-            owner[new_name] = row["id"]
-            renamed.append((row["id"], row["username"], new_name))
-            log.warning(
-                "username normalization collision: user %s %r renamed to %r",
-                row["id"],
-                row["username"],
-                new_name,
-            )
-        else:
-            owner[norm] = row["id"]
-            if row["username"] != norm:
-                conn.execute(
-                    "UPDATE users SET username = ? WHERE id = ?", (norm, row["id"])
-                )
-                normalized += 1
-    return {"normalized": normalized, "renamed": renamed}
