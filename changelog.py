@@ -17,6 +17,10 @@ ENTRIES = [
             "and materiality) moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the webhook "
+            "delivery log and daily counters moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the step-up "
             "password check in-flight counts and "
             "cap checks moved into their own "
