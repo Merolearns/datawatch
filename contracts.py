@@ -3,10 +3,13 @@
 Extracted verbatim from store.py: contract updates with version
 history, warning allowed-value suggestions, and contract version
 listing. Dataset clone and deletion live in contract_clone
-(track JU) and are re-exported here. store re-exports every name
+(track JU) and are re-exported here. Warning allowed-value
+suggestions and one-click adds live in contract_allowed
+(track MA) and are re-exported here. store re-exports every name
 here so existing callers are unchanged. contracts is canonical
 for patching the functions defined here; contract_clone is
-canonical for clone and deletion.
+canonical for clone and deletion; contract_allowed is canonical
+for the suggestion and add functions.
 """
 
 import json
@@ -23,6 +26,10 @@ from contract_clone import (  # noqa: F401  (re-exported)
     clone_dataset,
     clone_dataset_once,
     delete_dataset,
+)
+from contract_allowed import (  # noqa: F401  (re-exported)
+    add_allowed_value,
+    warning_allowed_suggestions,
 )
 
 _audit = _audit_module._audit
@@ -135,159 +142,6 @@ def update_dataset_contract(
             with events.isolated(conn):
                 events.contract_saved(conn, user_id, dataset_id)
         return (new_no, True) if return_changed else new_no
-
-
-def warning_allowed_suggestions(db_path, dataset_id, contract, limit=20):
-    """New allowed-list values seen as warnings on the latest run.
-
-    Returns [{column, value, count}] for values that broke a
-    warning-severity allowed list and are not in the current contract,
-    so the owner can accept a legitimate new value in one click.
-    Only the latest run counts; older runs may predate the contract.
-    """
-    columns = {
-        column.get("name"): column
-        for column in (contract or {}).get("columns", [])
-        if isinstance(column, dict)
-    }
-    with _connect(db_path) as conn:
-        latest = conn.execute(
-            "SELECT id FROM runs WHERE dataset_id = ?"
-            " ORDER BY created_at DESC, id DESC LIMIT 1",
-            (dataset_id,),
-        ).fetchone()
-        if latest is None:
-            return []
-        rows = conn.execute(
-            """
-            SELECT column_name AS column, value, COUNT(*) AS count
-            FROM violations
-            WHERE run_id = ? AND rule = 'allowed'
-              AND severity = 'warning' AND value IS NOT NULL
-            GROUP BY column_name, value
-            ORDER BY count DESC, column_name, value
-            LIMIT ?
-            """,
-            (latest["id"], limit * 2),
-        ).fetchall()
-    suggestions = []
-    for row in rows:
-        column = columns.get(row["column"])
-        if column is None or engine.column_rule_severity(
-            column, "allowed"
-        ) != "warning":
-            continue
-        if row["value"] in (column.get("allowed") or []):
-            continue
-        suggestions.append(
-            {
-                "column": row["column"],
-                "value": row["value"],
-                "count": row["count"],
-                "run_id": latest["id"],
-            }
-        )
-        if len(suggestions) >= limit:
-            break
-    return suggestions
-
-
-def add_allowed_value(
-    db_path, dataset_id, user_id, column_name, value, run_id=None
-):
-    """Add one value to an allowed list whose rule is warning severity.
-
-    Saves a new immutable contract version and an audit entry, like a
-    contract edit. Returns (new_version_no, None) on success or
-    (None, plain_error). Guards: owner only, the column exists, its
-    severity is warning, it has an allowed list, the value is new and
-    within the contract limits (validate_contract re-checks all caps).
-    The audit metadata carries counts and version numbers only, never
-    the value itself.
-    """
-    if not isinstance(value, str) or not value or len(value) > engine.MAX_ALLOWED_VALUE:
-        return None, "That value cannot be added to the allowed list."
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return None, "Dataset not found."
-        contract = json.loads(row["contract_json"])
-        target = None
-        for column in contract.get("columns", []):
-            if isinstance(column, dict) and column.get("name") == column_name:
-                target = column
-                break
-        if target is None:
-            return None, "That column is not in the current contract."
-        if engine.column_rule_severity(target, "allowed") != "warning":
-            return None, (
-                "One-click add is only for warning-severity "
-                "allowed-values rules. Edit the contract to change "
-                "an error rule."
-            )
-        allowed = target.get("allowed")
-        if not allowed:
-            return None, "That column has no allowed-values list."
-        if value in allowed:
-            return None, "That value is already allowed."
-        if run_id is not None:
-            latest = conn.execute(
-                "SELECT id FROM runs WHERE dataset_id = ?"
-                " ORDER BY created_at DESC, id DESC LIMIT 1",
-                (dataset_id,),
-            ).fetchone()
-            if latest is None or latest["id"] != run_id:
-                return None, (
-                    "A newer run has arrived since this suggestion. "
-                    "Review the latest run before adding values."
-                )
-        if not engine.value_satisfies_column(target, value):
-            return None, (
-                "That value breaks another rule on this column "
-                "(type, range, or pattern), so it cannot be allowed "
-                "without editing the contract."
-            )
-        target["allowed"] = [*allowed, value]
-        try:
-            engine.validate_contract(contract, name=row["name"])
-        except ValueError as exc:
-            return None, str(exc)
-        prev_no = conn.execute(
-            "SELECT MAX(version_no) FROM contract_versions WHERE dataset_id = ?",
-            (dataset_id,),
-        ).fetchone()[0] or 0
-        new_no = prev_no + 1
-        contract_json = json.dumps(contract)
-        version_id = conn.execute(
-            "INSERT INTO contract_versions (dataset_id, version_no, contract_json,"
-            " created_by_user_id, change_summary, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                dataset_id,
-                new_no,
-                contract_json,
-                user_id,
-                "Allowed value added from a warning",
-                _utc_now(),
-            ),
-        ).lastrowid
-        conn.execute(
-            "UPDATE datasets SET contract_json = ?,"
-            " current_contract_version_id = ? WHERE id = ?",
-            (contract_json, version_id, dataset_id),
-        )
-        _audit(
-            conn,
-            "allowed_value_added",
-            f"Allowed value added; contract version {new_no} created",
-            user_id,
-            row["workspace_id"],
-            dataset_id,
-            previous_version_no=prev_no,
-            new_version_no=new_no,
-            allowed_count=len(target["allowed"]),
-        )
-        return new_no, None
 
 
 def list_contract_versions(db_path, dataset_id, user_id, limit=None):
