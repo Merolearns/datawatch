@@ -1,23 +1,24 @@
 """Create-token machinery (track FZ).
 
 Extracted verbatim from secret_tokens.py: create-token
-constants, signed create tokens, claim fingerprints, invalid
-token throttling, and pending contracts. secret_tokens
-re-exports every name here so existing callers are
-unchanged. Leaf module: imports dbconn, timeutil, and the
-standard library only. create_tokens is canonical for
-patching these functions.
+constants, signed create tokens, claim fingerprints, and
+invalid token throttling. Pending contracts live in
+create_token_pending (track MD) and are re-exported here.
+secret_tokens re-exports every name here so existing
+callers are unchanged. Leaf module: imports dbconn,
+timeutil, and the standard library only. create_tokens is
+canonical for patching these functions.
 """
 
 import hashlib
 import hmac
-import json
 import secrets
 import time
 from datetime import timedelta
 
 import create_token_fingerprints
 import create_token_keys
+import create_token_pending
 import dbconn
 import timeutil
 
@@ -46,6 +47,11 @@ _keyed_create_fingerprint = (
     create_token_fingerprints._keyed_create_fingerprint)
 _create_fingerprint_candidates = (
     create_token_fingerprints._create_fingerprint_candidates)
+_token_key = create_token_pending._token_key
+add_pending_contract = (
+    create_token_pending.add_pending_contract)
+take_pending_contract = (
+    create_token_pending.take_pending_contract)
 
 
 CREATE_TOKEN_MAX_AGE = 7 * 24 * 3600
@@ -288,36 +294,4 @@ def _record_create_token(conn, user_id, token, dataset_id,
          timeutil.utc_now().isoformat(), fingerprint,
          kind, source_id, result_name),
     )
-
-def _token_key(token):
-    # Only a hash is stored, so a leaked database cannot claim a pending contract.
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def add_pending_contract(db_path, token, contract, expires_at, now, max_live):
-    """Hold a checked contract until its owner signs up. Returns False when
-    max_live unexpired records already exist."""
-    with _connect(db_path) as conn:
-        conn.execute("DELETE FROM pending_contracts WHERE expires_at <= ?", (now,))
-        live = conn.execute("SELECT COUNT(*) FROM pending_contracts").fetchone()[0]
-        if live >= max_live:
-            return False
-        conn.execute(
-            "INSERT INTO pending_contracts (token, contract_json, expires_at) VALUES (?, ?, ?)",
-            (_token_key(token), json.dumps(contract), expires_at),
-        )
-        return True
-
-
-def take_pending_contract(db_path, token, now):
-    """One-time claim: delete the record and return its contract, or None
-    when it is missing or expired."""
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "DELETE FROM pending_contracts WHERE token = ? RETURNING contract_json, expires_at",
-            (_token_key(token),),
-        ).fetchone()
-    if row is None or row["expires_at"] <= now:
-        return None
-    return json.loads(row["contract_json"])
 

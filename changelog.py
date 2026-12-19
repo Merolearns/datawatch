@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: pending contract "
+            "holding for the free checker moved into "
+            "its own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: warning "
             "acknowledgement action routes (revoke, "
             "growth ceiling, renew, deviation bound, "
