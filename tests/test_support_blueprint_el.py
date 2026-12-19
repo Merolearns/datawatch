@@ -79,7 +79,12 @@ def test_support_views_come_from_new_module(tmp_path):
         # Track HH: thread list/reply live in support_admin_thread.
         # Track JC: note actions live in support_admin_notes.
         # Track HW: user thread views live in support_user_routes.
+        # Track LT: fallback reset/history live in support_fallback.
         if endpoint in (
+                "pilot.admin_support_source_fallback_reset",
+                "pilot.admin_support_source_fallback_resets"):
+            expected = "support_fallback"
+        elif endpoint in (
                 "pilot.admin_support_stale_back",
                 "pilot.admin_support_draft_discard",
                 "pilot.admin_support_draft_undiscard",

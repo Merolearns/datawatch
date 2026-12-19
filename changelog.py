@@ -15,6 +15,10 @@ ENTRIES = [
             "settings and usage counts moved into "
             "their own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the admin support "
+            "fallback counter reset and history moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: mail probe "
             "idempotency keys moved into their own "
             "focused module, with behavior "
