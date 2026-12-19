@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the admin ops "
+            "password retry form moved into its own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: group rename "
             "dismissals moved into their own "
             "focused module, with behavior unchanged.",
