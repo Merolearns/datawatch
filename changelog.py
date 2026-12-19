@@ -15,6 +15,9 @@ ENTRIES = [
             "decoding and delimiter detection moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: cross-field rule "
+            "form parsing moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: scheduled "
             "due-check running moved into its own "
             "focused module, with behavior "
