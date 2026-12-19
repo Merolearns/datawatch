@@ -27,6 +27,7 @@ from events_schema import (  # noqa: F401  (re-exported)
 
 from events_report import (  # noqa: F401  (re-exported)
     FUNNEL,
+    archived_week_report,
     now,
     report,
     retention_cutoff,

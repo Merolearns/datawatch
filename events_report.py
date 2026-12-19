@@ -4,7 +4,10 @@ Extracted from events.py (track GR). This module is the patch
 target for report: patch events_report.report, not
 events.report. The window helpers and FUNNEL live in
 events_report_window (track KW) and are re-exported here;
-report resolves them through these bindings.
+report resolves them through these bindings. The archived-week
+rendering lives in events_report_archive (track MM) and is
+re-exported here; report calls it directly for weeks before
+the raw retention cutoff.
 """
 
 import json
@@ -12,6 +15,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 import timeutil
+from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_window import (  # noqa: F401  (re-exported)
     FUNNEL,
     now,
@@ -29,32 +33,7 @@ def report(conn, week=None, save_snapshot=False):
     except OverflowError:
         raise ValueError("Week date out of supported range") from None
     if start < retention_cutoff().date():
-        snapshots = conn.execute(
-            "SELECT source,metric,value FROM measurement_weekly_aggregates WHERE week_start=? ORDER BY source,metric",
-            (str(start),),
-        ).fetchall()
-        lines = [
-            f"DataWatch weekly measurement: {start} to {end} (UTC, end exclusive)",
-            "Raw detail is outside the 13 calendar month retention window.",
-        ]
-        if snapshots:
-            lines.append("Saved weekly aggregates: source | metric | value")
-            lines.extend(
-                f"{r['source']} | {r['metric']} | {r['value']}" for r in snapshots
-            )
-        else:
-            lines.append("Counts unavailable: no saved aggregate snapshot.")
-        decision = conn.execute(
-            "SELECT decision FROM measurement_weekly_decisions WHERE week_start=?",
-            (str(start),),
-        ).fetchone()
-        lines.extend(
-            [
-                "MRR: not available until billing exists.",
-                "Decision: " + (decision[0] if decision else "No decision recorded."),
-            ]
-        )
-        return "\n".join(lines)
+        return archived_week_report(conn, start, end)
     # Bounded reads only: the two-week window, anonymous-to-account
     # links, pilot stage history, and pilot delivery history. The report
     # never loads the whole retained history, so its cost stays linear
