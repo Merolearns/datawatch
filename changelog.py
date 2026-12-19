@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: legacy warning "
             "acknowledgement backfill moved into its "
+            "Internal maintenance: template and "
+            "example contract building moved into its "
             "own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: cross-field rule "
