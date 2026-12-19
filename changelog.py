@@ -15,6 +15,10 @@ ENTRIES = [
             "secret startup guard and key settings "
             "check moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: pending contract "
+            "holding for the free checker moved into "
+            "its own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: warning "
             "acknowledgement action routes (revoke, "
             "growth ceiling, renew, deviation bound, "
