@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: delivery history "
+            "and weekly digest queries moved into "
+            "their own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: acknowledgement "
             "deviation bound checks moved into their "
             "own focused module, with behavior "
