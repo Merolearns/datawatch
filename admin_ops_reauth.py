@@ -4,8 +4,9 @@ Extracted verbatim from admin_ops_actions.py: the retry form and
 the password confirmation gate with its database failure limit,
 spray lock, in-flight reservation, and heartbeat. admin_ops_actions
 re-exports both names and the three ops actions call them
-unchanged. admin_ops_reauth is canonical for patching these
-functions.
+unchanged. admin_ops_reauth is canonical for patching the gate;
+the retry form moved to admin_ops_retry_form (track LO), which
+is canonical for patching it.
 """
 
 import datetime
@@ -14,13 +15,14 @@ import sqlite3
 import threading
 
 from flask import Response, current_app, request
-from flask_wtf.csrf import generate_csrf
-from markupsafe import escape
 
+import admin_ops_retry_form
 import auth
 import edge
 import store
 import timeutil
+
+_ops_retry_form = admin_ops_retry_form._ops_retry_form  # noqa: F401  (re-exported)
 
 
 # Step-up re-auth (track BV): snoozing the overdue
@@ -29,82 +31,6 @@ import timeutil
 # for the admin password again. Failures are rate
 # limited per admin in the database and
 # audited.
-def _ops_retry_form(action, locked=False):
-    """Rebuild the submitted ops form with its values
-    kept (track BX), so a failed or locked password
-    check does not lose the snooze length or the
-    corrected date and reason. The password field is
-    always blank."""
-    token = escape(generate_csrf())
-    if action == "reset_mail_circuit":
-        return (
-            '<form method="post" '
-            'action="/admin/ops/reset-mail-circuit">'
-            '<input type="hidden" name="csrf_token" '
-            f'value="{token}">'
-            "<p>Reset the mail pause. Dropped mail "
-            "is not resent.</p>"
-            '<p><label>Confirm your password '
-            '<input type="password" name="password" '
-            'autocomplete="current-password" '
-            + ("disabled" if locked else "required")
-            + "></label> "
-            '<button type="submit"'
-            + (" disabled" if locked else "")
-            + ">Reset mail pause"
-            "</button></p></form>")
-    if action == "snooze":
-        days = request.form.get("days", "")
-        radios = "".join(
-            '<label><input type="radio" name="days" '
-            f'value="{value}"'
-            + (" checked" if days == str(value)
-               else "")
-            + f"> {value} day"
-            + ("s" if value > 1 else "")
-            + "</label> "
-            for value in (1, 3, 7))
-        return (
-            '<form method="post" '
-            'action="/admin/ops/snooze">'
-            '<input type="hidden" name="csrf_token" '
-            f'value="{token}">'
-            f"<p>Snooze for {radios}</p>"
-            '<p><label>Confirm your password '
-            '<input type="password" name="password" '
-            'autocomplete="current-password" '
-            + ("disabled" if locked else "required")
-            + "></label> "
-            '<button type="submit"'
-            + (" disabled" if locked else "")
-            + ">Snooze alert"
-            "</button></p></form>")
-    return (
-        '<form method="post" '
-        'action="/admin/ops/correct-since">'
-        '<input type="hidden" name="csrf_token" '
-        f'value="{token}">'
-        '<p><label>Corrected date '
-        '<input type="date" name="corrected_since" '
-        'value="'
-        + str(escape(request.form.get(
-            "corrected_since", "")))
-        + '" required></label> '
-        "<label>Reason "
-        '<input type="text" name="reason" '
-        'maxlength="200" value="'
-        + str(escape(request.form.get("reason", "")))
-        + '" required></label></p>'
-        '<p><label>Confirm your password '
-        '<input type="password" name="password" '
-        'autocomplete="current-password" '
-        + ("disabled" if locked else "required")
-        + "></label> "
-        '<button type="submit"'
-        + (" disabled" if locked else "")
-        + ">Save correction"
-        "</button></p></form>")
-
 def _ops_reauth(user, action):
     # The failure limit lives in the database
     # (track BX), so restarting the app cannot

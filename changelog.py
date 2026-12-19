@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: cross-field rule "
             "evaluation moved into its own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the admin ops "
+            "password retry form moved into its own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: group rename "
             "dismissals moved into their own "
             "focused module, with behavior unchanged.",
