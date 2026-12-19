@@ -5,7 +5,8 @@ name here, including the parser cap constants, so existing callers are
 unchanged. Shared caps live in parser_caps and are read dynamically
 through that module (track HB); patch parser_caps in tests. JSON
 parsing lives in json_parsers and XLSX parsing in
-xlsx_parsers; both are re-exported here.
+xlsx_parsers; both are re-exported here. Decimal-comma number
+handling lives in decimal_commas (track LE); re-exported here.
 """
 
 import csv
@@ -39,6 +40,12 @@ from xlsx_parsers import (  # noqa: F401
     parse_xlsx_bytes,
     xlsx_cell_text,
     xlsx_sheet,
+)
+from decimal_commas import (  # noqa: F401
+    _DECIMAL_COMMA,
+    _PLAIN_NUMBER,
+    decimal_comma_columns,
+    normalize_decimal_commas,
 )
 from parser_caps import (  # noqa: F401
     MAX_CELL,
@@ -197,53 +204,6 @@ def sniff_delimiter(text):
         if best_score is None or score > best_score:
             best, best_score = delimiter, score
     return best
-
-
-# European decimal-comma numbers in semicolon files: 1234,56 and
-# 1.234.567,89 (dots group thousands). Plain integers and dot-decimal
-# values are left alone, and comma files never get this treatment:
-# there a comma is the delimiter, so guessing would corrupt data.
-_DECIMAL_COMMA = re.compile(r"^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+$")
-
-
-_PLAIN_NUMBER = re.compile(r"^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
-
-
-def decimal_comma_columns(header, records):
-    """Indexes of columns that are unambiguously numeric with decimal
-    commas: every filled cell is number-shaped and at least one uses
-    a decimal comma. Used when no contract declares column types, so
-    a text column that merely contains a value like 1,50 among words
-    is never rewritten."""
-    indexes = []
-    for index in range(len(header)):
-        filled = [r[index].strip() for r in records if index < len(r) and r[index].strip()]
-        if filled and any(_DECIMAL_COMMA.match(v) for v in filled) and all(
-            _DECIMAL_COMMA.match(v) or _PLAIN_NUMBER.match(v) for v in filled
-        ):
-            indexes.append(index)
-    return indexes
-
-
-def normalize_decimal_commas(records, indexes=None):
-    """Rewrite decimal-comma cells to decimal points in place.
-
-    Only the given column indexes are touched (all columns when None,
-    for direct callers that already scoped the records). Headers are
-    never passed here. Returns how many cells changed, for
-    source-info disclosure.
-    """
-    changed = 0
-    for record in records:
-        targets = range(len(record)) if indexes is None else indexes
-        for index in targets:
-            if index >= len(record):
-                continue
-            stripped = record[index].strip()
-            if _DECIMAL_COMMA.match(stripped):
-                record[index] = stripped.replace(".", "").replace(",", ".")
-                changed += 1
-    return changed
 
 
 def parse_delimited_text(text, delimiter=None, numeric_columns=None):
