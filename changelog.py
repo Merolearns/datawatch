@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: group rename "
             "dismissals moved into their own "
             "focused module, with behavior unchanged.",
+            "Internal maintenance: queued webhook "
+            "job running moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: pattern guard "
             "flag checks moved into their own "
             "focused module, with behavior unchanged.",
