@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: pattern guard "
             "flag checks moved into their own "
             "focused module, with behavior unchanged.",
+            "Internal maintenance: acknowledgement "
+            "refill queue and matched counts moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: username "
             "cleanup during startup moved into its "
             "own focused module, with behavior "
