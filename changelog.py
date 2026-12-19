@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the free checker "
+            "admission gate and rate limit moved into "
+            "their own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: legacy warning "
             "acknowledgement backfill moved into its "
             "own focused module, with behavior "
