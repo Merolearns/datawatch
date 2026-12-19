@@ -15,6 +15,9 @@ ENTRIES = [
             "reporting and expected-group checks moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: webhook signing "
+            "password confirmation moved into its own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: dataset archive "
             "checks moved into their own focused "
             "module, with behavior unchanged.",
