@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: mail probe "
             "idempotency keys moved into their own "
             "focused module, with behavior "
+            "Internal maintenance: the free checker "
+            "admission gate and rate limit moved into "
+            "their own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: legacy warning "
             "acknowledgement backfill moved into its "
