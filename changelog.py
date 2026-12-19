@@ -15,6 +15,10 @@ ENTRIES = [
             "cleanup during startup moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: sales, payroll, "
+            "and inventory example contracts moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: job outcome "
             "recording moved into its own focused "
             "module, with behavior unchanged.",
