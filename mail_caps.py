@@ -1,17 +1,18 @@
 """Mail send caps, counters, and reserve guards (track HS).
 
-Extracted verbatim from mailer.py: the hard daily send cap, alert
-pool and per-recipient limits, persisted reserve in the app
-database, usage reads for the ops page, and the send counters.
+Extracted verbatim from mailer.py: the alert pool and
+per-recipient limits, persisted reserve in the app database,
+and the send counters.
 mailer re-exports every name here, so callers are unchanged.
 Patch mail_caps (not mailer) for moved behavior: leaf-internal
-calls such as _pools reading daily_cap resolve in this module.
+calls resolve in this module. The daily cap configuration and
+the usage reads moved to mail_usage (track LU) and are
+re-exported here.
 The logger name stays "mailer" so log lines are unchanged.
 """
 
 import datetime
 import logging
-import os
 import sqlite3
 import threading
 
@@ -27,10 +28,14 @@ from mail_circuit import (
     _release_probe,
 )
 
+from mail_usage import (  # noqa: F401  (re-exported)
+    DEFAULT_DAILY_CAP,
+    daily_cap,
+    pool_usage,
+    usage,
+)
+
 logger = logging.getLogger("mailer")
-
-DEFAULT_DAILY_CAP = 100
-
 
 _counters = {"sent": 0, "failed": 0, "dropped": 0, "capped": 0,
              "circuit_open": 0}
@@ -48,20 +53,6 @@ def _count(name):
     with _counters_lock:
         _counters[name] += 1
         return _counters[name]
-
-
-def daily_cap():
-    """Hard daily send cap. Invalid values fall back to the free-tier
-    default rather than to unlimited, so a typo cannot remove the
-    spend stop."""
-    raw = os.environ.get("DATAWATCH_MAIL_DAILY_CAP", "").strip()
-    if not raw:
-        return DEFAULT_DAILY_CAP
-    try:
-        value = int(raw)
-    except ValueError:
-        return DEFAULT_DAILY_CAP
-    return max(0, min(value, 100000))
 
 
 RECIPIENT_DAILY_CAP = 20
@@ -224,77 +215,6 @@ def _reserve_send(to, kind):
         _release_probe(probe_claim)
         return ("capped", None)
     return (None, probe_claim)
-
-
-def usage():
-    """(attempts today, daily cap) for the ops page warning.
-
-    Reads the persisted total when the app database is known, so
-    the warning stays truthful across a restart.
-    """
-    today = timeutil.utc_now().date()
-    db_path = _guard_db_path()
-    if db_path:
-        try:
-
-            conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
-            try:
-                row = conn.execute(
-                    "SELECT attempts FROM mail_send_guard "
-                    "WHERE day = ? AND pool = 'total'",
-                    (today.isoformat(),)).fetchone()
-                return (row[0] if row else 0), daily_cap()
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            pass
-    with _guard_lock:
-        attempts = (
-            _guard["pools"].get("total", 0)
-            if _guard["day"] == today else 0)
-        return attempts, daily_cap()
-
-
-def pool_usage():
-    """Today's mail cap usage split by pool, for the ops page.
-
-    Returns {"alert": (used, cap), "other": (used, cap)}.
-    Alert mail is capped at half the daily cap; other mail
-    (verification, reset) counts against the full daily cap,
-    so its used count is the total minus alert sends and its
-    cap is the daily cap. Reads persisted counts when the
-    app database is known, like usage().
-    """
-    cap = daily_cap()
-    alert_cap = max(1, cap // 2) if cap else 0
-    today = timeutil.utc_now().date()
-    counts = None
-    db_path = _guard_db_path()
-    if db_path:
-        try:
-
-            conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
-            try:
-                rows = conn.execute(
-                    "SELECT pool, attempts FROM mail_send_guard "
-                    "WHERE day = ?",
-                    (today.isoformat(),)).fetchall()
-                counts = dict(rows)
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            counts = None
-    if counts is None:
-        with _guard_lock:
-            counts = (
-                dict(_guard["pools"])
-                if _guard["day"] == today else {})
-    alert_used = counts.get("alert", 0)
-    total_used = counts.get("total", 0)
-    return {
-        "alert": (alert_used, alert_cap),
-        "other": (max(0, total_used - alert_used), cap),
-    }
 
 
 def _reset_send_guards():
