@@ -6,10 +6,12 @@ patching the constants below. Dataset tags moved to
 dataset_tags.py (track HR) and are re-exported at the bottom.
 Account email and tokens moved to email_tokens.py (track IL)
 and are re-exported at the bottom; patch email_tokens for
-the moved names and constants.
+the moved names and constants. Owner timezone helpers moved
+to user_timezone.py (track LC) and are re-exported at the
+bottom; patch user_timezone for the moved names.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import export_caps as _export_caps_module
 import dbconn
@@ -115,58 +117,6 @@ def _init_webhook_log(conn):
         "DELETE FROM webhook_delivery_counters WHERE day < ?",
         (_counter_cutoff_day(),),
     )
-
-
-def _init_user_timezone(conn):
-    # Owner timezone (track CK): an IANA name such as
-    # America/Los_Angeles, or NULL for UTC-only display.
-    _add_column_if_missing(conn, "users", "timezone", "TEXT")
-
-
-def valid_timezone_name(name):
-    """True for a real IANA timezone name, checked with zoneinfo."""
-    if not name or len(name) > 64:
-        return False
-    from zoneinfo import available_timezones
-
-    return name in available_timezones()
-
-
-def set_user_timezone(db_path, user_id, name):
-    """Set or clear (name=None or blank) the owner's timezone.
-
-    Raises ValueError for a name zoneinfo does not know, so a
-    typo is reported instead of silently showing UTC.
-    """
-    name = (name or "").strip() or None
-    if name is not None and not valid_timezone_name(name):
-        raise ValueError("unknown timezone")
-    with _connect(db_path) as conn:
-        conn.execute(
-            "UPDATE users SET timezone = ? WHERE id = ?",
-            (name, user_id),
-        )
-    return name
-
-
-def format_timestamp_in_timezone(iso_utc, name):
-    """'YYYY-MM-DD HH:MM' for an ISO UTC time in the named zone.
-
-    Returns None when the zone is unset or unknown, so callers
-    fall back to stating UTC.
-    """
-    if not iso_utc or not valid_timezone_name(name or ""):
-        return None
-    from zoneinfo import ZoneInfo
-
-    try:
-        moment = datetime.fromisoformat(iso_utc)
-    except ValueError:
-        return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(ZoneInfo(name)).strftime(
-        "%Y-%m-%d %H:%M")
 
 
 def _counter_kinds(is_test, outcome, error_type, attempts,
@@ -361,4 +311,14 @@ from dataset_tags import (  # noqa: E402,F401
     list_dataset_tags,
     normalize_tag,
     remove_dataset_tag,
+)
+
+# Owner timezone helpers live in user_timezone.py (track LC);
+# re-exported here so store and other callers are unchanged.
+# Patch user_timezone for the moved names.
+from user_timezone import (  # noqa: E402,F401
+    _init_user_timezone,
+    format_timestamp_in_timezone,
+    set_user_timezone,
+    valid_timezone_name,
 )
