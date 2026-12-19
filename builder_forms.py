@@ -2,9 +2,10 @@
 
 Extracted verbatim from builder_routes.py: contract form
 parsing and the builder prefill row builders. Expected-list
-form helpers live in builder_list_forms.py (track KN) and
-cross-rule form parsing in builder_cross_forms.py; both are
-re-exported below. Leaf module: imports only math
+form helpers live in builder_list_forms.py (track KN),
+cross-rule form parsing in builder_cross_forms.py, and the
+contract export/import shape in contract_export_shape.py
+(track ML); all are re-exported below. Leaf module: imports only math
 and engine, never builder_routes or app. builder_routes
 re-exports every name below identically, so existing callers
 (including the app.py re-exports for the trust route) are
@@ -23,6 +24,12 @@ from builder_list_forms import (  # noqa: F401  (re-exported)
     _builder_list_prefill,
     _list_rows,
     _parse_expected_lists_form,
+)
+from contract_export_shape import (  # noqa: F401  (re-exported)
+    CONTRACT_EXPORT_FORMAT,
+    CONTRACT_IMPORT_MAX_BYTES,
+    _CONTRACT_COLUMN_KEYS,
+    _keep_contract_key,
 )
 
 
@@ -202,27 +209,6 @@ def _parse_contract_form(form):
     except ValueError as exc:
         return None, str(exc)
     return contract, None
-
-
-CONTRACT_EXPORT_FORMAT = "datawatch-contract"
-CONTRACT_IMPORT_MAX_BYTES = 1024 * 1024
-_CONTRACT_COLUMN_KEYS = (
-    "name", "type", "required", "unique", "min", "max", "pattern", "allowed",
-    "aliases", "date_format", "severity", "severity_rules",
-)
-
-
-def _keep_contract_key(column, key):
-    """Export/import shape: omit unset date_format, default severity,
-    and empty per-rule overrides so older contracts stay identical."""
-    if key == "date_format":
-        return column.get(key) is not None
-    if key == "severity":
-        return column.get(key) == "warning"
-    if key == "severity_rules":
-        return bool(column.get(key))
-    return True
-
 
 
 def _builder_prefill(form):

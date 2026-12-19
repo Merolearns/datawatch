@@ -62,6 +62,7 @@ APP_MODULES = [
     "builder_cross_parse.py",
     "builder_list_forms.py",
     "builder_rule_rows.py",
+    "contract_export_shape.py",
     "secret_tokens.py", "secret_guard.py",
     "create_tokens.py", "create_token_keys.py",
     "create_token_fingerprints.py",
