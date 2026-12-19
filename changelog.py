@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: sample dataset "
+            "creation moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: mail daily cap "
             "settings and usage counts moved into "
             "their own focused module, with behavior "
