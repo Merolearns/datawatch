@@ -135,6 +135,7 @@ APP_MODULES = [
     "group_rename_review.py",
     "group_rename_dismiss.py",
     "reauth_audit.py",
+    "reauth_inflight.py",
     "reauth_limiter.py",
     "events_account.py",
     "events_record.py",

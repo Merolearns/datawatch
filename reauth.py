@@ -6,9 +6,11 @@ here so existing callers are unchanged. The limiter core
 spray checks, and the shared sighting schema helper) lives in
 reauth_limiter (track IC) and is re-exported here; patch those
 names there, not here. The audit writers live in reauth_audit
-(track HP) and are re-exported here; patch them there. What
-remains here is the reservation lifecycle: record, heartbeat,
-release, confirm, purge, settle, in-flight scope, and reset.
+(track HP) and are re-exported here; patch them there. The
+in-flight read queries live in reauth_inflight (track LZ) and
+are re-exported here; patch them there. What remains here is
+the reservation lifecycle: record, heartbeat, release,
+confirm, purge, settle, and reset.
 """
 
 import reauth_limiter
@@ -16,6 +18,10 @@ from reauth_audit import (  # noqa: F401  (re-exported)
     audit_ops_reauth_failure,
     audit_ops_reauth_inflight_refusal,
     audit_ops_reauth_spray_lock,
+)
+from reauth_inflight import (  # noqa: F401  (re-exported)
+    ops_reauth_inflight,
+    ops_reauth_inflight_scope,
 )
 from reauth_limiter import (  # noqa: F401  (re-exported)
     OPS_REAUTH_CYCLE_FREE_LIMIT,
@@ -231,60 +237,6 @@ def settle_interrupted_reservations(db_path, now=None,
             "WHERE reserved = 1" + scope,
             params)
         return cursor.rowcount
-
-
-def ops_reauth_inflight(db_path, now=None, pool="ops"):
-    """Live in-flight password checks and the oldest
-    one's age in seconds (track CE), for the ops
-    page. Count and age only, never whose checks they
-    are. Expired reservations settle first, so a hung
-    check stops showing once its lease runs out."""
-    stamp = reauth_limiter._ops_reauth_moment(now)
-    with reauth_limiter._connect(db_path) as conn:
-        reauth_limiter._ensure_sighting_tables(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
-        row = conn.execute(
-            "SELECT COUNT(*), "
-            "MIN(CASE WHEN reserved_since > 0 "
-            "THEN reserved_since ELSE failed_at END) "
-            "FROM ops_reauth_failures "
-            "WHERE reserved = 1 AND pool = ?",
-            (pool,)).fetchone()
-    count = row[0] or 0
-    if not count or row[1] is None:
-        return 0, None
-    return count, max(0, int(stamp - row[1]))
-
-
-def ops_reauth_inflight_scope(db_path, user_id,
-                              ip_key="", now=None,
-                              pool="ops"):
-    """Which in-flight cap is full (track CE review):
-    "admin", "ip", "global", or "" when none is, so
-    the busy refusal can name the scope instead of
-    leaving the operator to guess."""
-    stamp = reauth_limiter._ops_reauth_moment(now)
-    with reauth_limiter._connect(db_path) as conn:
-        reauth_limiter._ensure_sighting_tables(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
-        counts = conn.execute(
-            "SELECT "
-            "SUM(user_id = ? AND reserved = 1), "
-            "SUM(ip_key = ? AND reserved = 1), "
-            "SUM(reserved = 1) "
-            "FROM ops_reauth_failures WHERE pool = ?",
-            (user_id, ip_key or "", pool)).fetchone()
-    if (counts[0] or 0) >= reauth_limiter.OPS_REAUTH_INFLIGHT_ADMIN_LIMIT:
-        return "admin"
-    if ip_key and (counts[1] or 0) >= \
-            reauth_limiter.OPS_REAUTH_INFLIGHT_IP_LIMIT:
-        return "ip"
-    if (counts[2] or 0) >= \
-            reauth_limiter.OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT:
-        return "global"
-    return ""
 
 
 def reset_ops_reauth_failures(db_path, user_id,
