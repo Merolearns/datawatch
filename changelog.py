@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: group rename "
+            "transition alerts moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret startup guard and key settings "
             "check moved into their own focused "
