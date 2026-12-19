@@ -9,6 +9,7 @@ import threading  # noqa: F401  (monitor.threading patch seam)
 import time  # noqa: F401  (monitor.time patch seam)
 
 import alerts as _alerts_module
+import rename_transition_alerts as _rename_transition_alerts_module
 import scheduler as _scheduler_module
 import engine
 import mailer
@@ -160,58 +161,26 @@ def evaluate_acknowledgement_alerts(db_path, now=None):
     )
 
 
+# Track MG monitor split: group-rename transition alerts live in
+# a leaf module. The wrappers keep the original signatures and
+# pass monitor's current dispatchers, so patching
+# monitor.dispatch_webhook, monitor.dispatch_email_alert, or
+# monitor.dispatch_transition_completions still reaches the leaf
+# exactly as before the split.
 def dispatch_transition_completions(db_path, completed):
     """Alert once per finished rename transition. Messages carry
     no group values, matching the audit log."""
-    created = []
-    for done in completed or []:
-        if done["blocked"]:
-            message = (
-                "A group rename transition finished, but the old "
-                "expected group name could not drop automatically "
-                "because the contract would no longer validate. "
-                "Edit the expected list on the dataset page."
-            )
-        elif done["dropped"]:
-            message = (
-                "A group rename transition finished: the old "
-                "expected group name was dropped, so deliveries "
-                "must use the new name from now on."
-            )
-        else:
-            continue
-        alert_id = store.create_alert(
-            db_path,
-            done["dataset_id"],
-            None,
-            "group_rename_transition_completed",
-            message,
-            dedupe_key=f"group-rename-transition:{done['id']}",
-        )
-        if alert_id is None:
-            continue
-        alert = {
-            "id": alert_id,
-            "dataset_id": done["dataset_id"],
-            "run_id": None,
-            "rule": "group_rename_transition_completed",
-            "message": message,
-            "acknowledged": 0,
-        }
-        created.append(alert)
-        dataset = {
-            "id": done["dataset_id"],
-            "name": done["dataset_name"],
-        }
-        dispatch_webhook(db_path, dataset, alert)
-        dispatch_email_alert(db_path, dataset, alert)
-    return created
+    return _rename_transition_alerts_module.dispatch_transition_completions(
+        db_path, completed, dispatch_webhook, dispatch_email_alert)
 
 
 def evaluate_group_rename_transitions(db_path, now=None):
     """Finish day-based rename transitions whose span ended."""
-    completed = store.expire_group_rename_transitions(db_path, now=now)
-    return dispatch_transition_completions(db_path, completed)
+    return (
+        _rename_transition_alerts_module
+        .evaluate_group_rename_transitions(
+            db_path, now,
+            dispatch_completions=dispatch_transition_completions))
 
 
 def dispatch_email_alert(db_path, dataset, alert, run=None):

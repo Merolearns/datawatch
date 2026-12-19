@@ -15,6 +15,9 @@ ENTRIES = [
             "due-check running moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: group rename "
+            "transition alerts moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret startup guard and key settings "
             "check moved into their own focused "
