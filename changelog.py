@@ -15,6 +15,9 @@ ENTRIES = [
             "connection machinery moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: sample dataset "
+            "creation moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: mail daily cap "
             "settings and usage counts moved into "
             "their own focused module, with behavior "

@@ -7,6 +7,7 @@ import pytest
 
 import engine
 import events
+import monitor
 import onboarding
 import datasets
 import store
@@ -220,7 +221,7 @@ def test_sample_creation_rolls_back_when_run_is_busy(
     def busy(*args, **kwargs):
         raise engine.ValidationBusy("Validation is busy. Try again shortly.")
 
-    monkeypatch.setattr(onboarding.monitor, "execute_run", busy)
+    monkeypatch.setattr(monitor, "execute_run", busy)
     response = authed_client.post("/datasets/sample")
 
     assert response.status_code == 429
