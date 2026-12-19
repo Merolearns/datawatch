@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: legacy warning "
+            "acknowledgement backfill moved into its "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: cross-field rule "
             "evaluation moved into its own focused "
             "module, with behavior unchanged.",
