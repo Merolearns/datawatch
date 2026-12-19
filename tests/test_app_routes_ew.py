@@ -92,10 +92,18 @@ def test_views_and_login_required_identity(tmp_path):
         "dataset_rollback_backfill", "dataset_snooze_review",
         "dataset_archive", "dataset_unarchive",
     }
+    actions = {
+        "dataset_revoke_acknowledgement",
+        "dataset_raise_acknowledgement_ceiling",
+        "dataset_renew_acknowledgement",
+        "dataset_raise_acknowledgement_deviation_bound",
+        "dataset_set_acknowledgement_materiality",
+    }
     for _rule, _methods, endpoint in ACK_ROUTES:
         view = app.view_functions[endpoint]
         expected = (
             "ack_review_routes" if endpoint in review
+            else "ack_action_routes" if endpoint in actions
             else "ack_routes"
         )
         assert view.__module__ == expected, endpoint
