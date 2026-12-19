@@ -72,7 +72,7 @@ APP_MODULES = [
     "support_inbox_core.py",
     "support_admin_drafts.py",
     "support_admin_thread.py",
-    "datasets.py", "ack_core.py", "ack_cadence.py",
+    "datasets.py", "ack_core.py", "ack_cadence.py", "ack_deviation.py",
     "contracts.py", "contract_clone.py", "ack_allocation.py",
     "webhook_email_tags.py", "dataset_tags.py", "email_tokens.py",
     "keys_share.py",
