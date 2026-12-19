@@ -93,7 +93,7 @@ APP_MODULES = [
     "ack_create_sections.py", "ack_create_validate.py",
     "ack_attribution.py",
     "ack_list_revoke.py",
-    "ack_ceiling.py",
+    "ack_ceiling.py", "ack_next_delivery.py",
     "store_init.py", "store_init_usernames.py", "trust_migration.py",
     "recurring_schema.py",
     "run_history.py", "ack_alerts.py", "ack_schema.py",
