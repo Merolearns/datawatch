@@ -1,31 +1,23 @@
 """Static pattern parser for the ReDoS guards (track IV).
 
-Extracted verbatim from redos.py: the pattern error types,
-the ASCII character sets, and the minimal hand-rolled
-regex parser the static checker walks. redos re-exports
-every name here so existing callers are unchanged.
-Patch redos_parser for parser behavior; rebinding a name
-on redos does not affect the parser's own calls.
+Extracted verbatim from redos.py: the minimal hand-rolled regex
+parser the static checker walks. The pattern error types and the
+ASCII character sets live in redos_errors (track MK) and are
+re-exported here; redos re-exports every name so existing callers
+are unchanged. Patch redos_parser for parser behavior and
+redos_errors for the error types or sets; rebinding a name on
+redos does not affect the parser's own calls.
 """
 
 import re
 
-_DIGITS = frozenset("0123456789")
-_WORD = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
-_SPACES = frozenset(" \t\n\r\f\v")
-
-
-class PatternUnsafeError(Exception):
-    """A pattern is statically unsafe (or unparseable) for contract use."""
-
-    def __init__(self, message, column=None, pattern=None):
-        super().__init__(message)
-        self.column = column
-        self.pattern = pattern
-
-
-class PatternTimeoutError(PatternUnsafeError):
-    """A pattern match exceeded its wall-clock budget."""
+from redos_errors import (  # noqa: F401  (re-exported)
+    PatternTimeoutError,
+    PatternUnsafeError,
+    _DIGITS,
+    _SPACES,
+    _WORD,
+)
 
 
 
