@@ -6,6 +6,7 @@ import pytest
 
 import netguard
 import netguard_resolve
+import netguard_transport
 from netguard import NetGuardError
 
 PUBLIC = "93.184.216.34"
@@ -399,7 +400,7 @@ def test_socket_deadline_limits_trickled_response(monkeypatch, slow_headers):
             return sock
 
     monkeypatch.setattr(netguard.socket, "socket", lambda *_: TrickleSocket())
-    monkeypatch.setattr(netguard.ssl, "create_default_context", TestContext)
+    monkeypatch.setattr(netguard_transport.ssl, "create_default_context", TestContext)
     budget = 1.8
     with pytest.raises(NetGuardError, match="timed out|TimeoutError"):
         netguard.fetch_https_csv(

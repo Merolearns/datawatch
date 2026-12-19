@@ -64,7 +64,7 @@ APP_MODULES = [
     "create_tokens.py", "create_token_keys.py",
     "create_token_fingerprints.py",
     "previous_secret.py",
-    "netguard_resolve.py",
+    "netguard_resolve.py", "netguard_transport.py",
     "previous_secret_sightings.py",
     "previous_secret_corrections.py",
     "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "contract_io_routes.py", "run_routes.py",
