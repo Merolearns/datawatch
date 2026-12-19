@@ -73,6 +73,7 @@ APP_MODULES = [
     "support_admin_notes.py",
     "mcp_server.py", "mcp_tools.py", "mcp_rpc.py",
     "support_inbox.py",
+    "support_fallback.py",
     "support_inbox_core.py",
     "support_admin_drafts.py",
     "support_admin_thread.py",
