@@ -4,9 +4,11 @@ import subprocess
 import sys
 
 import checker
+import checker_sanitize
 import examples
 import examples_operations
 import parsers
+import public_pages
 
 SLUGS = [
     "monthly-sales-export",
@@ -24,6 +26,15 @@ def test_identity_across_modules():
     assert checker.EXAMPLES is examples.EXAMPLES
     for slug, entry in examples_operations.OPERATIONS_EXAMPLES.items():
         assert examples.EXAMPLES[slug] is entry
+
+
+def test_consumers_and_disjoint_keys():
+    assert checker_sanitize.EXAMPLES is examples.EXAMPLES
+    assert public_pages.EXAMPLES is examples.EXAMPLES
+    leaf_slugs = set(examples_operations.OPERATIONS_EXAMPLES)
+    assert leaf_slugs == set(SLUGS[:3])
+    assert not leaf_slugs & set(SLUGS[3:])
+    assert len(examples.EXAMPLES) == len(leaf_slugs) + 3
 
 
 def test_leaf_imports_without_resident():
