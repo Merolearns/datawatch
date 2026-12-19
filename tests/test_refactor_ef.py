@@ -39,6 +39,7 @@ APP_MODULES = [
     "support_draft_parking.py",
     "support_notes.py", "parsers.py", "decimal_commas.py", "json_parsers.py", "json_key_precheck.py", "xlsx_parsers.py",
     "parser_caps.py", "cross_rules.py",
+    "cross_evaluate.py",
     "cross_core.py",
     "webhook_guards.py", "webhook_hourly.py",
     "webhook_hourly_store.py",
