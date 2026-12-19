@@ -125,6 +125,7 @@ APP_MODULES = [
     "recurring_settings.py",
     "group_rename_suggestions.py",
     "group_rename_review.py",
+    "group_rename_dismiss.py",
     "reauth_audit.py",
     "reauth_limiter.py",
     "events_account.py",
