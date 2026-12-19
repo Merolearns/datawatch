@@ -15,6 +15,9 @@ ENTRIES = [
             "deviation bound checks moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: owner timezone "
+            "helpers moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: group failure "
             "reporting and expected-group checks moved "
             "into their own focused module, with "
