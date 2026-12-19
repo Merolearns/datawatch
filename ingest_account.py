@@ -5,18 +5,18 @@ name here and registers the views on its blueprints in the
 original position, so endpoint names, URLs, and methods are
 unchanged. This module is canonical for patching the ingest
 limiters and MAX_INGEST_BYTES; the account page and API key
-views live in account_page_routes, re-exported here.
+views live in account_page_routes, re-exported here; the
+admission, validation, and response builders live in
+ingest_admission, re-exported here (track LF).
 """
 
-import csv
 import hashlib
 import re
 import threading
 
-from flask import jsonify, request, url_for
+from flask import jsonify, request
 
 import engine
-import monitor
 import store
 from account_page_routes import (  # noqa: F401  (re-exported)
     MAX_ACTIVE_KEYS,
@@ -26,6 +26,14 @@ from account_page_routes import (  # noqa: F401  (re-exported)
     render_account_page,
     revoke_api_key,
 )
+from ingest_admission import (  # noqa: F401  (re-exported)
+    API_VIOLATION_LIMIT,
+    _admit_ingest,
+    _ingest_response,
+    _ingest_slots,
+    _json_error,
+    _validate_ingest,
+)
 from recurring_helpers import (
     KeyRateLimiter,
     _db,
@@ -33,7 +41,6 @@ from recurring_helpers import (
 )
 
 MAX_INGEST_BYTES = 5 * 1024 * 1024
-API_VIOLATION_LIMIT = 100
 
 
 # --- Ingest API ---
@@ -41,16 +48,8 @@ API_VIOLATION_LIMIT = 100
 
 ingest_limiter = KeyRateLimiter()
 account_ingest_limiter = KeyRateLimiter(limit=120)
-_ingest_slots = threading.BoundedSemaphore(2)
 _ingest_in_flight = {}
 _ingest_lock = threading.Lock()
-
-
-def _json_error(message, status, **headers):
-    resp = jsonify({"error": message})
-    resp.status_code = status
-    resp.headers.update(headers)
-    return resp
 
 
 def _api_too_large(_error):
@@ -212,129 +211,6 @@ def _read_ingest(dataset, key_id, scope):
     finally:
         with _ingest_lock:
             del _ingest_in_flight[scope]
-
-
-def _admit_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind=None):
-    if not _ingest_slots.acquire(blocking=False):
-        return _json_error("Ingest is busy. Try again shortly.", 429, **{"Retry-After": "1"})
-    try:
-        return _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind)
-    finally:
-        _ingest_slots.release()
-
-
-def _validate_ingest(dataset, key_id, data, filename, scope, payload_hash, is_xlsx, json_kind=None):
-    response = None
-
-    def on_save(conn, run_id, result):
-        nonlocal response
-        # Previous-run aggregates are already committed, so reading them
-        # on a second connection inside the save transaction is safe and
-        # the diff rides along in the stored idempotency replay.
-        previous = store.previous_run_summary(_db(), dataset["id"], run_id)
-        response = _ingest_response(dataset["id"], run_id, result, previous)
-        if scope is not None:
-            store.save_ingest_replay(conn, scope, run_id, response, payload_hash)
-
-    try:
-        if is_xlsx:
-            monitor.execute_run(
-                _db(), dataset, None, filename, source="api",
-                on_save=on_save, xlsx_bytes=data,
-            )
-        elif json_kind is not None:
-            monitor.execute_run(
-                _db(), dataset, None, filename, source="api",
-                on_save=on_save, json_bytes=data,
-            )
-        else:
-            text, encoding = engine.decode_text_bytes(data)
-            monitor.execute_run(
-                _db(), dataset, text, filename, source="api",
-                on_save=on_save, source_encoding=encoding,
-            )
-    except UnicodeDecodeError:
-        return _json_error("CSV must be UTF-8 text.", 400)
-    except engine.ValidationBusy as exc:
-        return _json_error(str(exc), 429, **{"Retry-After": "1"})
-    except (ValueError, csv.Error) as exc:
-        kind = (
-            "XLSX file" if is_xlsx
-            else "JSON file" if json_kind is not None
-            else "CSV"
-        )
-        return _json_error(f"Could not validate the {kind}: {exc}", 400)
-    store.touch_api_key(_db(), key_id)
-    return jsonify(response), 201
-
-
-def _ingest_response(dataset_id, run_id, result, previous=None):
-    violations = result["violations"]
-    report_path = url_for("run_detail", run_id=run_id)
-    return {
-        "run_id": run_id,
-        "dataset_id": dataset_id,
-        "score": result["score"],
-        "passed": result["summary"]["errors"] == 0,
-        "errors": result["summary"]["errors"],
-        "warnings": result["summary"]["warnings"],
-        "acknowledged_warnings": result.get("acknowledged_warnings", 0),
-        "acknowledgement_excess_warnings": result.get(
-            "acknowledgement_excess_warnings", 0
-        ),
-        "acknowledgement_aggregate_excess_warnings": result.get(
-            "acknowledgement_aggregate_excess_warnings", 0
-        ),
-        "acknowledgement_deviation_excess_warnings": result.get(
-            "acknowledgement_deviation_excess_warnings", 0
-        ),
-        "acknowledgement_aggregate_cap": result.get(
-            "acknowledgement_aggregate_cap"
-        ),
-        "acknowledgement_aggregate_deviation_excess_warnings": (
-            result.get(
-                "acknowledgement_aggregate_deviation_excess_warnings",
-                0,
-            )
-        ),
-        "acknowledgement_aggregate_deviation_cap": result.get(
-            "acknowledgement_aggregate_deviation_cap"
-        ),
-        "acknowledgement_provisional_excess_warnings": result.get(
-            "acknowledgement_provisional_excess_warnings", 0
-        ),
-        "acknowledgement_excess_reasons": result.get(
-            "acknowledgement_excess_reasons", {}
-        ),
-        "acknowledgement_guard_reasons": result.get(
-            "acknowledgement_guard_reasons", {}
-        ),
-        "total_rows": result["total_rows"],
-        "checks_run": result["checks_run"],
-        "violations_summary": result["violations_summary"],
-        "violations_total": result["violations_total"],
-        "violations_stored": len(violations),
-        "violations": violations[:API_VIOLATION_LIMIT],
-        # True if the response omits any violations, even when storage has all.
-        "violations_truncated": result["violations_total"] > API_VIOLATION_LIMIT,
-        "violations_storage_truncated": result["violations_truncated"],
-        # Change versus the previous completed run of this dataset, from
-        # exact aggregates; null on the first run.
-        "diff": engine.run_diff(result, previous),
-        # Duplicate delivery: normalized content identical to the
-        # previous delivery. A warning, not an error; score unchanged.
-        # Idempotent replays return the stored response and never set
-        # this on a fresh run.
-        "duplicate": bool(result.get("duplicate_of_run_id")),
-        "duplicate_of_run_id": result.get("duplicate_of_run_id"),
-        # Contract columns that arrived under a header alias:
-        # {contract column: header name in the file}.
-        "column_sources": result.get("column_sources", {}),
-        # How the delivery arrived: delimiter/format and any
-        # decimal-comma normalization applied.
-        "source_info": result.get("source_info"),
-        "report_url": monitor.public_origin() + report_path,
-    }
 
 
 def register(bp, api_bp):
