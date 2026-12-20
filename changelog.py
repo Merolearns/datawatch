@@ -17,10 +17,9 @@ ENTRIES = [
             "with behavior unchanged.",
             "Internal maintenance: the Xero "
             "manual journal and QuickBooks "
-            "Online customers and vendors "
-            "template definitions moved into "
-            "their own focused module, with "
-            "behavior unchanged.",
+            "Online template definitions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: limit coercion "
             "and single column value checks (type, "
             "range, and pattern) "
