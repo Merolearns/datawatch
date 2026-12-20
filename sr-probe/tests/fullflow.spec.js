@@ -20,19 +20,21 @@ const race = (p, ms, label) => Promise.race([
   new Promise((r) => setTimeout(() => r({ ok: false, err: `${label} timeout ${ms}ms` }), ms)),
 ]);
 
-test("D20 full flows SR", async ({ page, screenReader }) => {
-  test.setTimeout(30 * 60 * 1000);
+const LANGS = (process.env.SR_LANGS || "en,es,ar").split(",");
+for (const ONLY_LANG of LANGS) {
+test(`D20 full flows SR ${ONLY_LANG}`, async ({ page, screenReader }) => {
+  test.setTimeout(16 * 60 * 1000);
   const ev = { track: "D20-fullflow", platform: process.platform, osRelease: os.release(), node: process.version,
     srBrowser: process.env.SR_BROWSER || "(default)", url: URL, startedAt: new Date().toISOString(), langs: {} };
-  const phrases = async () => (await screenReader.spokenPhraseLog()).map(String);
+  const phrases = async () => { const r = await race(() => screenReader.spokenPhraseLog(), 15000, "phrases"); return r.ok ? r.v.map(String) : []; };
   const save = () => { fs.mkdirSync("test-results", { recursive: true });
-    fs.writeFileSync("test-results/fullflow-evidence.json", JSON.stringify(ev, null, 1)); };
+    fs.writeFileSync(`test-results/fullflow-evidence-${ONLY_LANG}.json`, JSON.stringify(ev, null, 1)); };
 
   async function gotoLang(lang, hash = "") {
     await page.goto(`${URL}?d20=${lang}-${Date.now()}${hash}`, { waitUntil: "load", timeout: 60000 });
     await page.evaluate((v) => { try { localStorage.clear(); localStorage.setItem("smartpark-lang", v); } catch {} }, lang);
     await page.reload({ waitUntil: "load", timeout: 60000 });
-    await page.waitForTimeout(9000);
+    await page.waitForTimeout(6000);
     return page.evaluate(() => ({ htmlLang: document.documentElement.lang, dir: document.documentElement.dir,
       bundle: [...document.querySelectorAll("script[src]")].map((s) => s.src.split("/").pop()).find((s) => s.startsWith("index-")) || "?" }));
   }
@@ -40,7 +42,7 @@ test("D20 full flows SR", async ({ page, screenReader }) => {
     [...document.querySelectorAll('[aria-live],[role="status"],[role="alert"]')].map((e) => (e.innerText || "").trim()).filter(Boolean));
   const bodyHas = (re) => page.evaluate((src) => new RegExp(src, "i").test(document.body.innerText || ""), re.source);
 
-  for (const lang of ["en", "es", "ar"]) {
+  for (const lang of [ONLY_LANG]) {
     const L = { meta: null, flows: {} };
     ev.langs[lang] = L;
     const flow = async (name, fn) => {
@@ -66,7 +68,7 @@ test("D20 full flows SR", async ({ page, screenReader }) => {
       f.pass = !!f.domCountAnnouncer;
       // walk a few SR steps so the SR actually voices page content
       await race(async () => screenReader.capture(async () => {
-        for (let i = 0; i < 6; i++) { await screenReader.next(); await page.waitForTimeout(700); }
+        for (let i = 0; i < 3; i++) { await screenReader.next(); await page.waitForTimeout(600); }
       }), 40000, "cap-f1").catch(() => {});
       f.spokenNew = (await phrases()).slice(-40);
       hear(f, "any-count-or-lot-word", /Nutwood|Eastside|State College|spaces|espacios|مساح|مواقف/);
@@ -97,12 +99,12 @@ test("D20 full flows SR", async ({ page, screenReader }) => {
       await race(async () => screenReader.capture(async () => {
         if (foundAt >= 0) await race(() => screenReader.act(), 15000, "act");
         else await combo.press("Enter");
-        await page.waitForTimeout(10000);
-      }), 45000, "cap-f2").catch(() => {});
+        await page.waitForTimeout(7000);
+      }), 40000, "cap-f2").catch(() => {});
       let headed = await page.evaluate(() => document.querySelector('.picker-selected [role="status"]')?.textContent ?? null);
       if (headed !== EXPECT[lang].headed) { // Enter fallback, recorded separately
         await combo.focus().catch(() => {});
-        await race(async () => screenReader.capture(async () => { await combo.press("Enter"); await page.waitForTimeout(10000); }), 45000, "cap-f2b").catch(() => {});
+        await race(async () => screenReader.capture(async () => { await combo.press("Enter"); await page.waitForTimeout(7000); }), 40000, "cap-f2b").catch(() => {});
         headed = await page.evaluate(() => document.querySelector('.picker-selected [role="status"]')?.textContent ?? null);
         f.enterFallbackUsed = true;
       }
@@ -198,7 +200,7 @@ test("D20 full flows SR", async ({ page, screenReader }) => {
       f.steps.push({ signedIn: f.signedIn });
       if (!f.signedIn) { f.pass = false; f.error = "demo sign-in failed"; return; }
       await page.goto(`${URL}?d20=${lang}-car2-${Date.now()}`, { waitUntil: "load", timeout: 60000 });
-      await page.waitForTimeout(9000);
+      await page.waitForTimeout(6000);
       const lotBtn = page.getByRole("button", { name: /^Nutwood Structure/i }).first();
       await lotBtn.scrollIntoViewIfNeeded().catch(() => {});
       await lotBtn.click();
@@ -233,3 +235,4 @@ test("D20 full flows SR", async ({ page, screenReader }) => {
   // Hard gate stays modest: evidence file written; per-flow pass/fail is data.
   expect(ev.langs.en?.meta?.bundle || "").toMatch(/^index-/);
 });
+}

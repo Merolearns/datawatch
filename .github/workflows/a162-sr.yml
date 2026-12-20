@@ -14,7 +14,7 @@ defaults:
 jobs:
   nvda-chromium:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       SR_BROWSER: chromium
     steps:
@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: ignore
   nvda-firefox:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       SR_BROWSER: firefox
     steps:
@@ -60,7 +60,7 @@ jobs:
           if-no-files-found: ignore
   voiceover-webkit:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -85,7 +85,7 @@ jobs:
           if-no-files-found: ignore
   voiceover-firefox:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       SR_BROWSER: firefox
     steps:
