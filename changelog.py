@@ -15,6 +15,10 @@ ENTRIES = [
             "support thread list page moved into "
             "its own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the WooCommerce "
+            "product template definition moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the checker "
             "result measurement watcher moved "
             "into its own focused module, with "

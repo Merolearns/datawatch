@@ -69,7 +69,14 @@ def test_registry_deep_equality_and_order():
         )
         checks = entry["checks"]
         if checks is not None:
-            assert checks.__module__ == leaf.__name__
+            # Track NH moved the WooCommerce checks into
+            # checker_templates_woo; core re-exports them.
+            expected = (
+                "checker_templates_woo"
+                if key == "woocommerce-products"
+                else leaf.__name__
+            )
+            assert checks.__module__ == expected
             assert checks is getattr(leaf, checks.__name__)
 
 
