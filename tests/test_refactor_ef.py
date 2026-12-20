@@ -35,6 +35,7 @@ APP_MODULES = [
     "admin_ops_note_sections.py",
     "admin_ops_note_backup.py",
     "admin_ops_note_backfill.py",
+    "admin_ops_note_overlap.py",
     "support_routes.py", "support_schema.py",
     "support_user_routes.py",
     "support_helpers.py",
