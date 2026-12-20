@@ -20,6 +20,10 @@ ENTRIES = [
             "startup checks moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the warning "
+            "acknowledgement fair cap reassignment "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the "
             "measurement download beacon and "
             "the admin measurement report page "
