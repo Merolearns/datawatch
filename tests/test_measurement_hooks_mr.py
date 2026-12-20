@@ -55,7 +55,7 @@ def test_route_table_and_views_from_leaf(built_app):
     assert "/admin/measurement" in by_path
     for path in ("/measurement/download", "/admin/measurement"):
         view = built_app.view_functions[by_path[path].endpoint]
-        assert view.__module__ == "measurement_hooks", path
+        assert view.__module__ == "measurement_routes", path
 
 
 def test_factory_round_trip(built_app):
