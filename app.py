@@ -17,6 +17,7 @@ from flask import (
 from flask_wtf.csrf import CSRFProtect
 
 import ack_routes
+import app_secret_config
 import auth_routes
 import builder_routes
 import admin_ops
@@ -83,6 +84,12 @@ LoginRateLimiter = auth_routes.LoginRateLimiter
 _measurement_hooks = measurement_hooks._measurement_hooks
 
 
+# Moved to app_secret_config.py (track NC); re-exported
+# here for existing callers.
+_configure_secret_rotation = (
+    app_secret_config.configure_secret_rotation)
+
+
 def create_app(db_path=None):
     if db_path is None:
         # DATAWATCH_DB lets the deployed container keep its database on
@@ -116,122 +123,12 @@ def create_app(db_path=None):
     # pair after seven days, the longest token/claim life.
     app.config["SECRET_KEY_PREVIOUS"] = os.environ.get(
         "DATAWATCH_SECRET_PREVIOUS", "")
-    # Ops webhook for previous-secret overdue alerts
-    # (track BR); monitor reads the env var directly, this
-    # copy only lets the ops page say whether alerts are
-    # configured. The URL itself is never rendered.
-    app.config["OPS_WEBHOOK_URL"] = os.environ.get(
-        "DATAWATCH_OPS_WEBHOOK_URL", "")
-    # Blank means unset: deploy templates often define
-    # variables empty, and the defaults are the documented
-    # fresh-install labels. Surrounding whitespace (a stray
-    # carriage return from an env file) is trimmed; inner
-    # whitespace still refuses below.
-    app.config["SECRET_KEY_ID"] = os.environ.get(
-        "DATAWATCH_SECRET_KEY_ID", "").strip() \
-        or store.DEFAULT_KEY_ID
-    app.config["SECRET_KEY_PREVIOUS_ID"] = os.environ.get(
-        "DATAWATCH_SECRET_PREVIOUS_KEY_ID", "").strip() \
-        or store.DEFAULT_PREVIOUS_KEY_ID
-    if not app.config["SECRET_KEY_PREVIOUS"] and \
-            not store.valid_key_id_format(
-                app.config["SECRET_KEY_PREVIOUS_ID"]):
-        app.logger.warning(
-            "DATAWATCH_SECRET_PREVIOUS_KEY_ID is not a "
-            "valid key id; it labels nothing until a "
-            "previous secret is configured, and startup "
-            "will refuse then. Fix the label now.")
-    # Fail closed on unusable key ids (track BN): an
-    # invalid or duplicate label would silently break
-    # token verification or rotation, so refuse to start
-    # with a plain operator message instead of warning.
-    app.config["SECRET_KEY_PREVIOUS_SINCE"] = os.environ.get(
-        "DATAWATCH_SECRET_PREVIOUS_SINCE", "").strip()
-    app.config["SECRET_KEY_PREVIOUS_OVERRIDE"] = \
-        os.environ.get(
-            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE",
-            "").strip() == "1"
-    # Optional override expiry (track BP): past this date
-    # the override stops holding the window open, at
-    # startup and in the live verification check.
-    app.config["SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"] = \
-        os.environ.get(
-            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE_UNTIL",
-            "").strip()
-    config_error = store.key_config_error(
-        app.config["SECRET_KEY_ID"],
-        app.config["SECRET_KEY_PREVIOUS"],
-        app.config["SECRET_KEY_PREVIOUS_ID"],
-        current_secret=secret)
-    if config_error:
-        raise RuntimeError(
-            "Refusing to start: " + config_error)
-    # Previous-secret retirement guard (track BO): warn
-    # past the seven-day window, refuse past fourteen
-    # without the explicit override.
-    corrected_since = ""
-    if app.config["SECRET_KEY_PREVIOUS"]:
-        # A recorded correction newer than the env date
-        # is what startup judges (track BV), so fixing
-        # the date on the ops page is enough to restart;
-        # the mismatch warning stays until the env
-        # variable matches.
-        corrected_since = \
-            store.corrected_previous_secret_since(
-                db_path,
-                app.config["SECRET_KEY_PREVIOUS"])
-    guard_error, guard_warning = \
-        store.previous_secret_guard(
-            app.config["SECRET_KEY_PREVIOUS"],
-            app.config["SECRET_KEY_PREVIOUS_SINCE"],
-            override=app.config[
-                "SECRET_KEY_PREVIOUS_OVERRIDE"],
-            override_until=app.config[
-                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"],
-            corrected_since=corrected_since)
-    if guard_error:
-        raise RuntimeError(
-            "Refusing to start: " + guard_error)
-    if guard_warning:
-        app.logger.warning("%s", guard_warning)
-    if not app.config["SECRET_KEY_PREVIOUS"] and (
-            app.config["SECRET_KEY_PREVIOUS_SINCE"]
-            or app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]
-            or app.config[
-                "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL"]):
-        app.logger.warning(
-            "DATAWATCH_SECRET_PREVIOUS_SINCE or "
-            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE is set "
-            "without DATAWATCH_SECRET_PREVIOUS. Remove "
-            "the leftover variables so the next rotation "
-            "does not inherit a stale date or override.")
-    if app.config["SECRET_KEY_PREVIOUS"] and \
-            app.config["SECRET_KEY_PREVIOUS_OVERRIDE"]:
-        app.logger.warning(
-            "DATAWATCH_SECRET_PREVIOUS_OVERRIDE is on: "
-            "the previous secret may stay past fourteen "
-            "days. Remove the previous secret, its key "
-            "id, its date, and the override together as "
-            "soon as the window ends.")
+    _configure_secret_rotation(app, secret, db_path)
+
     app.config["DB_PATH"] = db_path
     # Mail cap and circuit state persist in the app database by
     # default (track CI), no extra environment variable needed.
     mailer.set_db_path(db_path)
-    if app.config["SECRET_KEY_PREVIOUS"]:
-        # Record the first sighting at startup, not first
-        # token use, so a dormant previous secret does not
-        # get a fresh clock when first exercised (track BP
-        # review). Best effort: verification fails closed
-        # without a date if this cannot be recorded.
-        try:
-            store.record_previous_secret_sighting(
-                db_path,
-                app.config["SECRET_KEY_PREVIOUS"],
-                app.config["SECRET_KEY_PREVIOUS_ID"])
-        except sqlite3.Error:
-            app.logger.warning(
-                "previous secret sighting could not be "
-                "recorded at startup")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     # Static assets are referenced through versioned URLs (static_url),
     # so they can cache for a year; a changed file gets a new URL.
