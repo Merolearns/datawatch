@@ -7,11 +7,12 @@ moved name. The hooks only observe: every failure is logged
 and swallowed so measurement never breaks a request.
 The two route views live in measurement_routes.py
 (track NB); register_measurement_routes is re-exported
-here identically.
+here identically. The template-rendered receiver lives in
+measurement_render.py (track NF) and is built here through
+its make_render_receiver factory.
 """
 
 import json
-import os
 import secrets
 import time
 
@@ -20,6 +21,7 @@ from flask import g, request, session
 import checker
 import edge
 import events
+import measurement_render
 import measurement_routes
 import route_helpers
 import store
@@ -150,50 +152,7 @@ def _measurement_hooks(app):
         if token is not None:
             events.context.reset(token)
 
-    def rendered(sender, template, context, **extra):
-        if request.endpoint != "checker.check" or request.method != "POST":
-            return
-        try:
-            if template.name == "check_result.html":
-                template_slug = events.slug(request.form.get("template")) or "inferred"
-                filename = (
-                    request.files.get("file").filename
-                    if request.files.get("file")
-                    else ""
-                )
-                ext = os.path.splitext(filename or "")[1].lower()
-                g.measurement_completed = dict(
-                    events.result_properties(context["result"]),
-                    template_slug=template_slug,
-                    file_type=ext[1:] if ext in (".csv", ".xlsx", ".json", ".ndjson") else "unknown",
-                )
-                if context.get("suggestion_slug"):
-                    g.measurement_suggestion = context["suggestion_slug"]
-            elif context.get("error"):
-                message = context["error"].lower()
-                failure = "other"
-                if "choose a csv" in message:
-                    failure = "missing_file"
-                elif "busy" in message:
-                    failure = "busy"
-                elif (
-                    "too large" in message
-                    or "characters of cell text" in message
-                    or "columns" in message
-                    or "cells; the free checker reads up to" in message
-                ):
-                    failure = "too_large"
-                elif "hour" in message or "wait a while" in message:
-                    failure = "rate_limited"
-                elif "rows" in message and (
-                    "limit" in message or "more than" in message or "up to" in message
-                ):
-                    failure = "row_cap"
-                else:
-                    failure = "parse_error"
-                g.measurement_failure = failure
-        except Exception as exc:  # noqa: BLE001 - deliberate: measurement must never break a request
-            app.logger.warning("measurement failure: %s", type(exc).__name__)
+    rendered = measurement_render.make_render_receiver(app)
 
     app.extensions["measurement_render_receiver"] = rendered
     template_rendered.connect(rendered, app)

@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the checker "
+            "result measurement watcher moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the Square and "
             "Gusto template definitions and the "
             "shared template helpers moved into "
