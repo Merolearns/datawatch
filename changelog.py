@@ -15,6 +15,10 @@ ENTRIES = [
             "counting and run metadata moved "
             "into their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the backup "
+            "status section of the operator note "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: pattern error "
             "types and character sets for the "
             "pattern safety checker moved into "
