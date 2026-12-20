@@ -15,6 +15,7 @@ import checker
 import contract_diff
 import digest
 import engine
+import violation_counts
 import monitor
 import store
 from app import create_app
@@ -548,7 +549,7 @@ def test_score_alert_never_fires_on_warnings_alone(db, client):
 
 
 def test_warning_flood_cannot_crowd_out_errors(monkeypatch):
-    monkeypatch.setattr(engine, "MAX_VIOLATIONS", 5)
+    monkeypatch.setattr(violation_counts, "MAX_VIOLATIONS", 5)
     contract = {
         "name": "t",
         "columns": [

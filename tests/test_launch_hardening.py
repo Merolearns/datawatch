@@ -9,6 +9,7 @@ import pytest
 import auth
 import checker
 import engine
+import violation_counts
 import parser_caps
 import monitor
 import profile
@@ -138,7 +139,7 @@ def test_contract_caps_are_central(db, client):
 
 
 def test_exact_score_with_capped_retained_violations(monkeypatch):
-    monkeypatch.setattr(engine, "MAX_VIOLATIONS", 3)
+    monkeypatch.setattr(violation_counts, "MAX_VIOLATIONS", 3)
     rows = [{"status": "bad"} for _ in range(10)]
     result = engine.validate(rows, {"columns": [{"name": "status", "allowed": ["ok"]}]})
     assert result["summary"]["errors"] == 10
@@ -436,7 +437,7 @@ def test_checker_truncation_is_exact_and_disclosed(app, monkeypatch):
     assert payload["bad"] == list(range(1, 2001))
     assert checker.MAX_ROWS == 2000
 
-    monkeypatch.setattr(engine, "MAX_VIOLATIONS", 3)
+    monkeypatch.setattr(violation_counts, "MAX_VIOLATIONS", 3)
     _contract, merged, _info = checker.run_check(
         "shopify-products",
         "products.csv",
