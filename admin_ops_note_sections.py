@@ -7,7 +7,9 @@ re-exports every helper and extends its line list in the original
 order, so the rendered note is unchanged. admin_ops_note_sections
 is canonical: patch names here, not through admin_ops_note. The
 backup section moved to admin_ops_note_backup (track MO) and is
-re-exported here; patch _backup_lines there.
+re-exported here; patch _backup_lines there. The backfill section
+moved to admin_ops_note_backfill (track MS) and is re-exported
+here; patch _backfill_lines there.
 """
 
 import datetime
@@ -15,11 +17,13 @@ import datetime
 from flask import current_app
 
 import mailer
-import monitor
 import store
 import timeutil
 from admin_ops_note_backup import (  # noqa: F401  (re-exported; patch admin_ops_note_backup)
     _backup_lines,
+)
+from admin_ops_note_backfill import (  # noqa: F401  (re-exported; patch admin_ops_note_backfill)
+    _backfill_lines,
 )
 
 
@@ -73,72 +77,6 @@ def _mail_lines():
               "pauses at "
               f"{mailer.CIRCUIT_FAILURES})"
               if mail_circuit["failures"] else "")))
-    return lines
-
-
-def _backfill_lines(db_path):
-    lines = []
-    # Hourly-cap backfill note (track CP): fallback
-    # admissions written back after a database outage,
-    # count and time only, persisted with the backfill
-    # so this survives a restart.
-    backfill = monitor.last_webhook_backfill(
-        db_path)
-    lines.append(
-        "Webhook hourly-cap backfill: "
-        + (str(backfill[0])
-           + " fallback admission"
-           + ("" if backfill[0] == 1 else "s")
-           + " written back at "
-           + backfill[1][:16].replace("T", " ")
-           + " UTC; the persisted hourly caps "
-           "include them, so a dataset already at "
-           "its cap stays stopped until its hour "
-           "passes. No action needed."
-           + (f" {backfill[2]} older fallback "
-              "admission"
-              + ("" if backfill[2] == 1 else "s")
-              + " had already aged out of the "
-              "hour and were not written back."
-              if len(backfill) > 2 and backfill[2]
-              else "")
-           if backfill else
-           "none recorded. Admissions granted "
-           "while the database is unreachable are "
-           "written back into the persisted hourly "
-           "caps on recovery and noted here."))
-    # Backfill history (track CR): the last ten
-    # recovery events, newest first, count and time
-    # only.
-    for event in monitor.webhook_backfill_history(
-            db_path)[1:]:
-        lines.append(
-            "Earlier backfill: "
-            + str(event[0]) + " fallback admission"
-            + ("" if event[0] == 1 else "s")
-            + " written back at "
-            + event[1][:16].replace("T", " ")
-            + " UTC"
-            + (f"; {event[2]} older admission"
-               + ("" if event[2] == 1 else "s")
-               + " aged out and were not written "
-               "back."
-               if len(event) > 2 and event[2]
-               else "."))
-    # Lifetime total (track CY): pruning the
-    # history to ten events never loses the count.
-    if backfill and len(backfill) > 4:
-        lines.append(
-            "Backfill recorded total: "
-            + str(backfill[3]) + " backfill event"
-            + ("" if backfill[3] == 1 else "s")
-            + ", " + str(backfill[4])
-            + " fallback admission"
-            + ("" if backfill[4] == 1 else "s")
-            + " written back in total since "
-            "tracking began; events pruned before "
-            "then are not counted. The list above "
-            "shows the last ten events.")
     return lines
 
 
