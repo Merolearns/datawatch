@@ -74,6 +74,7 @@ APP_MODULES = [
     "auth_rate_limiter.py",
     "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "contract_io_routes.py", "run_routes.py",
     "account_export.py", "account_export_sections.py",
+    "account_export_user_sections.py",
     "account_delete.py", "export_caps.py",
     "support_admin_notes.py",
     "mcp_server.py", "mcp_tools.py", "mcp_rpc.py",
