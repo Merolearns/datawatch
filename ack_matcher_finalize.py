@@ -9,12 +9,20 @@ object. The finalize body is the closure body verbatim, with
 the closure names read off the state object, so behavior is
 unchanged. ack_matcher re-exports both names identically;
 patch them in this module, the canonical home. Leaf module:
-imports ack_matcher_sections and the standard library only.
+imports ack_matcher_sections, ack_matcher_count_cap, and the
+standard library only.
 """
 
 from decimal import Decimal
 
-from ack_matcher_sections import _slot_queue, _split_cap
+from ack_matcher_sections import _slot_queue, _split_cap  # noqa: F401
+
+# Track NE: the aggregate count-cap reassignment phase lives
+# in ack_matcher_count_cap; re-exported here identically.
+# Patch it in ack_matcher_count_cap.
+from ack_matcher_count_cap import (  # noqa: E402,F401
+    apply_aggregate_cap,
+)
 
 
 class FinalizeState:
@@ -86,64 +94,10 @@ def finalize_matcher(state):
             del matches.excess_by_ack[ack_id]
 
     if aggregate_cap is not None:
-        candidates = {}
-        for ack_id in ack_info:
-            credited = len(credited_keys.get(ack_id, ()))
-            excess = len(
-                aggregate_excess_keys.get(ack_id, ())
-            )
-            if credited or excess:
-                candidates[ack_id] = credited + excess
-        if sum(candidates.values()) > aggregate_cap:
-            reserves = {}
-            for ack_id, total in candidates.items():
-                observed = ack_info[ack_id]["observed_count"]
-                reserves[ack_id] = (
-                    total if observed is None
-                    else min(total, observed)
-                )
-
-            if sum(reserves.values()) <= aggregate_cap:
-                growth = {
-                    ack_id: (
-                        candidates[ack_id]
-                        - reserves[ack_id]
-                    )
-                    for ack_id in candidates
-                }
-                extra = _split_cap(
-                    aggregate_cap
-                    - sum(reserves.values()),
-                    growth,
-                )
-                quotas = {
-                    ack_id: (
-                        reserves[ack_id] + extra[ack_id]
-                    )
-                    for ack_id in candidates
-                }
-            else:
-                quotas = _split_cap(aggregate_cap, reserves)
-            for ack_id, quota in quotas.items():
-                credited = credited_keys.get(ack_id, [])
-                excess_keys = aggregate_excess_keys.get(
-                    ack_id, []
-                )
-                if len(credited) > quota:
-                    move = credited[quota:]
-                    demoted.extend(move)
-                    tally(
-                        ack_id, "aggregate_cap", len(move)
-                    )
-                elif quota > len(credited):
-                    move = excess_keys[
-                        : quota - len(credited)
-                    ]
-                    promoted.extend(move)
-                    promoted_counts[ack_id] = len(move)
-                    tally(
-                        ack_id, "aggregate_cap", -len(move)
-                    )
+        apply_aggregate_cap(
+            state, tally, demoted, promoted,
+            promoted_counts,
+        )
 
     if aggregate_deviation_cap is not None:
         # Credited numeric warnings after the count-cap

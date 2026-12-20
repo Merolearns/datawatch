@@ -5,8 +5,8 @@ force for a run, and the matcher that applies them to a delivery's
 warnings. acks re-exports every name here so existing callers are
 unchanged; patch them in this module, the canonical home. Leaf
 module: imports ack_active, ack_core,
-ack_matcher_finalize, ack_matcher_sections, and the
-standard library only.
+ack_matcher_count_cap, ack_matcher_finalize,
+ack_matcher_sections, and the standard library only.
 """
 
 from decimal import Decimal
@@ -40,6 +40,13 @@ from ack_active import (  # noqa: E402,F401
 from ack_matcher_finalize import (  # noqa: E402,F401
     FinalizeState,
     finalize_matcher,
+)
+
+# Track NE: the finalize count-cap phase lives in
+# ack_matcher_count_cap; re-exported here identically.
+# Patch it in ack_matcher_count_cap.
+from ack_matcher_count_cap import (  # noqa: E402,F401
+    apply_aggregate_cap,
 )
 
 
