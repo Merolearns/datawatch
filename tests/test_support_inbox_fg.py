@@ -115,9 +115,10 @@ def test_admin_views_come_from_inbox_module(tmp_path):
                 "pilot.admin_support_note",
                 "pilot.admin_support_note_corrects"):
             expected = "support_admin_notes"
-        elif endpoint in (
-                "pilot.admin_support",
-                "pilot.admin_support_reply"):
+        elif endpoint == "pilot.admin_support":
+            # Track NI: the thread list view lives in support_admin_list.
+            expected = "support_admin_list"
+        elif endpoint == "pilot.admin_support_reply":
             expected = "support_admin_thread"
         else:
             expected = "support_inbox"

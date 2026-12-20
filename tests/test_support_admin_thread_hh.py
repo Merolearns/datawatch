@@ -51,7 +51,12 @@ def test_thread_routes_preserved_and_views_from_leaf(tmp_path):
     assert len(list(app.url_map.iter_rules())) == 110
     for _, _, endpoint in THREAD_ROUTES:
         view = app.view_functions[endpoint]
-        assert view.__module__ == "support_admin_thread", endpoint
+        # Track NI: the thread list view lives in support_admin_list.
+        expected = (
+            "support_admin_list"
+            if endpoint == "pilot.admin_support"
+            else "support_admin_thread")
+        assert view.__module__ == expected, endpoint
 
 
 def test_signed_out_refusal(tmp_path):
