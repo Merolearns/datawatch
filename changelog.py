@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: limit coercion "
+            "and single column value checks (type, "
+            "range, and pattern) "
+            "moved into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the webhook "
             "backfill section of the operator note "
             "moved into its own focused module, "
