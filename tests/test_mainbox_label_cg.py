@@ -7,6 +7,7 @@ fall back to "other" and are counted in aggregate, and a
 cross-tab clear can be undone from its status line.
 """
 
+import datetime
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 
 import events
 import pilot
+import support_routes
 from app import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,6 +82,18 @@ def fallback_total(db):
     return row[0] if row else 0
 
 
+def legacy_stamp(days_ago=1):
+    # A legacy version is legacy because its source was
+    # never recorded, not because of its age. The stamp is
+    # relative to now so the row stays inside the draft
+    # expiry window (DRAFT_MAX_AGE_DAYS) no matter when
+    # the suite runs; a fixed calendar date rots into the
+    # expiry purge and the row vanishes before the label
+    # assertions run.
+    return (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(days=days_ago)).isoformat()
+
+
 def test_main_box_labeled_legacy_honest(app_client):
     app, client, db, mid = setup_admin(app_client)
     # A legacy version with no recorded source, seeded
@@ -92,8 +106,8 @@ def test_main_box_labeled_legacy_honest(app_client):
             "INSERT INTO support_drafts"
             " (operator_user_id, message_id, kind, body,"
             " created_at) VALUES (?, ?, 'reply',"
-            " 'legacy version',"
-            " '2026-12-13T00:00:00+00:00')", (uid, mid))
+            " 'legacy version', ?)",
+            (uid, mid, legacy_stamp()))
         conn.commit()
     page = park(client, mid, "main box version")
     page = park(client, mid, "note main version", kind="note")
@@ -116,6 +130,42 @@ def test_main_box_labeled_legacy_honest(app_client):
             " WHERE body='legacy version'"
             " AND discarded_at IS NULL ORDER BY id")]
     assert rows == [None, "main"]
+
+
+def test_main_box_legacy_age_boundary_pinned(app_client):
+    # Pin for the wall-clock rot that broke the legacy
+    # label test: live drafts expire once they pass
+    # DRAFT_MAX_AGE_DAYS, and loading the admin page is
+    # what drops them. A legacy row just inside the
+    # window survives parking and keeps its honest label;
+    # one past the window is expired by the same page
+    # load. Both stamps are relative, so this boundary is
+    # exercised deliberately instead of by calendar drift.
+    app, client, db, mid = setup_admin(app_client)
+    max_age = support_routes.DRAFT_MAX_AGE_DAYS
+    with sqlite3.connect(db) as conn:
+        uid = conn.execute(
+            "SELECT id FROM users WHERE username='tester'"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO support_drafts"
+            " (operator_user_id, message_id, kind, body,"
+            " created_at) VALUES (?, ?, 'reply',"
+            " 'legacy inside window', ?)",
+            (uid, mid, legacy_stamp(days_ago=max_age - 1)))
+        conn.execute(
+            "INSERT INTO support_drafts"
+            " (operator_user_id, message_id, kind, body,"
+            " created_at) VALUES (?, ?, 'reply',"
+            " 'legacy past window', ?)",
+            (uid, mid, legacy_stamp(days_ago=max_age + 1)))
+        conn.commit()
+    page = park(client, mid, "fresh park")
+    stored = sources(db)
+    assert stored["legacy inside window"] is None
+    assert "legacy past window" not in stored
+    assert "Source not recorded: parked before source" \
+        " labels existed." in page
 
 
 def test_main_source_field_and_fallback_counter(app_client):
