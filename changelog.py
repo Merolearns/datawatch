@@ -15,6 +15,11 @@ ENTRIES = [
             "startup checks moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the "
+            "measurement download beacon and "
+            "the admin measurement report page "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the Shopify, "
             "HubSpot, QuickBooks Online journal, "
             "and WooCommerce template definitions "

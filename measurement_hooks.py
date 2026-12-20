@@ -5,6 +5,9 @@ _measurement_hooks identically, so create_app wiring is
 unchanged. measurement_hooks is canonical for patching the
 moved name. The hooks only observe: every failure is logged
 and swallowed so measurement never breaks a request.
+The two route views live in measurement_routes.py
+(track NB); register_measurement_routes is re-exported
+here identically.
 """
 
 import json
@@ -12,19 +15,22 @@ import os
 import secrets
 import time
 
-from flask import Response, abort, g, request, session
+from flask import g, request, session
 
 import checker
 import edge
 import events
+import measurement_routes
 import route_helpers
 import store
+
+register_measurement_routes = (
+    measurement_routes.register_measurement_routes)
 
 
 def _measurement_hooks(app):
     """Observe rendered checker results without changing the checker or its parsers."""
     from flask import template_rendered
-    from markupsafe import escape
     from urllib.parse import urlsplit
 
     safe_emit = route_helpers.measurement_emit
@@ -304,63 +310,6 @@ def _measurement_hooks(app):
             app.logger.warning("measurement failure: %s", type(exc).__name__)
         return response
 
-    @app.route("/measurement/download", methods=["POST"])
-    def measurement_download():
-        if request.headers.get("Origin"):
-            origin = urlsplit(request.headers["Origin"])
-            # Caddy terminates HTTPS, so Flask may see an HTTP upstream request.
-            if (
-                origin.netloc.lower() != request.host.lower()
-                or origin.scheme not in (request.scheme, "https")
-                or origin.path not in ("", "/")
-                or origin.query
-                or origin.fragment
-            ):
-                abort(400)
-        payload = request.get_json(silent=True) or {}
-        if not isinstance(payload, dict):
-            abort(400)
-        recent = session.get("measurement_run_at", 0)
-        if (
-            not isinstance(recent, (int, float))
-            or not 0 <= time.time() - recent <= 1800
-        ):
-            abort(400)
-        if payload.get("kind") not in ("clean", "bad", "violations") or payload.get(
-            "template_slug"
-        ) != session.get("measurement_last_slug"):
-            abort(400)
-        times = [
-            t
-            for t in session.get("measurement_download_times", [])
-            if time.time() - t < 3600
-        ]
-        if len(times) >= 60:
-            abort(429)
-        session["measurement_download_times"] = times + [time.time()]
-        safe_emit(
-            "checker_download",
-            dict(kind=payload["kind"], template_slug=payload["template_slug"]),
-        )
-        return "", 204
-
-    @app.route("/admin/measurement")
-    def measurement_report():
-        user = store.get_user_by_id(app.config["DB_PATH"], session.get("user_id"))
-        if not user or not user["is_admin"]:
-            abort(404)
-        try:
-            with events.connect(app.config["DB_PATH"]) as conn:
-                content = events.report(conn, request.args.get("week"))
-        except ValueError:
-            abort(400)
-        response = Response(
-            "<!doctype html><title>Measurement</title><pre>"
-            + str(escape(content))
-            + "</pre>",
-            mimetype="text/html",
-        )
-        response.headers["Cache-Control"] = "no-store"
-        return response
+    measurement_routes.register_measurement_routes(app, safe_emit)
 
     return safe_emit
