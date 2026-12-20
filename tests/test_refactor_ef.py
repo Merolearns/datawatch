@@ -90,7 +90,7 @@ APP_MODULES = [
     "user_timezone.py", "webhook_log.py",
     "keys_share.py",
     "ack_matcher.py", "ack_active.py",
-    "ack_matcher_sections.py",
+    "ack_matcher_sections.py", "ack_matcher_finalize.py",
     "ack_lifecycle.py", "ack_review.py", "ack_queues.py",
     "ack_archive.py",
     "ack_provisional.py", "ack_provisional_expiry.py",

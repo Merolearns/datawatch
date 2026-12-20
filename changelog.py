@@ -16,6 +16,10 @@ ENTRIES = [
             "of the account export moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the warning "
+            "acknowledgement finalize pass moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: violation "
             "counting and run metadata moved "
             "into their own focused module, with "
