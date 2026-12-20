@@ -104,8 +104,41 @@ def test_pickle_by_leaf_path_and_old_path():
     assert pickle.loads(pickle.dumps(backoffice._gusto_checks)) is (
         leaf._gusto_checks
     )
-    old = b"cchecker_templates_backoffice\n_square_checks\n."
-    assert pickle.loads(old) is leaf._square_checks
+    for name in MOVED:
+        old = f"cchecker_templates_backoffice\n{name}\n.".encode()
+        assert pickle.loads(old) is getattr(leaf, name), name
+
+
+def test_patch_on_leaf_reaches_moved_checks(monkeypatch):
+    rows = [{"Item Name": "Widget", "Price": "5"}]
+    out, _ = leaf._square_checks(rows)
+    assert out == []
+    monkeypatch.setattr(leaf, "_num", lambda value: None)
+    out, _ = leaf._square_checks(rows)
+    assert [v["rule"] for v in out] == ["square_price"]
+
+
+def test_import_order_permutations_keep_identity():
+    snippets = [
+        "import checker_templates_backoffice",
+        "import checker_templates_accounting",
+        "import checker_templates",
+        "import checker",
+    ]
+    for first in snippets:
+        code = (
+            f"import sys; {first}; "
+            "import checker_templates_items as items; "
+            "import checker_templates_backoffice as bo; "
+            "assert bo._square_checks is items._square_checks; "
+            "assert bo._col is items._col; "
+            "print('ok')"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True,
+            check=True,
+        )
+        assert out.stdout.strip() == "ok", first
 
 
 @pytest.fixture
