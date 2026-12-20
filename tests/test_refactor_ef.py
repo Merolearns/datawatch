@@ -25,6 +25,7 @@ APP_MODULES = [
     "checker_templates_backoffice.py",
     "checker_templates_accounting.py",
     "checker_templates_crm.py",
+    "checker_templates_core.py",
     "checker_gate.py", "measurement_hooks.py",
     "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "trust_email_routes.py", "admin_ops.py",
     "ingest_account.py",
