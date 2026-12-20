@@ -20,7 +20,7 @@ import store
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_MODULES = [
-    "app.py", "auth.py", "checker.py", "checker_contracts.py", "checker_parsing.py", "checker_inference.py", "checker_sanitize.py", "checker_routes.py", "checker_save_routes.py", "public_pages.py", "checker_templates.py", "examples_operations.py", "digest.py", "edge.py", "edge_peer.py",
+    "app.py", "auth.py", "checker.py", "checker_contracts.py", "checker_parsing.py", "checker_inference.py", "checker_sanitize.py", "checker_routes.py", "checker_save_routes.py", "public_pages.py", "checker_templates.py", "checker_templates_backoffice.py", "examples_operations.py", "digest.py", "edge.py", "edge_peer.py",
     "engine.py", "violation_counts.py", "events.py", "events_schema.py", "mailer.py", "mail_probe_key.py", "mail_config.py", "mail_circuit.py", "mail_circuit_outcome.py", "mail_circuit_probe.py", "mail_caps.py", "mail_usage.py", "mail_guard_state.py", "monitor.py", "rename_transition_alerts.py", "pilot.py", "pilot_dashboard_routes.py", "pilot_terms_routes.py",
     "checker_gate.py", "measurement_hooks.py",
     "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "trust_email_routes.py", "admin_ops.py",
