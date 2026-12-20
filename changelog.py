@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the Salesforce "
+            "contacts and leads and Mailchimp "
+            "audience template definitions moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the signing "
             "overlap section of the operator note "
             "moved into its own focused module, "
