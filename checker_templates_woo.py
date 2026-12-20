@@ -3,7 +3,21 @@
 The WooCommerce product template definition: its extra row checks
 and registry entry. checker_templates_core re-exports every name
 here so existing callers are unchanged. checker_templates_woo is
-canonical for patching these names.
+canonical for patching these names: the moved checks resolve
+their helpers in this module's namespace, so rebinding a moved
+name or a helper on checker_templates_core does not affect them,
+and that old-path patching is unsupported. A repo-wide audit at
+track NH found no patch, setattr, or mock target on the old core
+paths for the moved names or their helpers, in tests or in
+application code.
+
+Pickles: no application module uses pickle at all, so these
+functions are only ever pickled inside tests, in process. No
+function pickle persists in a cache, queue, database, or session
+across a deploy, so a rollback to code without this module has
+no stored leaf-path pickles to fail on. Old pickles recorded
+under the checker_templates_core path still resolve through the
+core re-export.
 """
 
 from checker_templates_backoffice import (  # noqa: F401
