@@ -11,6 +11,9 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the first-party "
+            "measurement hooks moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the audit log, "
             "support, and beta acceptance sections "
             "of the account export moved into their "
