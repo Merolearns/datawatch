@@ -15,6 +15,9 @@ ENTRIES = [
             "backfill section of the operator note "
             "moved into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the first-party "
+            "measurement hooks moved into their own "
+            "focused module, with behavior unchanged.",
             "Internal maintenance: the audit log, "
             "support, and beta acceptance sections "
             "of the account export moved into their "
