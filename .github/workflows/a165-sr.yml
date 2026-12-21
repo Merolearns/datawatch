@@ -1,0 +1,112 @@
+name: D21 row52 fresh Guidepup pass (Dec 21)
+on:
+  workflow_dispatch:
+  push:
+    branches: [a165-sr-dec21]
+permissions:
+  contents: read
+concurrency:
+  group: a188-sr
+  cancel-in-progress: false
+defaults:
+  run:
+    working-directory: sr-probe
+jobs:
+  nvda-chromium:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      SR_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install chromium
+      - name: Record tool versions (evidence)
+        run: node -e "for (const p of ['@guidepup/guidepup','@guidepup/playwright','@guidepup/setup','@playwright/test']) console.log(p, require('./node_modules/'+p+'/package.json').version)"
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - run: npx playwright test tests/dec21.spec.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvda-chromium-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
+  nvda-firefox:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      SR_BROWSER: firefox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install firefox
+      - name: Record tool versions (evidence)
+        run: node -e "for (const p of ['@guidepup/guidepup','@guidepup/playwright','@guidepup/setup','@playwright/test']) console.log(p, require('./node_modules/'+p+'/package.json').version)"
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - run: npx playwright test tests/dec21.spec.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvda-firefox-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
+  voiceover-webkit:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install webkit
+      - name: Record tool versions (evidence)
+        run: node -e "for (const p of ['@guidepup/guidepup','@guidepup/playwright','@guidepup/setup','@playwright/test']) console.log(p, require('./node_modules/'+p+'/package.json').version)"
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - name: Enable VoiceOver caption panel (SR output-log route, CI runner only)
+        run: |
+          defaults write com.apple.VoiceOver4/default SCREnableCaptionPanel -bool true || true
+          defaults read com.apple.VoiceOver4/default | grep -i caption || true
+      - run: npx playwright test tests/dec21.spec.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voiceover-webkit-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
+  voiceover-firefox:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      SR_BROWSER: firefox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install firefox
+      - name: Record tool versions (evidence)
+        run: node -e "for (const p of ['@guidepup/guidepup','@guidepup/playwright','@guidepup/setup','@playwright/test']) console.log(p, require('./node_modules/'+p+'/package.json').version)"
+      - run: npx @guidepup/setup setup --ci
+      - run: npx @guidepup/setup install
+      - name: Enable VoiceOver caption panel (SR output-log route, CI runner only)
+        run: |
+          defaults write com.apple.VoiceOver4/default SCREnableCaptionPanel -bool true || true
+          defaults read com.apple.VoiceOver4/default | grep -i caption || true
+      - run: npx playwright test tests/dec21.spec.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voiceover-firefox-evidence
+          path: sr-probe/test-results/
+          if-no-files-found: ignore
