@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the error "
+            "pages (the shared error renderer "
+            "and the bad request, not found, "
+            "too large, and server error "
+            "handlers) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement growth guard steps "
             "(warning ceilings and the shared "

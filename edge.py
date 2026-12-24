@@ -32,11 +32,15 @@ the default and 0 disables it for a local load test. Static assets,
 the favicon, and /healthz are exempt so page loads and healthchecks
 never trip it. The limiter itself lives in edge_rate_limit.py;
 register_edge wires its hook in first, before the HTTPS redirect.
+The error renderer and the framework error handlers live in
+edge_errors.py; register_edge wires them in last.
 """
 
 import secrets
 
-from flask import g, redirect, render_template, request, session
+from flask import g, redirect, request
+
+from edge_errors import register_error_handlers, render_error  # noqa: F401
 
 from edge_peer import (  # noqa: F401
     _DEFAULT_PUBLIC_HOSTS,
@@ -64,17 +68,6 @@ def csp_nonce():
         nonce = secrets.token_urlsafe(16)
         g.csp_nonce = nonce
     return nonce
-
-
-def render_error(status, title, message, link=None,
-                 focus_heading=False):
-    return (
-        render_template(
-            "error.html", status=status, title=title,
-            message=message, link=link,
-            focus_heading=focus_heading),
-        status,
-    )
 
 
 def register_edge(app):
@@ -167,81 +160,4 @@ def register_edge(app):
         response.cache_control.max_age = 86400
         return response
 
-    @app.errorhandler(400)
-    def _bad_request(error):
-        # A stale form (track BC): the CSRF token no longer
-        # matches the session, usually because the session
-        # expired or the form sat open past the token lifetime.
-        # The bare framework page gave a keyboard user no skip
-        # link, no focus landing, and no recovery path, and
-        # said nothing about the builder draft kept in the
-        # browser. Name the problem and the way back.
-        description = getattr(error, "description", "") or ""
-        if "CSRF" in description:
-            return render_error(
-                400,
-                "That form has expired",
-                "This submit did not go through, so nothing "
-                "changed on your account. The form no longer "
-                "matches your signed-in session. Reload the "
-                "form page and submit again. If you were "
-                "editing a contract, what you typed is kept "
-                "as a builder draft in this browser and will "
-                "be offered back when you return to the "
-                "builder.",
-                link=("/", "Return to your datasets"),
-                focus_heading=True,
-            )
-        return render_error(
-            400,
-            "That request was not valid",
-            "The server could not accept that request. Go "
-            "back, check what you entered, and try again, or "
-            "start from the home page.",
-            focus_heading=True,
-        )
-
-    @app.errorhandler(404)
-    def _not_found(error):
-        # Track EB: a signed-in probe of an object route that is
-        # not theirs (or does not exist) is audited by endpoint
-        # name only, never path, id, or payload, so the record
-        # cannot confirm what exists. Plain unknown URLs and
-        # anonymous hits are not audited.
-        try:
-            actor = session.get("user_id")
-            rule = request.url_rule
-            if actor and rule is not None and request.view_args:
-                if {"dataset_id", "run_id", "message_id",
-                        "link_id", "alert_id"} & set(request.view_args):
-                    import store as _store
-                    _store.audit_security_event(
-                        app.config["DB_PATH"], actor,
-                        "refused_object_access", rule.endpoint)
-        except Exception:  # noqa: BLE001 - deliberate: audit logging must never change the 404
-            pass
-        return render_error(
-            404,
-            "Page not found",
-            "That page does not exist, or the link has expired. "
-            "Check the address, or start from the home page.",
-        )
-
-    @app.errorhandler(413)
-    def _too_large(error):
-        return render_error(
-            413,
-            "That file is too large",
-            "Uploads are limited to 5 MB. Split the file or remove "
-            "columns you do not need checked, then try again.",
-        )
-
-    @app.errorhandler(500)
-    def _server_error(error):
-        app.logger.exception("event=unhandled_error")
-        return render_error(
-            500,
-            "Something went wrong",
-            "The server hit an unexpected error. Your saved contracts "
-            "and runs are not affected. Try again in a moment.",
-        )
+    register_error_handlers(app)
