@@ -65,12 +65,16 @@ def test_views_live_in_builder_routes(tmp_path):
         # is the original. The detail group moved to
         # dataset_detail_routes in track GB, infer to
         # builder_infer_routes in track IF, and new to
-        # builder_new_routes in track KK.
+        # builder_new_routes in track KK, and the
+        # run-execution views to dataset_run_routes
+        # in track OH.
         expected = (
             "builder_infer_routes"
             if endpoint == "dataset_infer"
             else "builder_new_routes"
             if endpoint == "dataset_new"
+            else "dataset_run_routes"
+            if endpoint in ("dataset_run", "dataset_run_now")
             else "dataset_detail_routes")
         assert view.__wrapped__.__module__ == expected
 

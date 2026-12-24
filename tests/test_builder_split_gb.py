@@ -73,7 +73,9 @@ def test_detail_routes_exact_and_total_110(tmp_path):
     for _, _, endpoint in DETAIL_ROUTES:
         view = app.view_functions[endpoint]
         assert view.__wrapped__.__module__ == (
-            "dataset_detail_routes")
+            "dataset_run_routes"
+            if endpoint in ("dataset_run", "dataset_run_now")
+            else "dataset_detail_routes")
 
 
 def test_detail_view_round_trip(tmp_path):

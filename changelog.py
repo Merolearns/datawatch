@@ -15,6 +15,10 @@ ENTRIES = [
             "safety checker's escape handling "
             "moved into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the dataset "
+            "run and re-check views moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement deviation bound "
             "computation moved into its own "
