@@ -4,14 +4,22 @@ Track MN engine split: ViolationCounts, violation_metadata, and the
 MAX_VIOLATIONS retention cap live here; engine re-exports them so
 every existing caller is unchanged. Patch the moved names here, not
 on engine: rebinding them on engine does not affect the counting
-internals in this module.
+internals in this module. This module stays the canonical patch
+point for counting behavior.
+
+Track OZ split: the violation_metadata rebuild body moved to the
+violation_metadata leaf module. The public name below is a thin
+wrapper that passes this module's current ViolationCounts to the
+leaf at call time, so patching ViolationCounts or MAX_VIOLATIONS
+here governs the rebuild exactly as before, and the wrapper keeps
+this module as its __module__ and pickle home.
 """
 
 from collections import Counter
 
+import violation_metadata as _violation_metadata_leaf
 from contract_validation import shorten
 from cross_rules import SEVERITIES
-from guard_metadata import guard_reason_totals
 
 MAX_VIOLATIONS = 5_000
 
@@ -217,71 +225,14 @@ class ViolationCounts:
 
 
 def violation_metadata(result):
-    """Read exact metadata, with a fallback for pre-migration runs."""
-    counts = ViolationCounts()
-    for violation in result.get("violations", []):
-        counts.append(dict(violation))
-    metadata = counts.result()
-    metadata.pop("violations")
-    metadata["cross_skipped"] = result.get("cross_skipped", 0)
-    metadata["cross_filtered"] = result.get("cross_filtered", 0)
-    metadata["acknowledgement_excess_warnings"] = result.get(
-        "acknowledgement_excess_warnings", 0
+    """Read exact metadata, with a fallback for pre-migration runs.
+
+    Thin wrapper over the violation_metadata leaf module (track
+    OZ): it passes this module's current ViolationCounts at call
+    time, so patching ViolationCounts or MAX_VIOLATIONS here still
+    governs the rebuild, and it calls the leaf through its module
+    object, so patching the leaf function intercepts this wrapper.
+    """
+    return _violation_metadata_leaf.violation_metadata(
+        result, ViolationCounts
     )
-    metadata["acknowledgement_excess_detail"] = result.get(
-        "acknowledgement_excess_detail", []
-    )
-    precedence, guards = guard_reason_totals(
-        metadata["acknowledgement_excess_detail"]
-    )
-    metadata["acknowledgement_excess_reasons"] = result.get(
-        "acknowledgement_excess_reasons", precedence
-    )
-    metadata["acknowledgement_guard_reasons"] = result.get(
-        "acknowledgement_guard_reasons", guards
-    )
-    metadata["acknowledgement_refill_credited"] = result.get(
-        "acknowledgement_refill_credited", 0
-    )
-    metadata["acknowledgement_aggregate_excess_warnings"] = (
-        result.get("acknowledgement_aggregate_excess_warnings", 0)
-    )
-    metadata["acknowledgement_deviation_excess_warnings"] = (
-        result.get("acknowledgement_deviation_excess_warnings", 0)
-    )
-    metadata["acknowledgement_aggregate_cap"] = result.get(
-        "acknowledgement_aggregate_cap"
-    )
-    metadata[
-        "acknowledgement_aggregate_deviation_excess_warnings"
-    ] = result.get(
-        "acknowledgement_aggregate_deviation_excess_warnings", 0
-    )
-    metadata["acknowledgement_aggregate_deviation_cap"] = (
-        result.get("acknowledgement_aggregate_deviation_cap")
-    )
-    metadata["acknowledgement_provisional_excess_warnings"] = (
-        result.get(
-            "acknowledgement_provisional_excess_warnings", 0
-        )
-    )
-    if "violations_total" in result:
-        metadata["violations_total"] = result["violations_total"]
-        metadata["violations_truncated"] = result.get(
-            "violations_truncated",
-            result["violations_total"] > len(result.get("violations", [])),
-        )
-        metadata["violations_summary"] = result.get(
-            "violations_summary", metadata["violations_summary"]
-        )
-        metadata["bad_rows"] = result.get("bad_rows", metadata["bad_rows"])
-        metadata["warning_rows"] = result.get(
-            "warning_rows", metadata["warning_rows"]
-        )
-        metadata["acknowledged_warning_rows"] = result.get(
-            "acknowledged_warning_rows",
-            metadata["acknowledged_warning_rows"],
-        )
-    else:
-        metadata["violations_truncated"] = False
-    return metadata
