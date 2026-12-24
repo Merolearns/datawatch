@@ -125,6 +125,7 @@ APP_MODULES = [
     "dataset_digest.py",
     "dataset_render.py",
     "contracts.py", "contract_clone.py", "contract_allowed.py", "ack_allocation.py", "ack_refill.py",
+    "ack_matched_counts.py",
     "webhook_email_tags.py", "dataset_tags.py", "email_tokens.py",
     "user_timezone.py", "webhook_log.py",
     "keys_share.py",
