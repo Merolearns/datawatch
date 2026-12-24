@@ -15,6 +15,10 @@ ENTRIES = [
             "status reporting and old job cleanup "
             "steps moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the support "
+            "draft discard and undo steps moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the measurement "
             "table setup moved into its own "
             "focused module, with behavior "
