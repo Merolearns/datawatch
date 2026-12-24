@@ -111,6 +111,7 @@ APP_MODULES = [
     "account_export_envelope.py",
     "account_export_dataset.py",
     "account_export_dataset_acks.py",
+    "account_export_dataset_runs.py",
     "account_export_truncation.py",
     "account_export_user_sections.py",
     "account_delete.py", "export_caps.py",

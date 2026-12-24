@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the runs "
+            "list of the account export (one "
+            "dataset's past checks, with their "
+            "totals) moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the per-kind "
             "rule building steps of the contract "
             "builder form parser moved into their "

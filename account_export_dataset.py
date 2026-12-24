@@ -8,7 +8,9 @@ account_export_sections. Caps are read through export_caps,
 which stays canonical for patching. The acknowledgement lists
 (acknowledgements, snapshot history, refill slots) live in
 account_export_dataset_acks and are re-exported here; patch
-them there.
+them there. The runs list lives in
+account_export_dataset_runs and is re-exported here; patch
+it there.
 """
 
 import json
@@ -18,6 +20,9 @@ from account_export_dataset_acks import (  # noqa: F401  (re-exported)
     _export_acknowledgement_history,
     _export_acknowledgement_refill_slots,
     _export_acknowledgements,
+)
+from account_export_dataset_runs import (  # noqa: F401  (re-exported)
+    _export_runs,
 )
 
 
@@ -71,50 +76,8 @@ def _export_dataset(conn, d, ranged, page_of, offset_of,
         " FROM dataset_settings WHERE dataset_id = ?",
         (dataset_id,),
     ).fetchone()
-    r_clause, r_params = ranged("created_at")
-    runs_total = conn.execute(
-        "SELECT COUNT(*) FROM runs WHERE dataset_id = ?"
-        + r_clause,
-        (dataset_id, *r_params),
-    ).fetchone()[0]
-    runs = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT r.id, r.filename, r.score, r.errors, r.warnings,"
-            " r.acknowledged_warnings,"
-            " r.total_rows, r.checks_run, r.source, r.created_at,"
-            " r.duplicate_of_run_id,"
-            " r.violation_metadata_json,"
-            " (SELECT COUNT(*) FROM violations"
-            "  WHERE run_id = r.id)"
-            "  AS violations_included,"
-            " v.version_no AS contract_version_no"
-            " FROM runs r"
-            " LEFT JOIN contract_versions v ON v.id = r.contract_version_id"
-            " WHERE r.dataset_id = ?"
-            + r_clause.replace("created_at", "r.created_at")
-            + " ORDER BY r.created_at DESC, r.id DESC"
-            " LIMIT ? OFFSET ?",
-            (dataset_id, *r_params,
-             min(export_caps.EXPORT_MAX_RUNS_PER_DATASET, runs_budget),
-             offset_of("runs")),
-        )
-    ][::-1]
-    runs_budget -= len(runs)
-    for run in runs:
-        metadata = json.loads(
-            run.pop("violation_metadata_json") or "{}"
-        )
-        run["violations_total"] = metadata.get(
-            "violations_total",
-            run["violations_included"],
-        )
-        run["violations_truncated"] = bool(
-            metadata.get("violations_truncated")
-        ) or (
-            run["violations_total"]
-            > run["violations_included"]
-        )
+    runs, runs_total, runs_budget = _export_runs(
+        conn, dataset_id, ranged, offset_of, runs_budget)
     # Every capped list carries included vs total, so
     # a capped export never looks complete.
     w_clause, w_params = ranged("created_at")
