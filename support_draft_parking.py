@@ -4,29 +4,19 @@ Extracted verbatim from support_drafts.py (secret redaction,
 draft version caps, park/discard/undo/clear storage) with
 no behavior change. support_drafts.py re-exports every
 moved name so existing callers are unchanged. Patch
-support_draft_parking for the moved names.
+support_draft_parking for the moved names. The secret
+redaction group moved to support_draft_redaction.py in
+track OC and is re-exported here.
 """
 
 import datetime
-import re
 
 from support_draft_display import DRAFT_UNDO_MINUTES, _now
-
-
-MAX_BODY = 4000
-
-
-_SECRET_PATTERNS = (
-    # Share links are bearer credentials; API keys and tokens too.
-    re.compile(r"/share/[A-Za-z0-9_-]{16,}(?:[?#][^\s]*)?"),
-    re.compile(r"\b(?:sk|api|key|token)[-_][A-Za-z0-9_-]{12,}\b", re.I),
-    re.compile(r"\b[A-Za-z0-9_-]{40,}\b"),
+from support_draft_redaction import (  # noqa: F401
+    MAX_BODY,
+    _SECRET_PATTERNS,
+    redact_secrets,
 )
-
-def redact_secrets(text):
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub("[redacted]", text)
-    return text
 
 
 # Versions kept per operator, thread, and kind (track BL):
