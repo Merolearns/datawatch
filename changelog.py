@@ -16,6 +16,10 @@ ENTRIES = [
             "status checks moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the public "
+            "example gallery pages moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the step-up "
             "password check reservation steps "
             "moved into their own focused module, "
