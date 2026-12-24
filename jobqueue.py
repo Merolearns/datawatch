@@ -13,14 +13,11 @@ dependency, no AI provider key: in-house on purpose.
 
 import datetime
 import json
-import sqlite3
 
 MAX_PENDING_TOTAL = 500
 MAX_PENDING_PER_DATASET = 50
 MAX_ATTEMPTS = 5
 LEASE_SECONDS = 1800
-DONE_RETENTION_DAYS = 7
-DEAD_RETENTION_DAYS = 30
 MAX_PAYLOAD_BYTES = 256 * 1024
 
 
@@ -34,6 +31,17 @@ from jobqueue_outcome import (
     complete,  # noqa: F401  (re-exported)
     ensure_table,
     fail,  # noqa: F401  (re-exported)
+)
+
+
+# Reporting and retention live in jobqueue_maintenance;
+# these are the same objects. Patch
+# jobqueue_maintenance for stats/purge internals.
+from jobqueue_maintenance import (  # noqa: F401  (re-exported)
+    DEAD_RETENTION_DAYS,
+    DONE_RETENTION_DAYS,
+    purge,
+    stats,
 )
 
 
@@ -175,57 +183,6 @@ def claim(db_path, kinds=None, now=None):
         except Exception:  # noqa: BLE001 - deliberate: rollback then re-raise
             conn.execute("ROLLBACK")
             raise
-
-
-def stats(db_path):
-    """Counts by status plus oldest pending age seconds.
-    Counts only, never payloads (payloads can name
-    webhook URLs)."""
-    now = _now()
-    result = {"pending": 0, "running": 0, "done": 0,
-              "dead": 0, "oldest_pending_seconds": None,
-              "dead_errors": {}}
-    try:
-        with _connect(db_path) as conn:
-            ensure_table(conn)
-            for row in conn.execute(
-                    "SELECT status, COUNT(*) AS n,"
-                    " MIN(created_at) AS oldest"
-                    " FROM job_queue GROUP BY status"):
-                result[row["status"]] = row["n"]
-                if row["status"] == "pending" and row["oldest"]:
-                    oldest = datetime.datetime.fromisoformat(
-                        row["oldest"])
-                    result["oldest_pending_seconds"] = max(
-                        0, int((now - oldest).total_seconds()))
-            for row in conn.execute(
-                    "SELECT last_error, COUNT(*) AS n"
-                    " FROM job_queue WHERE status = 'dead'"
-                    " GROUP BY last_error"):
-                result["dead_errors"][
-                    row["last_error"] or "unknown"] = row["n"]
-    except sqlite3.Error:
-        result["unavailable"] = True
-    return result
-
-
-def purge(db_path):
-    """Drop old done/dead rows. Returns rows removed."""
-    now = _now()
-    done_before = _iso(now - datetime.timedelta(
-        days=DONE_RETENTION_DAYS))
-    dead_before = _iso(now - datetime.timedelta(
-        days=DEAD_RETENTION_DAYS))
-    with _connect(db_path) as conn:
-        ensure_table(conn)
-        cursor = conn.execute(
-            "DELETE FROM job_queue WHERE"
-            " (status = 'done' AND updated_at <= ?)"
-            " OR (status = 'dead' AND updated_at <= ?)",
-            (done_before, dead_before),
-        )
-        conn.commit()
-        return cursor.rowcount
 
 
 def claim_id(db_path, job_id, now=None):
