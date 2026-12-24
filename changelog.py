@@ -14,6 +14,7 @@ ENTRIES = [
             "Internal maintenance: the webhook "
             "signing overlap count step moved "
             "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the account "
             "export result assembly moved into "
             "its own focused module, with "
