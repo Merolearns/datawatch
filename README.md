@@ -850,7 +850,7 @@ python -m pytest tests/ -q
 ruff check --select F .
 ```
 
-The 3120 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
+The 3127 tests cover engine rules (required/type/range/pattern/allowed/unique/missing
 column, scoring, BOM and duplicate-header handling), store CRUD, auth
 hashing, the SVG trend chart, and the Flask routes end to end (register,
 login, dataset creation, sample runs, export, per-user isolation), plus
