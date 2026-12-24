@@ -4,29 +4,22 @@ Extracted from checker.py: the landing/check/template/example
 routes, the anonymous-check gate, and the public info pages (api
 docs, accessibility, changelog, robots, sitemap). The
 save-as-contract group lives in checker_save_routes (track JT),
-the admission gate lives in checker_gate (track LS), and the
-example gallery routes live in checker_example_routes (track PJ).
+the admission gate lives in checker_gate (track LS), the example
+gallery routes live in checker_example_routes (track PJ), and
+the check view and upload handler live in checker_check_routes
+(track QL).
 checker.py keeps parsing, inference, and sanitizing and
 re-exports every name here, so existing callers are unchanged.
 
 The blueprint is defined here first, then checker core is imported;
 route bodies read core helpers through the checker module at call
 time, so patching checker.read_upload and friends keeps working.
-checker_routes is canonical for patching the route helpers.
+checker_routes is canonical for patching the route helpers that
+stay here; the check view and upload handler are canonical in
+checker_check_routes.
 """
 
-import csv
-import io
-import json
-
-from flask import (
-    Blueprint,
-    abort,
-    render_template,
-    request,
-)
-
-import engine
+from flask import Blueprint, abort
 
 bp = Blueprint("checker", __name__)
 
@@ -54,6 +47,12 @@ from checker_example_routes import (  # noqa: E402,F401  (re-exported)
 )
 from checker_example_routes import register as register_example_routes  # noqa: E402
 
+from checker_check_routes import (  # noqa: E402,F401  (re-exported)
+    _check_upload,
+    check,
+)
+from checker_check_routes import register as register_check_routes  # noqa: E402
+
 bp.after_request(_no_store)
 
 
@@ -65,156 +64,7 @@ def landing():
     return _form_page("landing.html")
 
 
-@bp.route("/check", methods=["GET", "POST"])
-def check():
-    if request.method == "GET":
-        return _form_page("check.html")
-    slug = request.form.get("template", "infer")
-    slug = slug if _core._entry(slug) is not None else None
-    page = "example.html" if slug in _core.EXAMPLES else "check.html"
-    if _rate_limited():
-        return _form_page(
-            page,
-            slug,
-            "You have run a lot of checks this hour. "
-            "Please wait a while and try again.",
-            429,
-        )
-    busy = _admit()
-    if busy:
-        return _form_page(page, slug, busy, 429)
-    try:
-        return _check_upload(page, slug)
-    except engine.ValidationBusy as exc:
-        return _form_page(page, slug, str(exc), 429)
-    finally:
-        _release()
-
-
-@engine.validation_job
-def _check_upload(page, slug):
-    upload = request.files.get("file")
-    has_upload = bool(upload and upload.filename)
-    paste_text = request.form.get("paste_text", "")
-    has_paste = bool(paste_text.strip())
-    if has_upload and has_paste:
-        return _form_page(
-            page, slug, "Choose a file or paste text, not both.", 400
-        )
-    if not has_upload and not has_paste:
-        return _form_page(
-            page,
-            slug,
-            "Choose a CSV, XLSX, JSON, or NDJSON file, or paste CSV, "
-            "TSV, JSON, or NDJSON text to check.",
-            400,
-        )
-    # A re-run with suggested checks posts the inferred contract back
-    # with the rows serialized as CSV. The contract is untrusted input
-    # and goes through the same whitelist as a saved contract; it only
-    # ever checks the visitor's own rows, which are still not stored.
-    contract = None
-    applied = []
-    raw_contract = request.form.get("contract_json", "") if slug is None else ""
-    try:
-        if has_upload:
-            header, rows, source_info = _core.read_upload(upload.filename, upload.read())
-            filename = engine.shorten(upload.filename, engine.MAX_FILENAME)
-        elif raw_contract:
-            # Re-run rows were serialized as comma CSV by the result
-            # page; force that dialect so semicolons or tabs inside
-            # values cannot split columns on the way back in.
-            header, rows, source_info = _core.read_csv(
-                paste_text.encode("utf-8"), delimiter=","
-            )
-            filename = engine.shorten(
-                request.form.get("filename", "") or "pasted.csv",
-                engine.MAX_FILENAME,
-            )
-        else:
-            header, rows, source_info, filename = _core.read_paste(paste_text)
-    except _core.CheckError as e:
-        return _form_page(page, slug, str(e), 400)
-    if raw_contract:
-        try:
-            parsed = (
-                json.loads(raw_contract)
-                if len(raw_contract) <= _core.SAVE_FIELD_MAX
-                else None
-            )
-        except (ValueError, RecursionError):
-            parsed = None
-        contract = _core.sanitize_contract(parsed)
-        if contract is None:
-            return _form_page(
-                page,
-                slug,
-                "That contract could not be read. Check the file again.",
-                400,
-            )
-        indexes = []
-        for value in request.form.getlist("apply_suggestion"):
-            try:
-                indexes.append(int(value))
-            except ValueError:
-                continue
-        contract, applied = _core.apply_suggestions(
-            contract, _core.suggest_checks(header, rows, contract), indexes
-        )
-    try:
-        contract, result, info = _core.run_check(
-            slug, filename, header, rows, contract=contract
-        )
-    except ValueError as exc:
-        return _form_page(page, slug, str(exc), 400)
-    suggestion = _core.suggest_template(header) if slug is None else None
-    bad = result["bad_rows"]
-    payload = {
-        "header": header,
-        "rows": rows,
-        "bad": bad,
-        "violations": [
-            [v["row"] or "", v["column"], v["rule"], v["message"], v["value"] or ""]
-            for v in result["violations"]
-        ],
-    }
-    if result["violations_truncated"]:
-        payload["violations"].append(["", "", "truncated", engine.truncation_notice(result), ""])
-    inferred = slug is None
-    suggestions = _core.suggest_checks(header, rows, contract) if inferred else []
-    rerun_csv = ""
-    if inferred and suggestions:
-        # Rows are never stored, so the re-run form carries them back
-        # as CSV text in the page, under the same caps on the way in.
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow(header)
-        writer.writerows(rows)
-        rerun_csv = buf.getvalue()
-    return render_template(
-        "check_result.html",
-        templates=_core.TEMPLATES,
-        tpl=_core._entry(slug),
-        slug=slug,
-        filename=filename,
-        result=result,
-        contract=contract,
-        save_json=json.dumps(_core._compact(contract)),
-        info=info,
-        source_info=source_info,
-        payload=payload,
-        bad_count=len(bad),
-        shown=result["violations"][:200],
-        suggestion_slug=suggestion[0] if suggestion else None,
-        suggestion_tpl=_core.TEMPLATES[suggestion[0]] if suggestion else None,
-        suggestion_matched=suggestion[1] if suggestion else 0,
-        suggestion_headers=suggestion[2] if suggestion else 0,
-        inferred=inferred,
-        check_suggestions=suggestions,
-        applied_suggestions=applied,
-        rerun_csv=rerun_csv,
-        contract_json=json.dumps(_core._compact(contract)),
-    )
+register_check_routes(bp)
 
 
 @bp.route("/check/<slug>")
