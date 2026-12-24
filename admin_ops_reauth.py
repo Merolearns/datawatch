@@ -6,21 +6,28 @@ spray lock, in-flight reservation, and heartbeat. admin_ops_actions
 re-exports both names and the three ops actions call them
 unchanged. admin_ops_reauth is canonical for patching the gate;
 the retry form moved to admin_ops_retry_form (track LO), which
-is canonical for patching it.
+is canonical for patching it, and the refusal response builders
+moved to admin_ops_reauth_responses (track PW), which is
+canonical for patching them.
 """
 
-import datetime
 import hashlib
 import sqlite3
 import threading
 
-from flask import Response, current_app, request
+from flask import current_app, request
 
 import admin_ops_retry_form
 import auth
 import edge
 import store
-import timeutil
+from admin_ops_reauth_responses import (  # noqa: F401  (re-exported)
+    _busy_lock_response,
+    _failure_lock_response,
+    _inflight_refusal_response,
+    _spray_lock_response,
+    _wrong_password_response,
+)
 
 _ops_retry_form = admin_ops_retry_form._ops_retry_form  # noqa: F401  (re-exported)
 
@@ -47,68 +54,17 @@ def _ops_reauth(user, action):
     if spray_scope:
         store.audit_ops_reauth_spray_lock(
             db_path, user["id"], action, spray_scope)
-        where = (
-            "from this network address"
-            if spray_scope == "ip" else
-            "across all admin accounts")
-        response = Response(
-            "<!doctype html><title>Ops</title><pre>"
-            "Too many failed password checks "
-            + where
-            + ". Password confirmation for ops "
-            "actions is locked until "
-            + (spray_unlock or "15 minutes from the "
-               "first failure")
-            + "; attempts during the lock do not "
-            "extend it. The limit is shared across "
-            "ops actions, so failed checks for one "
-            "action count toward the others. Your "
-            "session and signing in "
-            "are not affected. If you did not make "
-            "these attempts, review recent account "
-            "activity. Your entries are kept below; "
-            "refresh this page once the lock ends, "
-            "check them, and resubmit.</pre>"
-            + _ops_retry_form(action, locked=True)
-            + '<p><a href="/admin/ops">Back to the '
-            "ops page</a></p>",
-            mimetype="text/html", status=429)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Retry-After"] = "900"
-        return response
+        return _spray_lock_response(
+            action, spray_scope, spray_unlock)
     if store.ops_reauth_locked(db_path, user["id"]):
+        # The lockout wording names interrupted checks
+        # (track CC); the response body itself is built
+        # in admin_ops_reauth_responses, and the wording
+        # pin reads that module.
         _count, unlock = \
             store.ops_reauth_failures_in_window(
                 db_path, user["id"])
-        response = Response(
-            "<!doctype html><title>Ops</title><pre>"
-            "Too many failed or interrupted password "
-            "checks. Closing, refreshing, or losing "
-            "connection during a check counts as "
-            "interrupted after a small allowance. "
-            "Password confirmation for ops actions "
-            "is locked until "
-            + (unlock or "15 minutes from the first "
-               "failure")
-            + "; attempts during the lock do not "
-            "extend it. The limit is shared across "
-            "ops actions, so failed checks for one "
-            "action count toward the others. Your "
-            "session and signing in "
-            "are not affected. If the rotation date "
-            "itself is wrong, fixing "
-            "DATAWATCH_SECRET_PREVIOUS_SINCE in the "
-            "environment and restarting works "
-            "without this page. Your entries are "
-            "kept below; check them before "
-            "resubmitting once the lock ends.</pre>"
-            + _ops_retry_form(action, locked=True)
-            + '<p><a href="/admin/ops">Back to the '
-            "ops page</a></p>",
-            mimetype="text/html", status=429)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Retry-After"] = "900"
-        return response
+        return _failure_lock_response(action, unlock)
     # Reserve an attempt slot before verification
     # (track BY review): the reservation holds an
     # in-flight slot while the password check runs
@@ -135,59 +91,9 @@ def _ops_reauth(user, action):
                 db_path, user["id"], action)
             scope = store.ops_reauth_inflight_scope(
                 db_path, user["id"], ip_key)
-            where = {
-                "admin": "for your account",
-                "ip": "from this network address",
-                "global": "across all admin "
-                          "accounts",
-            }.get(scope, "")
-            retry_at = (
-                timeutil.utc_now()
-                + datetime.timedelta(seconds=30)
-            ).strftime("%H:%M:%S UTC")
-            response = Response(
-                "<!doctype html><title>Ops</title>"
-                "<pre>Too many password checks are "
-                "already in flight"
-                + (f" {where}" if where else "")
-                + ". This is not a lockout and does "
-                "not count toward your "
-                "password-failure limit: checks that "
-                "stop responding release their slot "
-                "within 30 seconds. Try again after "
-                + retry_at
-                + "; retrying sooner does not extend "
-                "the wait. Your entries below are "
-                "kept; only the password needs "
-                "typing again. Your session and "
-                "signing in are not affected."
-                "</pre>"
-                + _ops_retry_form(action)
-                + '<p><a href="/admin/ops">Back to '
-                "the ops page</a></p>",
-                mimetype="text/html", status=429)
-            response.headers["Cache-Control"] = \
-                "no-store"
-            response.headers["Retry-After"] = "30"
-            return response
-        response = Response(
-            "<!doctype html><title>Ops</title><pre>"
-            "Too many failed or interrupted password "
-            "checks. Password confirmation for ops "
-            "actions is locked for up to "
-            "15 minutes; attempts during the lock "
-            "do not extend it. Your session and "
-            "signing in are not affected. Your "
-            "entries are kept below; refresh this "
-            "page once the lock ends, check them, "
-            "and resubmit.</pre>"
-            + _ops_retry_form(action, locked=True)
-            + '<p><a href="/admin/ops">Back to the '
-            "ops page</a></p>",
-            mimetype="text/html", status=429)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Retry-After"] = "900"
-        return response
+            return _inflight_refusal_response(
+                action, scope)
+        return _busy_lock_response(action)
     # Heartbeat the reservation lease while the
     # password check runs (track CC): a slow verify
     # under load keeps its slot instead of expiring
@@ -238,26 +144,7 @@ def _ops_reauth(user, action):
                 db_path, user["id"])
         left = max(
             0, store.OPS_REAUTH_LIMIT - failures)
-        response = Response(
-            "<!doctype html><title>Ops</title><pre>"
-            "That password did not match, so nothing "
-            "was saved. Your entries are kept "
-            "below; only the password needs typing "
-            "again. "
-            + (f"{left} attempt"
-               + ("s" if left != 1 else "")
-               + " left before a 15-minute lock."
-               if left else
-               "That was the last attempt; password "
-               "confirmation is now locked for "
-               "15 minutes.")
-            + "</pre>"
-            + _ops_retry_form(action)
-            + '<p><a href="/admin/ops">Back to the '
-            "ops page</a></p>",
-            mimetype="text/html", status=403)
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        return _wrong_password_response(action, left)
     store.release_ops_reauth_attempt(
         db_path, reserved)
     store.reset_ops_reauth_failures(

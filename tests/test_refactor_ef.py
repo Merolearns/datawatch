@@ -44,6 +44,7 @@ APP_MODULES = [
     "account_page_routes.py",
     "admin_ops_actions.py",
     "admin_ops_reauth.py",
+    "admin_ops_reauth_responses.py",
     "admin_ops_retry_form.py",
     "admin_ops_note.py",
     "admin_ops_note_sections.py",
