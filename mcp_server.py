@@ -21,14 +21,12 @@ before feeding a dataset, and the 5 MB ingest cap.
 
 import csv
 import datetime
-import io
 import json
 import os
 import secrets
 import sys
 import time
 
-import checker
 from mcp_tools import (  # noqa: F401
     MAX_CALLS_PER_MINUTE,
     MAX_INGEST_BYTES,
@@ -38,13 +36,14 @@ from mcp_tools import (  # noqa: F401
     WRITE_TOOLS,
 )
 from mcp_rpc import ToolError, handle  # noqa: F401
+from mcp_read_tools import ReadToolsMixin  # noqa: F401
 import monitor
 import pilot
 import store
 import timeutil
 
 
-class DataWatchMCP:
+class DataWatchMCP(ReadToolsMixin):
     def __init__(self, db_path, api_key, readonly=False,
                  allow_writes=False):
         self.db_path = db_path
@@ -130,59 +129,6 @@ class DataWatchMCP:
         if handler is None:
             raise ToolError("Unknown tool: " + str(name))
         return handler(arguments)
-
-    def tool_check_file(self, arguments):
-        self._auth()
-        text = arguments.get("csv_text") or ""
-        if len(text.encode("utf-8")) > MAX_INGEST_BYTES:
-            raise ToolError("Body is larger than the 5 MB limit.")
-        try:
-            rows = list(csv.reader(io.StringIO(text)))
-        except csv.Error as exc:
-            raise ToolError("Could not validate the CSV: " + str(exc))
-        if not rows:
-            raise ToolError("CSV has no header row.")
-        header, data_rows = rows[0], rows[1:]
-        if len(data_rows) > 20000 or \
-                len(header) > 200:
-            raise ToolError(
-                "File is over the checker row/column "
-                "cap (20000 rows, 200 columns).")
-        slug = arguments.get("template_slug") or "infer"
-        filename = arguments.get("filename") or "mcp-check.csv"
-        _contract, result, info = checker.run_check(
-            slug, filename, header, data_rows)
-        return {
-            "score": result["score"],
-            "passed": result["summary"]["errors"] == 0,
-            "errors": result["summary"]["errors"],
-            "warnings": result["summary"]["warnings"],
-            "total_rows": result["total_rows"],
-            "violations_total": result["violations_total"],
-            "violations": result["violations"][:VIOLATION_LIMIT],
-            "info": info,
-            "stored": False,
-        }
-
-    def tool_list_datasets(self, arguments):
-        key = self._auth()
-        datasets = store.list_datasets(
-            self.db_path, key["user_id"])
-        return {"datasets": [
-            {"id": d["id"], "name": d["name"]}
-            for d in datasets]}
-
-    def tool_get_run(self, arguments):
-        run, dataset = self._owned_run(
-            int(arguments["run_id"]))
-        return {
-            "run_id": run["id"],
-            "dataset_id": dataset["id"],
-            "dataset_name": dataset["name"],
-            "score": run.get("score"),
-            "created_at": run.get("created_at"),
-            "source": run.get("source"),
-        }
 
     def tool_create_share_link(self, arguments):
         run, _dataset = self._owned_run(
