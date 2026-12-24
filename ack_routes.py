@@ -12,6 +12,12 @@ Registration uses app.add_url_rule directly instead of
 register_blueprint because stock Flask prefixes blueprint
 endpoints and these bare endpoint names predate the extraction;
 they are pinned by tests/test_app_routes_ew.py.
+
+Track RC: the two aggregate-cap view bodies live in
+ack_cap_routes.py; the login_required wrappers below stay in
+this module because those same EW pins require the registered
+views to keep the ack_routes module home. Patch ack_cap_routes
+for the cap setter bodies.
 """
 
 from flask import (
@@ -23,6 +29,7 @@ from flask import (
     url_for,
 )
 
+import ack_cap_routes
 import route_helpers
 import store
 from ack_action_routes import (  # noqa: F401  (re-exported; patch ack_action_routes)
@@ -173,45 +180,12 @@ def dataset_acknowledge_warning(dataset_id):
 
 @login_required
 def dataset_set_ack_aggregate_cap(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    raw = request.form.get("aggregate_cap", "").strip()
-    if raw == "":
-        cap = None
-    else:
-        try:
-            cap = int(raw)
-        except ValueError:
-            cap = -1
-    _ok, error = store.set_ack_aggregate_cap(
-        current_app.config["DB_PATH"], dataset_id, session["user_id"], cap
-    )
-    if error:
-        return render_dataset(dataset, error), 400
-    return redirect(
-        url_for("dataset_detail", dataset_id=dataset_id)
-        + "#warning-acknowledgements"
-    )
+    return ack_cap_routes.dataset_set_ack_aggregate_cap(dataset_id)
 
 @login_required
 def dataset_set_ack_aggregate_deviation_cap(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    raw = request.form.get(
-        "aggregate_deviation_cap", ""
-    ).strip()
-    _ok, error = store.set_ack_aggregate_deviation_cap(
-        current_app.config["DB_PATH"], dataset_id, session["user_id"],
-        raw if raw else None,
-    )
-    if error:
-        return render_dataset(dataset, error), 400
-    return redirect(
-        url_for("dataset_detail", dataset_id=dataset_id)
-        + "#warning-acknowledgements"
-    )
+    return ack_cap_routes.dataset_set_ack_aggregate_deviation_cap(
+        dataset_id)
 
 
 def register(app):
