@@ -5,6 +5,10 @@ re-exports every name here identically, so callers are unchanged.
 Patch target for delivery internals is this module; monitor wires
 deliver_resolver so patching monitor._deliver_webhook still reaches
 the sync, queued-worker, and test-send paths exactly as before.
+Track QH: send_test_webhook lives in webhook_test_send and is
+re-exported here identically; it resolves _current_deliver through
+this module object at call time, so the resolver seam above keeps
+governing the test send.
 """
 
 import logging
@@ -32,6 +36,7 @@ from webhook_payload import (  # noqa: F401
     webhook_signature_headers,
     webhook_test_payload,
 )
+from webhook_test_send import send_test_webhook  # noqa: F401
 
 # Historical logger name, kept so log filtering is unchanged.
 logger = logging.getLogger("monitor")
@@ -221,37 +226,3 @@ def dispatch_webhook(db_path, dataset, alert, run=None):
     except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
         logger.warning("event=webhook_dispatch_error error_type=%s", type(exc).__name__)
         return None
-
-
-def send_test_webhook(db_path, dataset):
-    """Synchronous test delivery so the owner sees the outcome at once.
-    Returns the outcome dict, or None when no webhook URL is set.
-    The attempt is recorded in the delivery log either way."""
-    url = store.get_dataset_settings(db_path, dataset["id"])["webhook_url"]
-    if not url:
-        return None
-    # A test send bypasses the circuit breaker so the owner can prove
-    # a fixed endpoint works again; it still counts against the
-    # hourly caps, updates the breaker, and the route caps test
-    # sends per dataset per hour.
-    blocked, _claim = _webhook_admit(
-        db_path, dataset["id"], url, bypass_circuit=True)
-    if blocked:
-        result = {"ok": False, "http_status": None,
-                  "error_type": blocked, "attempts": 0}
-        _record_delivery(db_path, dataset["id"], None, True, result)
-        return result
-    secrets, blocked = _signing_secret_for(
-        db_path, dataset["id"])
-    if blocked:
-        result = {"ok": False, "http_status": None,
-                  "error_type": "signing_unavailable",
-                  "attempts": 0}
-    else:
-        result = _current_deliver()(
-            url, webhook_test_payload(dataset),
-            signing_secret=secrets)
-    _note_webhook_outcome(
-        db_path, dataset["id"], result, bypass=True)
-    _record_delivery(db_path, dataset["id"], None, True, result)
-    return result
