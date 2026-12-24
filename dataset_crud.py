@@ -10,16 +10,22 @@ unchanged. Quota constants and checks stay in datasets, which
 wires its quota helpers into this module at import time, so
 patching datasets.MAX_* keeps biting exactly as before.
 dataset_crud is canonical for patching _utc_now.
+Run save lives in run_save.py (track OQ); save_run here is
+a thin wrapper that passes this module's current
+_check_run_quota and _utc_now globals into the leaf at
+call time.
 """
 
 import json
+
+import run_save as _run_save_module
 
 import audit as _audit_module
 import dbconn
 import engine
 import events
 import timeutil
-from acks import _is_sample_contract, _is_sample_contract_json
+from acks import _is_sample_contract
 from dataset_pattern import (  # noqa: F401  (re-exported)
     is_pattern_blocked,
     set_pattern_blocked,
@@ -179,106 +185,22 @@ def save_run(
     content_hash=None,
     duplicate_of_run_id=None,
 ) -> int:
-    """contract_version_id pins the contract the run validated; when it is
-    not given, the dataset's current version at save time is pinned."""
-    summary = result.get("summary", {})
-    errors = summary.get("errors", 0)
-    warnings = summary.get("warnings", 0)
-    acknowledged_warnings = result.get("acknowledged_warnings", 0)
-    excess_warnings = result.get("acknowledgement_excess_warnings", 0)
-    aggregate_excess = result.get(
-        "acknowledgement_aggregate_excess_warnings", 0
+    return _run_save_module.save_run(
+        db_path,
+        dataset_id,
+        filename,
+        result,
+        profile=profile,
+        source=source,
+        contract_version_id=contract_version_id,
+        source_csv_text=source_csv_text,
+        on_save=on_save,
+        content_hash=content_hash,
+        duplicate_of_run_id=duplicate_of_run_id,
+        check_run_quota=_check_run_quota,
+        utc_now=_utc_now,
+        connect=_connect,
     )
-    deviation_excess = result.get(
-        "acknowledgement_deviation_excess_warnings", 0
-    )
-    aggregate_deviation_excess = result.get(
-        "acknowledgement_aggregate_deviation_excess_warnings", 0
-    )
-    metadata = engine.violation_metadata(result)
-    if len(result.get("violations", [])) > engine.MAX_VIOLATIONS:
-        metadata["violations_truncated"] = True
-
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        owner = conn.execute(
-            "SELECT user_id, current_contract_version_id, contract_json"
-            " FROM datasets WHERE id = ?",
-            (dataset_id,),
-        ).fetchone()
-        if owner is not None:
-            _check_run_quota(conn, owner["user_id"])
-        if contract_version_id is None:
-            contract_version_id = owner["current_contract_version_id"] if owner else None
-        cur = conn.execute(
-            """
-            INSERT INTO runs
-            (dataset_id, filename, score, errors, warnings, acknowledged_warnings, acknowledgement_excess_warnings, acknowledgement_aggregate_excess_warnings, acknowledgement_deviation_excess_warnings, acknowledgement_aggregate_deviation_excess_warnings, total_rows, checks_run, column_stats_json, profile_json, source, created_at, contract_version_id, source_csv_text, violation_metadata_json, content_hash, duplicate_of_run_id, column_sources_json, source_info)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                dataset_id,
-                engine.shorten(filename, engine.MAX_FILENAME),
-                result["score"],
-                errors,
-                warnings,
-                acknowledged_warnings,
-                excess_warnings,
-                aggregate_excess,
-                deviation_excess,
-                aggregate_deviation_excess,
-                result["total_rows"],
-                result["checks_run"],
-                json.dumps(result["column_stats"]),
-                json.dumps(profile) if profile is not None else None,
-                source,
-                _utc_now(),
-                contract_version_id,
-                source_csv_text,
-                json.dumps(metadata),
-                content_hash,
-                duplicate_of_run_id,
-                json.dumps(result["column_sources"])
-                if result.get("column_sources")
-                else None,
-                result.get("source_info"),
-            ),
-        )
-        run_id = cur.lastrowid
-
-        for v in result.get("violations", [])[:engine.MAX_VIOLATIONS]:
-            conn.execute(
-                """
-                INSERT INTO violations
-                (run_id, row_no, column_name, rule, severity, message, value, acknowledged, group_value, group_by, rule_fingerprint, deviation, expected)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    run_id,
-                    v.get("row"),
-                    v.get("column"),
-                    v["rule"],
-                    v["severity"],
-                    engine.shorten(v["message"]),
-                    engine.shorten(v.get("value")),
-                    1 if v.get("acknowledged") else 0,
-                    engine.shorten(v.get("group")),
-                    v.get("group_by"),
-                    v.get("rule_fingerprint"),
-                    v.get("deviation"),
-                    v.get("expected"),
-                ),
-            )
-
-        timestamp = conn.execute(
-            "SELECT created_at FROM runs WHERE id=?", (run_id,)
-        ).fetchone()[0]
-        if not (owner and _is_sample_contract_json(owner["contract_json"])):
-            with events.isolated(conn):
-                events.contract_run(conn, dataset_id, result, source, timestamp)
-        if on_save is not None:
-            on_save(conn, run_id, result)
-        return run_id
 
 
 def set_last_csv(db_path, dataset_id, text, filename):
