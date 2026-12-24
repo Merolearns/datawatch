@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement growth guard steps "
+            "(warning ceilings and the shared "
+            "total cap) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the expected "
             "group list checks moved into their "
             "own focused module, with behavior "

@@ -123,7 +123,7 @@ APP_MODULES = [
     "support_admin_drafts.py",
     "support_admin_thread.py",
     "support_admin_list.py",
-    "datasets.py", "ack_core.py", "ack_cadence.py", "ack_deviation.py",
+    "datasets.py", "ack_core.py", "ack_growth.py", "ack_cadence.py", "ack_deviation.py",
     "dataset_digest.py",
     "dataset_render.py",
     "contracts.py", "contract_clone.py", "contract_allowed.py", "ack_allocation.py", "ack_refill.py",
