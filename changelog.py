@@ -16,6 +16,10 @@ ENTRIES = [
             "recording handler moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the NetSuite "
+            "journal template definition moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: two "
             "date-sensitive draft tests now seed "
             "their dates relative to today so "
