@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the provisional "
+            "limit review lookup and confirmation "
+            "step moved into its own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the job queue "
             "status reporting and old job cleanup "
             "steps moved into their own focused "
