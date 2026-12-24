@@ -170,6 +170,82 @@ def test_webhook_counts_view_round_trip(tmp_path):
         assert counts["webhook_window_start"]
 
 
+def test_leaf_globals_complete_and_shared():
+    # Every global the moved bodies load (bytecode walk, nested
+    # code objects included) resolves in the leaf, and every name
+    # the leaf shares with recurring is the identical object.
+    import builtins
+    import dis
+
+    def loaded_globals(fn):
+        names = set()
+        stack = [fn.__code__]
+        while stack:
+            code = stack.pop()
+            for ins in dis.get_instructions(code):
+                if ins.opname == "LOAD_GLOBAL":
+                    names.add(ins.argval)
+            for const in code.co_consts:
+                if hasattr(const, "co_name"):
+                    stack.append(const)
+        return names
+
+    for name in MOVED:
+        fn = getattr(recurring_partials, name)
+        for gname in loaded_globals(fn):
+            assert gname in fn.__globals__ or hasattr(builtins, gname), (
+                name,
+                gname,
+            )
+            if gname in recurring.__dict__ and gname in fn.__globals__:
+                assert fn.__globals__[gname] is recurring.__dict__[gname], (
+                    name,
+                    gname,
+                )
+
+
+def test_leaf_is_patch_target_not_recurring(tmp_path, monkeypatch):
+    application, db_path = _seeded_app(tmp_path)
+    with application.app_context():
+        user_id, dataset_id, run_id = _seed_run(db_path)
+    sentinel = {"po_sentinel": "leaf"}
+
+    def fake_counts(dataset_id, owner):
+        return dict(sentinel)
+
+    monkeypatch.setattr(recurring_partials, "_webhook_counts_view", fake_counts)
+    with application.test_request_context(f"/datasets/{dataset_id}"):
+        from flask import session
+
+        session["user_id"] = user_id
+        view = recurring_partials._partials()["recurring_view"](dataset_id)
+        assert view["po_sentinel"] == "leaf"
+    monkeypatch.undo()
+    # Rebinding the name on recurring leaves the leaf body untouched.
+    monkeypatch.setattr(recurring, "_host", lambda url: "stubbed")
+    assert recurring_partials._host("https://example.com/x") == "example.com"
+
+
+def test_reverse_import_order_identity():
+    code = (
+        "import sys; sys.path.insert(0, '.');"
+        "import recurring_partials; import recurring;"
+        "assert recurring._partials is recurring_partials._partials;"
+        "assert recurring._host is recurring_partials._host;"
+        "assert recurring._webhook_counts_view"
+        " is recurring_partials._webhook_counts_view;"
+        "print('ordered')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=os.path.dirname(os.path.abspath(__file__)) + "/..",
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ordered" in result.stdout
+
+
 def test_context_processor_registered_on_blueprint(tmp_path):
     application, db_path = _seeded_app(tmp_path)
     processors = application.template_context_processors[None]
