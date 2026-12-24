@@ -2,8 +2,8 @@
 
 Extracted verbatim from store.py; store re-exports every name here
 so existing callers are unchanged. Imports dbconn, engine, timeutil,
-group_rename_transitions, group_rename_suggestions, and
-group_rename_review only.
+group_rename_transitions, group_rename_suggestions,
+group_rename_review, and group_rename_dry_run only.
 """
 
 import dbconn
@@ -61,6 +61,14 @@ MAX_RENAME_TRANSITION_DELIVERIES = (
 MAX_RENAME_TRANSITION_DAYS = _review_module.MAX_RENAME_TRANSITION_DAYS
 accept_group_rename = _review_module.accept_group_rename
 dismiss_group_rename = _review_module.dismiss_group_rename
+
+# Track RG: builder dry run lives in group_rename_dry_run;
+# re-exported identically so callers are unchanged. Patch target
+# for these functions is group_rename_dry_run.
+import group_rename_dry_run as _dry_run_module
+
+_latest_run_row = _dry_run_module._latest_run_row
+dry_run_latest = _dry_run_module.dry_run_latest
 
 # --- Expected group lists: populate and rename review -------------------
 #
@@ -120,67 +128,6 @@ def _init_group_rename_lifecycle(conn) -> None:
             ON group_rename_transitions (dataset_id, completed_at);
         """
     )
-
-
-def _latest_run_row(conn, dataset_id):
-    return conn.execute(
-        "SELECT id, filename, score, errors, warnings,"
-        " acknowledged_warnings, total_rows, checks_run, created_at,"
-        " source_csv_text FROM runs WHERE dataset_id = ?"
-        " ORDER BY created_at DESC, id DESC LIMIT 1",
-        (dataset_id,),
-    ).fetchone()
-
-
-@engine.validation_job
-def dry_run_latest(db_path, dataset_id, contract):
-    """Preview an edited contract against the latest delivery.
-
-    Validates in memory under the same gate as a real run and
-    writes nothing: no run, no version, no alert, no
-    acknowledgement claim or reactivation. Returns a dict with
-    state "ok" (preview result plus the latest run's actual
-    result), "no_run", or "source_missing" when the latest run
-    kept no source text (purged or never retained). Preview
-    warnings count every warning, because saving a changed
-    contract reactivates acknowledgements; active rename
-    transitions still let either name satisfy presence.
-    """
-    with _connect(db_path) as conn:
-        row = _latest_run_row(conn, dataset_id)
-        if row is None:
-            return {"state": "no_run"}
-        actual = {
-            "run_id": row["id"],
-            "filename": row["filename"],
-            "score": row["score"],
-            "errors": row["errors"],
-            "warnings": row["warnings"],
-            "acknowledged_warnings": row["acknowledged_warnings"],
-            "total_rows": row["total_rows"],
-            "checks_run": row["checks_run"],
-            "created_at": row["created_at"],
-        }
-        text = row["source_csv_text"]
-        if text is None:
-            return {"state": "source_missing", "actual": actual}
-    rows = engine.parse_csv_text(text)
-    result = engine.validate(
-        rows,
-        contract,
-        group_aliases=active_group_aliases(db_path, dataset_id),
-    )
-    summary = result.get("summary", {})
-    preview = {
-        "score": result["score"],
-        "passed": result["passed"],
-        "errors": summary.get("errors", 0),
-        "warnings": summary.get("warnings", 0),
-        "total_rows": result["total_rows"],
-        "checks_run": result["checks_run"],
-        "top_groups": (result.get("violations_summary") or [])[:5],
-    }
-    return {"state": "ok", "actual": actual, "preview": preview}
 
 
 def latest_group_values(db_path, dataset_id, contract):
