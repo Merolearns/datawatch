@@ -71,11 +71,15 @@ def test_registry_deep_equality_and_order():
         if checks is not None:
             # Track NH moved the WooCommerce checks into
             # checker_templates_woo; core re-exports them.
+            # Track NU moved the journal checks into
+            # checker_templates_journal; core re-exports them.
             expected = (
                 "checker_templates_woo"
                 if key == "woocommerce-products"
                 else "checker_templates_shopify"
                 if key == "shopify-products"
+                else "checker_templates_journal"
+                if key == "quickbooks-journal"
                 else leaf.__name__
             )
             assert checks.__module__ == expected
