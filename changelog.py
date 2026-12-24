@@ -15,6 +15,10 @@ ENTRIES = [
             "draft version bookkeeping moved "
             "into its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the public "
+            "share page access helpers moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the create "
             "token claim storage moved into "
             "its own focused module, with "
