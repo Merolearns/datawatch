@@ -15,6 +15,10 @@ ENTRIES = [
             "section of the account export moved "
             "into its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the QuickBooks "
+            "Online journal template definition "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the Shopify "
             "product template definition moved "
             "into its own focused module, with "
