@@ -4,9 +4,9 @@ Extracted verbatim from reauth.py: the limiter constants, the
 row purge and moment helpers, and the locked / failures-in-window
 / spray-locked checks. reauth re-exports every name here so
 existing callers are unchanged; patch these names here
-(reauth_limiter), not in reauth or store, because the resident
-reservation code in reauth reads the constants and helpers
-through this module. The shared sighting schema helper moved
+(reauth_limiter), not in reauth or store, because the
+reservation lifecycle code in reauth_reservations (track PI)
+reads the constants and helpers through this module. The shared sighting schema helper moved
 with this slice because the checks need its tables and one
 helper creates both the sighting and limiter tables; reauth
 imports it back for the reservation lifecycle. The schema

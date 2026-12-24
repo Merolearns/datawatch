@@ -180,6 +180,7 @@ APP_MODULES = [
     "reauth_audit.py",
     "reauth_inflight.py",
     "reauth_limiter.py",
+    "reauth_reservations.py",
     "reauth_sighting_schema.py",
     "events_account.py",
     "events_record.py",

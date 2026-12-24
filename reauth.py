@@ -8,9 +8,11 @@ reauth_limiter (track IC) and is re-exported here; patch those
 names there, not here. The audit writers live in reauth_audit
 (track HP) and are re-exported here; patch them there. The
 in-flight read queries live in reauth_inflight (track LZ) and
-are re-exported here; patch them there. What remains here is
-the reservation lifecycle: record, heartbeat, release,
-confirm, purge, settle, and reset.
+are re-exported here; patch them there. The reservation
+lifecycle (record, heartbeat, release) lives in
+reauth_reservations (track PI) and is re-exported here;
+patch those functions there. What remains here is the
+settlement side: confirm, purge, settle, and reset.
 """
 
 import reauth_limiter
@@ -42,120 +44,12 @@ from reauth_limiter import (  # noqa: F401  (re-exported)
     ops_reauth_locked,
     ops_reauth_spray_locked,
 )
+from reauth_reservations import (  # noqa: F401  (re-exported)
+    heartbeat_ops_reauth_reservation,
+    record_ops_reauth_failure,
+    release_ops_reauth_attempt,
+)
 
-
-def record_ops_reauth_failure(db_path, user_id,
-                              now=None, ip_key="",
-                              reserve=False, pool="ops",
-                              global_cap=True):
-    """Record one failed step-up check (track BX), or
-    reserve an attempt slot before verification when
-    reserve is set (tracks BY, CA). Reservations count
-    toward the separate in-flight caps (track CE) for
-    a thirty-second lease, extended by heartbeat while
-    verification runs, then expire unless confirmed as
-    a failure; they never count toward the failure
-    caps, so hung checks cannot lock anyone out.
-    Failures past any failure limit are not recorded,
-    so retrying while locked never extends the wait."""
-    stamp = reauth_limiter._ops_reauth_moment(now)
-    with reauth_limiter._connect(db_path) as conn:
-        reauth_limiter._ensure_sighting_tables(conn)
-        # Atomic purge, count, and insert (track BX
-        # review): parallel requests must not all read
-        # a count below the limit in one burst.
-        conn.execute("BEGIN IMMEDIATE")
-        reauth_limiter._purge_ops_reauth_rows(conn, stamp)
-        counts = conn.execute(
-            "SELECT "
-            "SUM(user_id = ? AND admin_cleared = 0 "
-            "AND reserved = 0), "
-            "SUM(ip_key = ? AND admin_only = 0 "
-            "AND reserved = 0), "
-            "SUM(admin_only = 0 AND reserved = 0), "
-            "SUM(user_id = ? AND reserved = 1), "
-            "SUM(ip_key = ? AND reserved = 1), "
-            "SUM(reserved = 1) "
-            "FROM ops_reauth_failures WHERE pool = ?",
-            (user_id, ip_key or "",
-             user_id, ip_key or "", pool)).fetchone()
-        (user_count, ip_count, total, user_inflight,
-         ip_inflight, total_inflight) = (
-            counts[0] or 0, counts[1] or 0,
-            counts[2] or 0, counts[3] or 0,
-            counts[4] or 0, counts[5] or 0)
-        failures_ok = (
-            user_count < reauth_limiter.OPS_REAUTH_LIMIT
-            and (not ip_key
-                 or ip_count < reauth_limiter.OPS_REAUTH_IP_LIMIT)
-            and (not global_cap
-                 or total < reauth_limiter.OPS_REAUTH_GLOBAL_LIMIT))
-        inflight_ok = (
-            user_inflight
-            < reauth_limiter.OPS_REAUTH_INFLIGHT_ADMIN_LIMIT
-            and (not ip_key
-                 or ip_inflight
-                 < reauth_limiter.OPS_REAUTH_INFLIGHT_IP_LIMIT)
-            and total_inflight
-            < reauth_limiter.OPS_REAUTH_INFLIGHT_GLOBAL_LIMIT)
-        if failures_ok and (inflight_ok
-                            or not reserve):
-            cursor = conn.execute(
-                "INSERT INTO ops_reauth_failures "
-                "(user_id, failed_at, ip_key, reserved, "
-                "reserved_since, pool) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (user_id, stamp, ip_key or "",
-                 1 if reserve else 0,
-                 stamp if reserve else 0, pool))
-            return cursor.lastrowid
-    return None
-
-
-def heartbeat_ops_reauth_reservation(db_path, row_id,
-                                     now=None):
-    """Extend a live reservation lease while password
-    verification is still running (track CC), so a slow
-    check under load does not lose its slot and admit an
-    extra guessing wave. Bounded: the lease never
-    extends past the maximum total from the original
-    reservation, and an already-expired reservation is
-    never resurrected. Returns True when extended."""
-    if not row_id:
-        return False
-    stamp = reauth_limiter._ops_reauth_moment(now)
-    with reauth_limiter._connect(db_path) as conn:
-        reauth_limiter._ensure_sighting_tables(conn)
-        cursor = conn.execute(
-            "UPDATE ops_reauth_failures "
-            "SET failed_at = MIN(?, reserved_since + ?) "
-            "WHERE rowid = ? AND reserved = 1 "
-            "AND failed_at > ? "
-            "AND reserved_since > 0 "
-            "AND reserved_since > ?",
-            (stamp,
-             reauth_limiter.OPS_REAUTH_RESERVATION_MAX_SECONDS
-             - reauth_limiter.OPS_REAUTH_RESERVATION_LEASE_SECONDS,
-             row_id,
-             stamp - reauth_limiter.OPS_REAUTH_RESERVATION_LEASE_SECONDS,
-             stamp - reauth_limiter.OPS_REAUTH_RESERVATION_MAX_SECONDS))
-        return cursor.rowcount > 0
-
-
-def release_ops_reauth_attempt(db_path, row_id):
-    """Drop a reserved attempt row after a successful
-    check (track BY review): the reservation holds an
-    in-flight slot while verification runs (track CE),
-    so a parallel burst cannot guess past the
-    in-flight caps."""
-    if not row_id:
-        return
-    with reauth_limiter._connect(db_path) as conn:
-        reauth_limiter._ensure_sighting_tables(conn)
-        conn.execute(
-            "DELETE FROM ops_reauth_failures "
-            "WHERE rowid = ? AND reserved = 1",
-            (row_id,))
 
 
 def confirm_ops_reauth_failure(db_path, row_id,
