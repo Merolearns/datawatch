@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: the measurement "
             "table setup moved into its own "
             "focused module, with behavior "
+            "Internal maintenance: the dataset "
+            "page display step moved into its "
+            "own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the webhook "
             "circuit breaker backup tracking "
