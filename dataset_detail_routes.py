@@ -7,11 +7,11 @@ registers every route in the original order with the same
 URLs, methods, and bare endpoint names; builder_routes
 re-exports these view functions identically so callers are
 unchanged. Patch targets for these views live here, in
-dataset_detail_routes, not in builder_routes.
+dataset_detail_routes, not in builder_routes. The two
+run-execution views (dataset_run and dataset_run_now) moved
+to dataset_run_routes.py in track OH and are re-exported
+below; their patch target is that module.
 """
-
-import csv
-import os
 
 from flask import (
     abort,
@@ -23,12 +23,15 @@ from flask import (
 )
 
 import ack_routes
-import engine
-import monitor
 import store
 import suggestions
 
 _render_dataset = ack_routes.render_dataset
+
+import dataset_run_routes
+
+dataset_run = dataset_run_routes.dataset_run
+dataset_run_now = dataset_run_routes.dataset_run_now
 
 
 def dataset_detail(dataset_id):
@@ -107,86 +110,6 @@ def dataset_tags_remove(dataset_id):
     )
     return redirect(url_for("dataset_detail", dataset_id=dataset_id) + "#tags")
 
-def dataset_run(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-
-    text = None
-    xlsx_bytes = None
-    json_bytes = None
-    filename = None
-    source_encoding = None
-
-    sample = request.form.get("sample")
-    if sample in ("clean", "dirty"):
-        sample_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            "data",
-            f"sample_orders_{sample}.csv",
-        )
-        with open(sample_path, encoding="utf-8") as f:
-            text = f.read()
-        filename = os.path.basename(sample_path)
-    elif request.files.get("csv_file") and request.files["csv_file"].filename:
-        uploaded = request.files["csv_file"]
-        data = uploaded.read()
-        filename = uploaded.filename
-        # Content decides; a .xlsx/.json name whose content is not
-        # that format is refused instead of being decoded as
-        # mangled CSV text.
-        if engine.is_xlsx_bytes(data):
-            xlsx_bytes = data
-        elif filename.lower().endswith(".xlsx"):
-            return _render_dataset(
-                dataset, "That file is not a valid XLSX workbook."
-            )
-        elif filename.lower().endswith(".csv"):
-            try:
-                text, source_encoding = engine.decode_text_bytes(data)
-            except ValueError as exc:
-                return _render_dataset(dataset, str(exc))
-        elif engine.sniff_json_kind(data) is not None:
-            json_bytes = data
-        elif filename.lower().endswith((".json", ".ndjson")):
-            return _render_dataset(
-                dataset,
-                "That file is not valid JSON. Upload a JSON array "
-                "of objects or NDJSON (one object per line).",
-            )
-        else:
-            try:
-                text, source_encoding = engine.decode_text_bytes(data)
-            except ValueError as exc:
-                return _render_dataset(dataset, str(exc))
-    elif request.form.get("csv_text"):
-        pasted = request.form["csv_text"]
-        if engine.sniff_json_kind(pasted.encode("utf-8")) is not None:
-            json_bytes = pasted.encode("utf-8")
-            filename = "pasted.json"
-        else:
-            text = pasted
-            filename = "pasted.csv"
-
-    if text is None and xlsx_bytes is None and json_bytes is None:
-        return _render_dataset(
-            dataset,
-            "Upload a CSV, XLSX, JSON, or NDJSON file, paste CSV "
-            "or JSON text, or use a sample.",
-        )
-
-    try:
-        run_id, _result = monitor.execute_run(
-            current_app.config["DB_PATH"], dataset, text, filename, require_data_rows=True,
-            xlsx_bytes=xlsx_bytes, json_bytes=json_bytes,
-            source_encoding=source_encoding,
-        )
-    except engine.ValidationBusy as exc:
-        return _render_dataset(dataset, str(exc)), 429
-    except (ValueError, csv.Error) as exc:
-        return _render_dataset(dataset, str(exc))
-    return redirect(url_for("run_detail", run_id=run_id))
-
 VALID_INTERVALS = (15, 60, 360, 1440)
 
 def dataset_schedule(dataset_id):
@@ -202,27 +125,6 @@ def dataset_schedule(dataset_id):
     enabled = request.form.get("enabled") == "on"
     store.upsert_schedule(current_app.config["DB_PATH"], dataset_id, interval, enabled)
     return redirect(url_for("dataset_detail", dataset_id=dataset_id))
-
-def dataset_run_now(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    stored = store.get_last_csv(current_app.config["DB_PATH"], dataset_id)
-    if stored is None:
-        return _render_dataset(
-            dataset,
-            "Upload or run a file first — there is nothing to re-check yet.",
-        )
-    try:
-        run_id, _result = monitor.execute_run(
-            current_app.config["DB_PATH"], dataset, stored["text"], stored["filename"],
-            source="scheduled",
-        )
-    except engine.ValidationBusy as exc:
-        return _render_dataset(dataset, str(exc)), 429
-    except (ValueError, csv.Error) as e:
-        return _render_dataset(dataset, str(e))
-    return redirect(url_for("run_detail", run_id=run_id))
 
 def dataset_alert_rules(dataset_id):
     dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
