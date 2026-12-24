@@ -15,6 +15,10 @@ ENTRIES = [
             "file kind detection step moved "
             "into its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the run "
+            "summary totals step moved into its "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the webhook "
             "signing transition steps (ending an "
             "overlap early and revoking a secret) "
