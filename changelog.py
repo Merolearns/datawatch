@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the per-kind "
+            "cross-field rule checks moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the expected "
             "group list checks moved into their "
             "own focused module, with behavior "
