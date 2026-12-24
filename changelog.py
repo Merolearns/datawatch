@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: the mail "
             "send counters moved into their "
             "own focused module, with behavior "
+            "Internal maintenance: the "
+            "acknowledgement matched count "
+            "recording step moved into its own "
+            "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the group "
             "rename apply step moved into its "
