@@ -148,6 +148,7 @@ APP_MODULES = [
     "recurring_partials.py",
     "run_history.py", "run_summaries.py", "ack_alerts.py", "ack_schema.py",
     "cross_aggregate.py",
+    "cross_aggregate_sum.py",
     "cross_group.py",
     "cross_group_unique.py",
     "cross_group_failures.py",

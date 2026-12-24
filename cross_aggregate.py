@@ -5,13 +5,19 @@ shared filter, column-total, and note helpers live in
 cross_group.py (track HJ) and are re-exported here so existing
 callers are unchanged. The group_unique branch lives in
 cross_group_unique.py (track NZ) and is re-exported here.
+The sum_equals branch lives in cross_aggregate_sum.py
+(track QQ) and is re-exported here.
 This leaf never imports cross_rules or engine; patch grouped
 names on cross_group, and the group_unique name on
-cross_group_unique, not here, for internal calls.
+cross_group_unique, not here, for internal calls. The
+sum_equals branch is the one exception: the evaluator below
+calls it through the binding imported into this module, so
+patch _evaluate_sum_equals here to intercept evaluation.
 """
 
 from decimal import Decimal
 
+from cross_aggregate_sum import _evaluate_sum_equals  # noqa: F401
 from cross_core import cross_rule_columns
 from cross_group import (  # noqa: F401
     _column_total,
@@ -32,12 +38,10 @@ from cross_rename import (  # noqa: F401
     pair_group_renames,
 )
 from primitives import (
-    _decimal,
     _decimal_sum,  # noqa: F401
     _exact_decimal,
     _show_decimal,
     _violation,
-    type_is_valid,
 )
 
 
@@ -176,79 +180,7 @@ def _evaluate_aggregate_rule(
             )
         return 1, excluded + filter_skipped, filtered
 
-    # sum_equals: a constant total, or a column holding the total on
-    # every row (the header-total pattern). The total column must
-    # agree with itself before it can judge the sum.
-    expected_column = rule.get("expected_column")
-    if expected_column is None:
-        expected = Decimal(str(rule["expected"]))
-        expected_words = f"expected {_show_decimal(expected)}"
-    else:
-        totals = set()
-        for row in rows:
-            value = row.get(arrived[1], "")
-            if value == "" or not type_is_valid(
-                value, columns[expected_column].get("type", "string")
-            ):
-                continue
-            number = _decimal(value)
-            if number is not None:
-                totals.add(number.normalize())
-        if not totals:
-            violations.append(
-                _violation(
-                    None,
-                    expected_column,
-                    "sum_equals",
-                    f"{expected_column} is blank or invalid on every "
-                    f"row, so the {column} total could not be "
-                    f"checked{_filter_note(rule, filtered, len(rows))}",
-                    None,
-                    severity,
-                )
-            )
-            return 1, excluded + filter_skipped, filtered
-        if len(totals) > 1:
-            shown = ", ".join(
-                _show_decimal(value) for value in sorted(totals)[:3]
-            )
-            violations.append(
-                _violation(
-                    None,
-                    expected_column,
-                    "sum_equals",
-                    f"{expected_column} must hold one total for the "
-                    f"whole file, but it has {len(totals)} different "
-                    f"values ({shown})",
-                    None,
-                    severity,
-                )
-            )
-            return 1, excluded + filter_skipped, filtered
-        expected = totals.pop()
-        expected_words = (
-            f"expected the {expected_column} total "
-            f"{_show_decimal(expected)}"
-        )
-    with _exact_decimal(total, expected, tolerance):
-        difference = total - expected
-        failed = abs(difference) > tolerance
-    if failed:
-        message = (
-            f"{column} sums to {_show_decimal(total)}, "
-            f"{expected_words}: {_show_decimal(abs(difference))} "
-            f"{'more' if difference > 0 else 'less'} than expected"
-        )
-        if tolerance:
-            message += f" (tolerance {_show_decimal(tolerance)})"
-        message += _excluded_note(excluded, column)
-        message += _filter_note(rule, filtered, len(rows))
-        violations.append(
-            _violation(
-                None, column, "sum_equals", message,
-                _show_decimal(total), severity,
-                deviation=difference,
-                expected=expected,
-            )
-        )
-    return 1, excluded + filter_skipped, filtered
+    return _evaluate_sum_equals(
+        rule, rows, columns, arrived, column, total, excluded,
+        filtered, filter_skipped, tolerance, severity, violations
+    )
