@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the webhook "
+            "signing secret setup, rotation, and "
+            "revocation moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the archived "
             "week view of the weekly measurement "
             "report moved into its own focused "
