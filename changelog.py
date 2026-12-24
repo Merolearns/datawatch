@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "measurement request context "
+            "preparation moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the "
             "measurement page view and run "
             "recording handler moved into its "
             "own focused module, with behavior "
