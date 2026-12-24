@@ -15,6 +15,11 @@ ENTRIES = [
             "circuit breaker backup tracking "
             "moved into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the admin "
+            "password confirmation refusal and "
+            "lockout pages moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the freshness "
             "alert check moved into its own "
             "focused module, with behavior "
