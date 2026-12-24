@@ -146,7 +146,7 @@ APP_MODULES = [
     "store_init.py", "store_init_core.py", "store_init_usernames.py", "trust_migration.py",
     "recurring_schema.py",
     "recurring_partials.py",
-    "run_history.py", "ack_alerts.py", "ack_schema.py",
+    "run_history.py", "run_summaries.py", "ack_alerts.py", "ack_schema.py",
     "cross_aggregate.py",
     "cross_group.py",
     "cross_group_unique.py",
