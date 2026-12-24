@@ -15,6 +15,10 @@ ENTRIES = [
             "report QR code drawing moved into "
             "its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the account "
+            "export acknowledgement lists moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the stored "
             "run summary rebuild moved into "
             "its own focused module, with "

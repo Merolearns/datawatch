@@ -98,6 +98,7 @@ APP_MODULES = [
     "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "contract_io_routes.py", "contract_import_parse.py", "run_routes.py",
     "account_export.py", "account_export_sections.py",
     "account_export_dataset.py",
+    "account_export_dataset_acks.py",
     "account_export_truncation.py",
     "account_export_user_sections.py",
     "account_delete.py", "export_caps.py",
