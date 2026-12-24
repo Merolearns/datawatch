@@ -205,6 +205,7 @@ APP_MODULES = [
     "group_rename_apply.py",
     "group_rename_transition_span.py",
     "group_rename_dismiss.py",
+    "group_rename_dry_run.py",
     "reauth_audit.py",
     "reauth_inflight.py",
     "reauth_limiter.py",

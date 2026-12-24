@@ -16,6 +16,12 @@ ENTRIES = [
             "builder form parser moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the builder "
+            "dry run steps (previewing an "
+            "edited contract against the "
+            "latest delivery) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the QR "
             "code mask patterns and format "
             "information steps moved into "
