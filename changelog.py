@@ -15,6 +15,9 @@ ENTRIES = [
             "page access guards (sign-in and "
             "admin checks) moved into their own "
             "focused module, with behavior "
+            "Internal maintenance: the sum "
+            "total check step moved into its "
+            "own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the JSON "
             "file kind detection step moved "
