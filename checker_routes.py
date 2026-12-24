@@ -4,7 +4,8 @@ Extracted from checker.py: the landing/check/template/example
 routes, the anonymous-check gate, and the public info pages (api
 docs, accessibility, changelog, robots, sitemap). The
 save-as-contract group lives in checker_save_routes (track JT),
-and the admission gate lives in checker_gate (track LS).
+the admission gate lives in checker_gate (track LS), and the
+example gallery routes live in checker_example_routes (track PJ).
 checker.py keeps parsing, inference, and sanitizing and
 re-exports every name here, so existing callers are unchanged.
 
@@ -20,7 +21,6 @@ import json
 
 from flask import (
     Blueprint,
-    Response,
     abort,
     render_template,
     request,
@@ -46,6 +46,13 @@ from checker_gate import (  # noqa: E402,F401  (re-exported)
     _rate_limited,
     _release,
 )
+
+from checker_example_routes import (  # noqa: E402,F401  (re-exported)
+    example_page,
+    example_sample,
+    examples_index,
+)
+from checker_example_routes import register as register_example_routes  # noqa: E402
 
 bp.after_request(_no_store)
 
@@ -217,34 +224,7 @@ def template_page(slug):
     return _form_page("check.html", slug)
 
 
-@bp.route("/examples")
-def examples_index():
-    return render_template(
-        "examples.html",
-        examples=_core.EXAMPLES,
-        canonical_url=public_base() + "/examples",
-    )
-
-
-@bp.route("/examples/<slug>")
-def example_page(slug):
-    if slug not in _core.EXAMPLES:
-        abort(404)
-    return _form_page("example.html", slug)
-
-
-@bp.route("/examples/<slug>/sample.csv")
-def example_sample(slug):
-    ex = _core.EXAMPLES.get(slug)
-    if ex is None:
-        abort(404)
-    return Response(
-        ex["sample"],
-        mimetype="text/csv",
-        headers={
-            "Content-Disposition": f'attachment; filename="{slug}-sample.csv"'
-        },
-    )
+register_example_routes(bp)
 
 
 register_save_routes(bp)
