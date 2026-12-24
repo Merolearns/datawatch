@@ -188,6 +188,7 @@ APP_MODULES = [
     "signing_purge.py",
     "signing_purge_meta.py",
     "signing_purge_status.py",
+    "signing_overlap_counts.py",
     "signing_read.py",
     "signing_writes.py",
     "signing_transitions.py",

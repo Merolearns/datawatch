@@ -6,10 +6,15 @@ existing callers are unchanged. Patch target for
 SIGNING_PURGE_STUCK_SECONDS as read by the status
 read is this module, not signing_purge or signing.
 Leaf dependencies only: dbconn and
-signing_purge_meta.
+signing_purge_meta. The overlap counts read moved
+to signing_overlap_counts (track QW) and is
+re-exported here by identity.
 """
 
 import dbconn
+from signing_overlap_counts import (  # noqa: F401
+    signing_overlap_counts,
+)
 from signing_purge_meta import (
     SIGNING_PURGE_INTERRUPTED_SECONDS,
     SIGNING_PURGE_MAX_RETRIES,
@@ -18,40 +23,6 @@ from signing_purge_meta import (
 
 _connect = dbconn.connect
 
-
-def signing_overlap_counts(db_path, now=None):
-    """Active and expired-pending-purge overlap
-    counts for the ops page (track DF), counts
-    only, never fingerprints or secrets. None
-    when the signing table or overlap columns are
-    missing, so the page says unavailable instead
-    of a misleading zero (track DF review)."""
-    moment = _signing_moment(now)
-    with _connect(db_path) as conn:
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master"
-            " WHERE type = 'table'"
-            " AND name = 'webhook_signing_secrets'"
-        ).fetchone():
-            return None
-        columns = [row["name"] for row in conn.execute(
-            "PRAGMA table_info("
-            "webhook_signing_secrets)")]
-        if "overlap_until" not in columns:
-            return None
-        row = conn.execute(
-            "SELECT"
-            " SUM(CASE WHEN overlap_until > ?"
-            "   THEN 1 ELSE 0 END) AS active,"
-            " SUM(CASE WHEN overlap_until <= ?"
-            "   THEN 1 ELSE 0 END) AS expired"
-            " FROM webhook_signing_secrets"
-            " WHERE previous_secret_enc IS NOT NULL"
-            " AND overlap_until IS NOT NULL",
-            (moment.isoformat(), moment.isoformat()),
-        ).fetchone()
-    return {"active": row["active"] or 0,
-            "expired_pending": row["expired"] or 0}
 
 # and a half while expired secrets wait means the
 # scheduler is stuck, not merely between runs
