@@ -6,7 +6,10 @@ tokens are shown once and stored only as SHA-256 hashes.
 recurring re-exports every name here and registers these views
 on its blueprint in the original position, so endpoint names
 (recurring.share_page and friends) and URLs are unchanged.
-share_links is canonical for patching these functions.
+share_links is canonical for patching these functions. The
+public access helpers (_public, _shared_run, _unavailable)
+live in share_access (track OW) and are re-exported here;
+share_access is canonical for patching them.
 """
 
 import csv
@@ -35,11 +38,15 @@ import store
 from recurring_helpers import (
     _csv_safe,
     _db,
-    _invalid_attempt,
     _login_required,
     _no_store,
     _now,
     _owned_run,
+)
+from share_access import (  # noqa: F401  (re-exported)
+    _public,
+    _shared_run,
+    _unavailable,
 )
 
 SHARE_VIOLATION_LIMIT = 200
@@ -90,29 +97,6 @@ def revoke_share(run_id, link_id):
     # the top of the page, after the Revoke button disappears.
     return redirect(url_for("run_detail", run_id=run_id)
                     + "#share-heading")
-
-
-def _public(resp, status=200):
-    resp = Response(resp, status=status) if isinstance(resp, str) else resp
-    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
-    resp.headers["Referrer-Policy"] = "no-referrer"
-    return _no_store(resp)
-
-
-def _shared_run(token):
-    link = store.get_active_share_link(_db(), token)
-    if link is None:
-        return None, None
-    return link, store.get_run(_db(), link["run_id"])
-
-
-def _unavailable(*, invalid_token=False):
-    retry_after = _invalid_attempt("share") if invalid_token else None
-    if retry_after:
-        response = _public("Too many unavailable share link requests. Try again later.", 429)
-        response.headers["Retry-After"] = str(retry_after)
-        return response
-    return _public(render_template("share_unavailable.html"), 404)
 
 
 def share_page(token):
