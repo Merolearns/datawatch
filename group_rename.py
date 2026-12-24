@@ -51,7 +51,8 @@ group_rename_suggestions = (
 
 # Track IP: rename review lives in group_rename_review;
 # re-exported identically so callers are unchanged. Patch target
-# for these functions and constants is group_rename_review.
+# for these functions is group_rename_review; the transition
+# constants live in group_rename_transition_span (track QD).
 import group_rename_review as _review_module
 
 MAX_RENAME_TRANSITION_DELIVERIES = (

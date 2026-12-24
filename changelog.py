@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the group rename "
+            "transition span checks moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the provisional "
             "limit review lookup and confirmation "
             "step moved into its own focused "

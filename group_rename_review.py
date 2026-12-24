@@ -2,12 +2,13 @@
 
 Extracted verbatim from group_rename.py; group_rename re-exports
 every name here so existing callers are unchanged. Patch target
-for accept_group_rename and the transition constants is
-group_rename_review. Dismissals moved to group_rename_dismiss
+for accept_group_rename is group_rename_review. Transition span
+validation moved to group_rename_transition_span (track QD) and
+is re-exported below. Dismissals moved to group_rename_dismiss
 (track LM) and are re-exported below. Imports acks, audit,
 dbconn, engine, timeutil, group_rename_suggestions,
-group_rename_dismiss, and the standard library only; never
-imports group_rename or store.
+group_rename_dismiss, group_rename_transition_span, and the
+standard library only; never imports group_rename or store.
 """
 
 import json
@@ -26,8 +27,18 @@ _connect = dbconn.connect
 _utc_now = timeutil.utc_now_iso
 
 
-MAX_RENAME_TRANSITION_DELIVERIES = 100
-MAX_RENAME_TRANSITION_DAYS = 365
+# Track QD: transition span validation lives in
+# group_rename_transition_span; group_rename_review re-exports
+# the constants and the validator so existing callers are
+# unchanged. Patch target for the constants and
+# validate_transition_span is group_rename_transition_span.
+import group_rename_transition_span as _span_module
+
+MAX_RENAME_TRANSITION_DELIVERIES = (
+    _span_module.MAX_RENAME_TRANSITION_DELIVERIES
+)
+MAX_RENAME_TRANSITION_DAYS = _span_module.MAX_RENAME_TRANSITION_DAYS
+validate_transition_span = _span_module.validate_transition_span
 
 
 # Track LM: rename dismissals live in group_rename_dismiss;
@@ -60,30 +71,11 @@ def accept_group_rename(
     numbers only, never the values. Returns (new_version_no,
     None) or (None, error).
     """
-    if transition_deliveries is not None and transition_days is not None:
-        return None, (
-            "Pick one transition span: a number of deliveries or "
-            "a number of days, not both."
-        )
-    if transition_deliveries is not None and not (
-        isinstance(transition_deliveries, int)
-        and not isinstance(transition_deliveries, bool)
-        and 1 <= transition_deliveries
-        <= MAX_RENAME_TRANSITION_DELIVERIES
-    ):
-        return None, (
-            "A rename transition lasts 1 to "
-            f"{MAX_RENAME_TRANSITION_DELIVERIES} deliveries."
-        )
-    if transition_days is not None and not (
-        isinstance(transition_days, int)
-        and not isinstance(transition_days, bool)
-        and 1 <= transition_days <= MAX_RENAME_TRANSITION_DAYS
-    ):
-        return None, (
-            "A rename transition lasts 1 to "
-            f"{MAX_RENAME_TRANSITION_DAYS} days."
-        )
+    span_error = validate_transition_span(
+        transition_deliveries, transition_days
+    )
+    if span_error is not None:
+        return None, span_error
     transition = (
         transition_deliveries is not None or transition_days is not None
     )

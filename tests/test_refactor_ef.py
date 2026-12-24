@@ -187,6 +187,7 @@ APP_MODULES = [
     "recurring_fetch.py",
     "group_rename_suggestions.py",
     "group_rename_review.py",
+    "group_rename_transition_span.py",
     "group_rename_dismiss.py",
     "reauth_audit.py",
     "reauth_inflight.py",
