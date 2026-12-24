@@ -8,8 +8,9 @@ import logging
 import threading  # noqa: F401  (monitor.threading patch seam)
 import time  # noqa: F401  (monitor.time patch seam)
 
-import alerts as _alerts_module
+import alerts as _alerts_module  # noqa: F401  (monitor._alerts_module seam)
 import email_alert_dispatch as _email_alert_dispatch_module
+import monitor_alert_wrappers as _monitor_alert_wrappers_module
 import rename_transition_alerts as _rename_transition_alerts_module
 import scheduler as _scheduler_module
 import engine  # noqa: F401  (monitor.engine re-export seam)
@@ -113,53 +114,24 @@ _run_execution_module.dispatch_transition_completions_resolver = (
     lambda: globals()["dispatch_transition_completions"])
 
 # Track EV monitor split: alert evaluation lives in a leaf module.
-# Private helpers re-export identically; public wrappers keep the
-# original signatures and pass monitor's current dispatchers, so
-# patching monitor.dispatch_webhook or dispatch_email_alert still
-# reaches evaluation exactly as before the split.
-_guard_sentence = _alerts_module._guard_sentence
-_row_count_alert = _alerts_module._row_count_alert
-
-
-def evaluate_alerts(db_path, dataset, result, run_id):
-    return _alerts_module.evaluate_alerts(
-        db_path, dataset, result, run_id,
-        dispatch_webhook, dispatch_email_alert,
-    )
-
-
-def evaluate_freshness(db_path, now=None):
-    return _alerts_module.evaluate_freshness(
-        db_path, now,
-        dispatch_webhook=dispatch_webhook,
-        dispatch_email_alert=dispatch_email_alert,
-    )
-
-
-def dispatch_ack_backfill_alerts(
-    db_path, dataset, backfilled, run_id
-):
-    return _alerts_module.dispatch_ack_backfill_alerts(
-        db_path, dataset, backfilled, run_id,
-        dispatch_webhook, dispatch_email_alert,
-    )
-
-
-def _dispatch_ack_lifecycle_alert(
-    db_path, ack, rule, message, dedupe_key
-):
-    return _alerts_module._dispatch_ack_lifecycle_alert(
-        db_path, ack, rule, message, dedupe_key,
-        dispatch_webhook, dispatch_email_alert,
-    )
-
-
-def evaluate_acknowledgement_alerts(db_path, now=None):
-    return _alerts_module.evaluate_acknowledgement_alerts(
-        db_path, now,
-        dispatch_webhook=dispatch_webhook,
-        dispatch_email_alert=dispatch_email_alert,
-    )
+# Track RE monitor split: the evaluation wrappers themselves now
+# live in the monitor_alert_wrappers leaf; re-exported here so
+# every existing caller is unchanged. The leaf resolves monitor's
+# current dispatchers through the monitor module object at call
+# time, so patching monitor.dispatch_webhook or
+# dispatch_email_alert still reaches evaluation exactly as before
+# the split, and the run_execution resolvers above keep reading
+# the monitor globals bound here.
+_guard_sentence = _monitor_alert_wrappers_module._guard_sentence
+_row_count_alert = _monitor_alert_wrappers_module._row_count_alert
+evaluate_alerts = _monitor_alert_wrappers_module.evaluate_alerts
+evaluate_freshness = _monitor_alert_wrappers_module.evaluate_freshness
+dispatch_ack_backfill_alerts = (
+    _monitor_alert_wrappers_module.dispatch_ack_backfill_alerts)
+_dispatch_ack_lifecycle_alert = (
+    _monitor_alert_wrappers_module._dispatch_ack_lifecycle_alert)
+evaluate_acknowledgement_alerts = (
+    _monitor_alert_wrappers_module.evaluate_acknowledgement_alerts)
 
 
 # Track MG monitor split: group-rename transition alerts live in

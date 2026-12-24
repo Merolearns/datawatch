@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the alert "
+            "evaluation steps (freshness, run "
+            "alerts, and acknowledgement "
+            "alerts) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the error "
             "pages (the shared error renderer "
             "and the bad request, not found, "
