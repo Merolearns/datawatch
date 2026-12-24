@@ -14,6 +14,8 @@ ENTRIES = [
             "Internal maintenance: the warning "
             "acknowledgement deviation bound "
             "computation moved into its own "
+            "Internal maintenance: the contract "
+            "import parsing moved into its own "
             "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the cross-field "
