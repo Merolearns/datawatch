@@ -15,6 +15,11 @@ ENTRIES = [
             "draft restore focus step moved into "
             "its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the pilot "
+            "stage section of the weekly "
+            "measurement report moved into its "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the agent "
             "connector read steps (file check, "
             "dataset list, run lookup) moved "
