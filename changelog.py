@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the mail "
+            "send counters moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the group "
             "rename apply step moved into its "
             "own focused module, with behavior "

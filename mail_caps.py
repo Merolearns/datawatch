@@ -9,12 +9,13 @@ calls resolve in this module. The daily cap configuration and
 the usage reads moved to mail_usage (track LU) and are
 re-exported here.
 The logger name stays "mailer" so log lines are unchanged.
+The send counters moved to mail_send_counters (track QU)
+and are re-exported here.
 """
 
 import datetime
 import logging
 import sqlite3
-import threading
 
 import dbconn
 import timeutil
@@ -37,22 +38,12 @@ from mail_usage import (  # noqa: F401  (re-exported)
 
 logger = logging.getLogger("mailer")
 
-_counters = {"sent": 0, "failed": 0, "dropped": 0, "capped": 0,
-             "circuit_open": 0}
-
-
-_counters_lock = threading.Lock()
-
-
-def counters():
-    with _counters_lock:
-        return dict(_counters)
-
-
-def _count(name):
-    with _counters_lock:
-        _counters[name] += 1
-        return _counters[name]
+from mail_send_counters import (  # noqa: F401  (re-exported)
+    _count,
+    _counters,
+    _counters_lock,
+    counters,
+)
 
 
 RECIPIENT_DAILY_CAP = 20
