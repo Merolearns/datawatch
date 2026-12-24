@@ -1,5 +1,6 @@
 """Track BL: draft versioning and chain collapse."""
 
+import datetime
 import re
 import sqlite3
 
@@ -212,6 +213,16 @@ def test_bk_era_draft_table_migrates(app_client):
     make_admin(db)
     mid = seed_message(db, user_id(db))
     uid = user_id(db)
+    # The parked stamp is relative to now (track NP): a
+    # fixed calendar date ages past the 7-day draft
+    # expiry window and the migrated version is purged
+    # on page load before it can be listed. Expiry runs
+    # from the original parked stamp, including for
+    # migrated versions: the migration carries the old
+    # stamp over unchanged, by design.
+    old_stamp = (datetime.datetime.now(
+        datetime.timezone.utc)
+        - datetime.timedelta(days=1)).isoformat()
     # Recreate the BK-era composite-key table with a row.
     with sqlite3.connect(db) as conn:
         conn.execute("DROP TABLE IF EXISTS support_drafts")
@@ -226,8 +237,8 @@ def test_bk_era_draft_table_migrates(app_client):
             " PRIMARY KEY (operator_user_id, message_id, kind))")
         conn.execute(
             "INSERT INTO support_drafts VALUES"
-            " (?, ?, 'reply', 'old parked text', 0, NULL,"
-            " '2026-12-14T00:00:00+00:00')", (uid, mid))
+            " (?, ?, 'reply', 'old parked text', 0, NULL, ?)",
+            (uid, mid, old_stamp))
         conn.commit()
     page = admin_page(client)
     assert "old parked text" in page
@@ -263,3 +274,35 @@ def test_draft_versions_scoped_to_operator(app_client):
                 follow_redirects=True)
     assert [b for _, b in draft_rows(db)] == [
         "private parked text"]
+
+
+def test_draft_age_boundary_pinned(app_client):
+    # Both sides of the 7-day expiry window (track NP):
+    # a version just inside it is listed, a version just
+    # past it is expired on page load. Stamps are built
+    # relative to now so the pin cannot drift.
+    app, client, db = app_client
+    register(client)
+    make_admin(db)
+    mid = seed_message(db, user_id(db))
+    mid2 = seed_message(db, user_id(db), subject="second")
+    park(client, mid, "inside window text")
+    park(client, mid2, "outside window text")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    inside = (now - datetime.timedelta(days=7)
+              + datetime.timedelta(hours=1)).isoformat()
+    outside = (now - datetime.timedelta(days=7)
+               - datetime.timedelta(hours=1)).isoformat()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE support_drafts SET created_at=?"
+            " WHERE body='inside window text'", (inside,))
+        conn.execute(
+            "UPDATE support_drafts SET created_at=?"
+            " WHERE body='outside window text'", (outside,))
+        conn.commit()
+    page = admin_page(client)
+    assert "inside window text" in page
+    assert "outside window text" not in page
+    assert [b for _, b in draft_rows(db)] == [
+        "inside window text"]

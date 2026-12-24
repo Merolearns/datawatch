@@ -6,6 +6,7 @@ name. Labels now carry the version number, the parked
 time to the second, and a short preview snippet.
 """
 
+import datetime
 import html
 import re
 import sqlite3
@@ -90,22 +91,29 @@ def test_same_minute_restore_labels_distinct(app_client):
     park(client, mid, "Middle same minute reply.")
     park(client, mid, "Newest same minute reply.")
     # All three parked inside one minute, seconds apart.
+    # The minute is relative to now (track NP): a fixed
+    # calendar date ages past the 7-day draft expiry
+    # window and every version is purged on page load.
+    base = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=1)).replace(
+                second=0, microsecond=0)
     with sqlite3.connect(db) as conn:
         rows = conn.execute(
             "SELECT id, body FROM support_drafts"
             " ORDER BY id").fetchall()
         stamps = {
             "Older same minute reply.":
-                "2026-12-15T07:24:05+00:00",
+                base + datetime.timedelta(seconds=5),
             "Middle same minute reply.":
-                "2026-12-15T07:24:25+00:00",
+                base + datetime.timedelta(seconds=25),
             "Newest same minute reply.":
-                "2026-12-15T07:24:45+00:00",
+                base + datetime.timedelta(seconds=45),
         }
         for draft_id, body in rows:
             conn.execute(
                 "UPDATE support_drafts SET created_at=?"
-                " WHERE id=?", (stamps[body], draft_id))
+                " WHERE id=?",
+                (stamps[body].isoformat(), draft_id))
         conn.commit()
     page = client.get("/admin/support").get_data(
         as_text=True)
@@ -113,12 +121,66 @@ def test_same_minute_restore_labels_distinct(app_client):
     assert len(labels) == 2
     assert len(set(labels)) == 2
     # Same minute, different seconds and previews.
-    assert all("2026-12-15 07:24:" in label
-               for label in labels)
+    prefix = base.strftime("%Y-%m-%d %H:%M:")
+    assert all(prefix in label for label in labels)
     assert any(": Older same minute reply. (parked "
                in label for label in labels)
     assert any(": Middle same minute reply. (parked "
                in label for label in labels)
+
+
+def test_same_minute_labels_age_boundary_pinned(app_client):
+    # Both sides of the 7-day expiry window (track NP):
+    # same-minute versions just inside it keep their two
+    # distinct restore labels; just past it every version
+    # is expired on page load and no labels remain.
+    app, client, db, mid = setup_admin(app_client)
+    park(client, mid, "Older same minute reply.")
+    park(client, mid, "Middle same minute reply.")
+    park(client, mid, "Newest same minute reply.")
+    offsets = {
+        "Older same minute reply.": 5,
+        "Middle same minute reply.": 25,
+        "Newest same minute reply.": 45,
+    }
+
+    def restamp(base):
+        with sqlite3.connect(db) as conn:
+            rows = conn.execute(
+                "SELECT id, body FROM support_drafts"
+                " ORDER BY id").fetchall()
+            for draft_id, body in rows:
+                stamp = (base + datetime.timedelta(
+                    seconds=offsets[body])).isoformat()
+                conn.execute(
+                    "UPDATE support_drafts SET created_at=?"
+                    " WHERE id=?", (stamp, draft_id))
+            conn.commit()
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    inside = (now - datetime.timedelta(days=7)
+              + datetime.timedelta(hours=1)).replace(
+                  second=0, microsecond=0)
+    restamp(inside)
+    page = client.get("/admin/support").get_data(
+        as_text=True)
+    labels = LABEL_RE.findall(page)
+    assert len(labels) == 2
+    assert len(set(labels)) == 2
+    outside = (now - datetime.timedelta(days=7)
+               - datetime.timedelta(hours=1)).replace(
+                   second=0, microsecond=0)
+    restamp(outside)
+    page = client.get("/admin/support").get_data(
+        as_text=True)
+    assert LABEL_RE.findall(page) == []
+    # Expired means deleted on page load, not just
+    # hidden from the listing.
+    with sqlite3.connect(db) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM support_drafts"
+        ).fetchone()[0]
+    assert remaining == 0
 
 
 def test_restore_label_escapes_preview(app_client):

@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: two "
+            "date-sensitive draft tests now seed "
+            "their dates relative to today so "
+            "they keep passing as the calendar "
+            "moves, with behavior unchanged.",
             "Internal maintenance: the Klaviyo "
             "list template definition moved into "
             "its own focused module, with "
