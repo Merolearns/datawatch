@@ -76,6 +76,7 @@ APP_MODULES = [
     "scheduler_secret_alert.py", "scheduler_due.py",
     "builder_routes.py", "builder_infer_routes.py",
     "builder_new_routes.py",
+    "builder_new_get.py",
     "route_helpers.py",
     "builder_forms.py", "builder_prefill.py", "builder_cross_forms.py",
     "builder_cross_parse.py",

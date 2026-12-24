@@ -9,7 +9,10 @@ original position, so URL, methods, bare endpoint
 name, and rule order are unchanged. Patch
 builder_new_routes for the moved view; rebinding
 builder_routes.dataset_new does not affect the
-registered view.
+registered view. The GET branch moved to
+builder_new_get in track OY; patch
+builder_new_get._render_dataset_new for GET renders,
+since the leaf holds its own import of the renderer.
 """
 
 from flask import (
@@ -20,8 +23,9 @@ from flask import (
     url_for,
 )
 
+import builder_new_get
 import checker
-import datasets
+import datasets  # noqa: F401  (re-exported; identity pinned, used by builder_new_get)
 import engine
 import store
 from builder_forms import (
@@ -36,84 +40,15 @@ from route_helpers import (
     secret_ring_kwargs as _secret_ring_kwargs,
 )
 
+# Re-exported identically (track OY): the GET branch lives
+# in builder_new_get; dataset_new delegates to it through
+# the module object so leaf patching intercepts.
+dataset_new_get = builder_new_get.dataset_new_get
+
 
 def dataset_new():
     if request.method == "GET":
-        example_slug = request.args.get("example", "")
-        if example_slug:
-            contract = checker.example_contract(example_slug)
-            if contract is None:
-                return _render_dataset_new(
-                    error="That example does not exist. Pick one from the list.",
-                    status=400,
-                )
-            if (
-                len(store.list_datasets(current_app.config["DB_PATH"], session["user_id"]))
-                >= datasets.MAX_DATASETS_PER_ACCOUNT
-            ):
-                return _render_dataset_new(
-                    error=(
-                        "Dataset limit reached "
-                        f"({datasets.MAX_DATASETS_PER_ACCOUNT} per account during "
-                        "beta). Delete a dataset you no longer need, then try "
-                        "again."
-                    ),
-                    status=400,
-                )
-            return _render_dataset_new(
-                prefill=contract["columns"],
-                prefill_rules=contract.get("cross_rules"),
-                dataset_name=contract["name"],
-                contract_origin="example",
-                example_slug=example_slug,
-            )
-        slug = request.args.get("template", "")
-        if not slug:
-            return _render_dataset_new()
-        variant = request.args.get("variant", "full")
-        if variant not in checker.TEMPLATE_VARIANTS:
-            return _render_dataset_new(
-                error="Pick the full template or required columns only.",
-                status=400,
-            )
-        contract = checker.template_contract(slug, variant)
-        if contract is None:
-            if slug in checker.TEMPLATES:
-                # Required-only asked for a template whose vendor
-                # requires no single column (Klaviyo).
-                return _render_dataset_new(
-                    error=(
-                        "That template has no required-only contract: "
-                        "the vendor requires no single column. Use the "
-                        "full template and remove columns you do not "
-                        "receive."
-                    ),
-                    status=400,
-                )
-            return _render_dataset_new(
-                error="That template does not exist. Pick one from the list.",
-                status=400,
-            )
-        if (
-            len(store.list_datasets(current_app.config["DB_PATH"], session["user_id"]))
-            >= datasets.MAX_DATASETS_PER_ACCOUNT
-        ):
-            return _render_dataset_new(
-                error=(
-                    "Dataset limit reached "
-                    f"({datasets.MAX_DATASETS_PER_ACCOUNT} per account during "
-                    "beta). Delete a dataset you no longer need, then try "
-                    "again."
-                ),
-                status=400,
-            )
-        return _render_dataset_new(
-            prefill=contract["columns"],
-            dataset_name=contract["name"],
-            contract_origin="template",
-            template_slug=slug,
-            template_variant=variant,
-        )
+        return builder_new_get.dataset_new_get()
 
     template_slug = request.form.get("template_slug", "")
     template_variant = request.form.get("template_variant", "full")

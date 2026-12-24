@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the new "
+            "dataset page opening steps moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the support "
             "draft version bookkeeping moved "
             "into its own focused module, with "
