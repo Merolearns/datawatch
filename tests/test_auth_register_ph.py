@@ -112,6 +112,34 @@ def test_register_validation_errors_stay(tmp_path):
     assert b"New password must be at least 8 characters" in response.data
 
 
+def test_register_redirect_matrix(tmp_path):
+    # The repo harness injects acceptance fields into client
+    # register posts, so the blocked branch is exercised by
+    # calling the moved helper inside a raw request context
+    # whose form carries no acceptance fields.
+    app = _app(tmp_path)
+    # One client request first: the app initializes its database
+    # lazily on the way in, and a bare request context skips that.
+    assert app.test_client().get("/login").status_code == 200
+    with app.test_request_context("/register", method="POST", data={
+        "username": "ph_blocked", "password": PASSWORD,
+    }):
+        response = auth_register._register_user("ph_blocked", PASSWORD)
+    assert response.status_code == 302
+    assert response.headers["Location"].startswith("/beta-accept")
+    # With both checkboxes present the acceptance is recorded,
+    # so the same helper call lands on the dashboard instead.
+    with app.test_request_context("/register", method="POST", data={
+        "username": "ph_accepted",
+        "password": PASSWORD,
+        "accept_beta": "1",
+        "accept_limits": "1",
+    }):
+        response = auth_register._register_user("ph_accepted", PASSWORD)
+    assert response.status_code == 302
+    assert "beta-accept" not in response.headers["Location"]
+
+
 def test_signup_gate_state_lives_in_extensions(tmp_path):
     app = _app(tmp_path)
     assert app.extensions["signup_gate"]["active"] == 0
