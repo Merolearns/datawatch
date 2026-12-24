@@ -134,6 +134,7 @@ APP_MODULES = [
     "ack_ceiling.py", "ack_next_delivery.py", "ack_renewal.py",
     "store_init.py", "store_init_core.py", "store_init_usernames.py", "trust_migration.py",
     "recurring_schema.py",
+    "recurring_partials.py",
     "run_history.py", "ack_alerts.py", "ack_schema.py",
     "cross_aggregate.py",
     "cross_group.py",
