@@ -171,6 +171,7 @@ APP_MODULES = [
     "events_pilot.py",
     "webhook_signing_routes.py",
     "webhook_signing_step_up.py",
+    "redos_escapes.py",
     "redos_parser.py",
     "redos_errors.py",
     "print_qr_codewords.py",

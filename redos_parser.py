@@ -4,9 +4,11 @@ Extracted verbatim from redos.py: the minimal hand-rolled regex
 parser the static checker walks. The pattern error types and the
 ASCII character sets live in redos_errors (track MK) and are
 re-exported here; redos re-exports every name so existing callers
-are unchanged. Patch redos_parser for parser behavior and
-redos_errors for the error types or sets; rebinding a name on
-redos does not affect the parser's own calls.
+are unchanged. The escape-resolution methods live in
+redos_escapes (track OG) on a mixin _Parser inherits. Patch
+redos_parser for parser behavior, redos_escapes for escape
+behavior, and redos_errors for the error types or sets; rebinding
+a name on redos does not affect the parser's own calls.
 """
 
 import re
@@ -19,9 +21,10 @@ from redos_errors import (  # noqa: F401  (re-exported)
     _WORD,
 )
 
+from redos_escapes import _EscapeMixin  # noqa: F401  (re-exported)
 
 
-class _Parser:
+class _Parser(_EscapeMixin):
     """Minimal regex parser: just enough structure to detect nested
     quantifiers and ambiguous alternation under a quantifier. Callers run
     re.compile() first, so the input is always a valid pattern."""
@@ -174,103 +177,6 @@ class _Parser:
         if negated or len(chars) > 256:
             return ("class", None)
         return ("class", frozenset(chars))
-
-    def _parse_class_escape(self):
-        # Inside [...]; returns a set of chars, or None for ANY.
-        self.i += 1  # consume backslash
-        if self.i >= self.n:
-            raise PatternUnsafeError("trailing backslash")
-        c = self.s[self.i]
-        self.i += 1
-        if c == "d":
-            return set(_DIGITS)
-        if c == "D":
-            return None
-        if c == "w":
-            return set(_WORD)
-        if c == "W":
-            return None
-        if c == "s":
-            return set(_SPACES)
-        if c == "S":
-            return None
-        if c in "bB":
-            # Inside a class, \b is the backspace character.
-            return {"\b"} if c == "b" else set()
-        return {self._escape_char(c)}
-
-    def _escape_char(self, c):
-        # Resolve a single escaped character to its literal value.
-        simple = {
-            "n": "\n",
-            "r": "\r",
-            "t": "\t",
-            "f": "\f",
-            "v": "\v",
-            "a": "\a",
-        }
-        if c in simple:
-            return simple[c]
-        if c == "x":
-            return chr(self._take_hex(2, "x"))
-        if c == "u":
-            return chr(self._take_hex(4, "u"))
-        if c == "U":
-            return chr(self._take_hex(8, "U"))
-        if c == "0":
-            # \0 plus up to two octal digits.
-            digits = ""
-            while len(digits) < 2 and self.i < self.n and self.s[self.i] in "01234567":
-                digits += self.s[self.i]
-                self.i += 1
-            return chr(int("0" + digits, 8)) if digits else "\0"
-        return c
-
-    def _take_hex(self, count, what):
-        text = self.s[self.i : self.i + count]
-        if len(text) != count:
-            raise PatternUnsafeError(f"bad \\{what} escape")
-        try:
-            value = int(text, 16)
-        except ValueError:
-            raise PatternUnsafeError(f"bad \\{what} escape") from None
-        self.i += count
-        return value
-
-    def _parse_escape(self):
-        # Outside [...]; returns an atom.
-        self.i += 1  # consume backslash
-        if self.i >= self.n:
-            raise PatternUnsafeError("trailing backslash")
-        c = self.s[self.i]
-        self.i += 1
-        if c == "d":
-            return ("class", _DIGITS)
-        if c == "D":
-            return ("class", None)
-        if c == "w":
-            return ("class", _WORD)
-        if c == "W":
-            return ("class", None)
-        if c == "s":
-            return ("class", _SPACES)
-        if c == "S":
-            return ("class", None)
-        if c in "bB":
-            return ("anchor",)
-        if c in "AZz":
-            return ("anchor",)
-        if c in "123456789":
-            return ("backref", int(c))
-        if c == "N":
-            if self.s[self.i : self.i + 1] == "{":
-                end = self.s.find("}", self.i)
-                if end == -1:
-                    raise PatternUnsafeError("bad \\N escape")
-                self.i = end + 1
-                return ("class", None)
-            return ("char", "N")
-        return ("char", self._escape_char(c))
 
     def _parse_quantifier(self):
         if self.i >= self.n:
