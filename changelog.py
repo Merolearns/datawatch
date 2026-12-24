@@ -14,6 +14,10 @@ ENTRIES = [
             "Internal maintenance: the expected "
             "group list checks moved into their "
             "own focused module, with behavior "
+            "Internal maintenance: the support "
+            "inbox paging tokens (list cursor "
+            "and snapshot) moved into their own "
+            "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the webhook "
             "signing overlap count step moved "
