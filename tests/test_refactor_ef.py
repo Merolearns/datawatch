@@ -149,6 +149,7 @@ APP_MODULES = [
     "dataset_pattern.py",
     "dataset_read.py",
     "run_read.py",
+    "run_save.py",
     "run_execution.py",
     "recurring_helpers.py", "share_links.py",
     "contract_validation.py",
