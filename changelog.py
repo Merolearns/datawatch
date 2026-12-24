@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the support "
+            "inbox paging tokens (list cursor "
+            "and snapshot) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the webhook "
             "signing overlap count step moved "
             "into its own focused module, with "
