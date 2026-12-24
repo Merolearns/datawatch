@@ -5,7 +5,12 @@ webhook_guards re-exports every name here, so existing
 callers are unchanged. Patch targets for tests are this
 module for the hourly caps; the guard storage and
 backfill reads live in webhook_hourly_store (track KY),
-re-exported here, and patches belong there.
+re-exported here, and patches belong there. The
+pending-admissions backfill transaction lives in
+webhook_hourly_backfill (track RN), re-exported here;
+the reserve path below calls it through that module and
+passes this module's _hourly_scopes binding in, so cap
+and scope patches here still govern it.
 """
 
 import hashlib
@@ -19,6 +24,16 @@ import time
 # path below calls them through the leaf module, so
 # patches there bite.
 import webhook_hourly_store as _webhook_hourly_store_module
+
+# Track RN webhook hourly split: the pending-admissions
+# backfill transaction lives in a leaf module;
+# re-exported here so every existing caller is
+# unchanged. The reserve path below calls it through
+# the leaf module, so patches there bite.
+import webhook_hourly_backfill as _webhook_hourly_backfill_module
+
+_backfill_pending = (
+    _webhook_hourly_backfill_module._backfill_pending)
 
 _hourly_guard_conn = (
     _webhook_hourly_store_module._hourly_guard_conn)
@@ -105,105 +120,10 @@ def _hourly_reserve_persisted(db_path, dataset_id, host):
         conn = _webhook_hourly_store_module._hourly_guard_conn(db_path)
         try:
             if pending:
-                conn.execute("BEGIN IMMEDIATE")
-                # Durable dedup (track CY review): if
-                # this exact pending batch already
-                # landed (ambiguous commit, caller saw
-                # failure and restored the rows), do not
-                # write or count it twice.
-                _webhook_hourly_store_module._ensure_backfill_meta(conn)
-                import hashlib as _hashlib
-                fingerprint = _hashlib.sha256(
-                    repr(sorted(
-                        (str(d), h, repr(t))
-                        for d, h, t in pending)
-                    ).encode("utf-8")).hexdigest()
-                row = conn.execute(
-                    "SELECT batch_fingerprint FROM "
-                    "webhook_backfill_meta WHERE id = 1"
-                ).fetchone()
-                if row and row[0] == fingerprint:
-                    conn.commit()
-                    backfilled = True
-                    pending = []
-                written = 0
-                expired = 0
-                for p_dataset, p_host, p_ts in pending:
-                    if p_ts <= now - 3600:
-                        expired += 1
-                        continue
-                    written += 1
-                    for scope, guard_key, _cap, _r in \
-                            _hourly_scopes(
-                                p_dataset, p_host):
-                        conn.execute(
-                            "INSERT INTO "
-                            "webhook_hourly_guard "
-                            "(scope, guard_key, ts) "
-                            "VALUES (?, ?, ?)",
-                            (scope, guard_key, p_ts))
-                if written:
-                    # Last backfill note for the ops page
-                    # (track CP), same transaction so the
-                    # note never claims a backfill that
-                    # did not land. Count and time only.
-                    _webhook_hourly_store_module._ensure_backfill_meta(conn)
-                    # Backfill history (track CR): last
-                    # ten events, same transaction, so the
-                    # ops page can show more than the most
-                    # recent recovery. Count and time only.
-                    conn.execute(
-                        "CREATE TABLE IF NOT EXISTS "
-                        "webhook_backfill_history ("
-                        "id INTEGER PRIMARY KEY "
-                        "AUTOINCREMENT, "
-                        "admissions INTEGER NOT NULL, "
-                        "backfilled_at REAL NOT NULL, "
-                        "expired INTEGER NOT NULL "
-                        "DEFAULT 0)")
-                    conn.execute(
-                        "INSERT INTO "
-                        "webhook_backfill_history "
-                        "(admissions, backfilled_at, "
-                        "expired) VALUES (?, ?, ?)",
-                        (written, now, expired))
-                    conn.execute(
-                        "DELETE FROM "
-                        "webhook_backfill_history WHERE id "
-                        "NOT IN (SELECT id FROM "
-                        "webhook_backfill_history "
-                        "ORDER BY id DESC LIMIT 10)")
-                    conn.execute(
-                        "INSERT INTO webhook_backfill_meta "
-                        "(id, admissions, backfilled_at, "
-                        "expired, total_events, "
-                        "total_admissions, "
-                        "batch_fingerprint) "
-                        "VALUES (1, ?, ?, ?, 1, ?, ?) "
-                        "ON CONFLICT(id) DO UPDATE SET "
-                        "admissions = excluded.admissions, "
-                        "backfilled_at = "
-                        "excluded.backfilled_at, "
-                        "expired = excluded.expired, "
-                        "total_events = "
-                        "webhook_backfill_meta.total_events "
-                        "+ 1, "
-                        "total_admissions = "
-                        "webhook_backfill_meta."
-                        "total_admissions + "
-                        "excluded.admissions, "
-                        "batch_fingerprint = "
-                        "excluded.batch_fingerprint",
-                        (written, now, expired, written,
-                         fingerprint))
-                conn.commit()
-                # Backfill landed: drop exactly the rows
-                # written, keeping any appended while it
-                # ran.
-                backfilled = True
-                logger.warning(
-                    "event=webhook_hourly_backfill "
-                    "admissions=%s", written)
+                backfilled, pending = (
+                    _webhook_hourly_backfill_module
+                    ._backfill_pending(
+                        conn, pending, now, _hourly_scopes))
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "DELETE FROM webhook_hourly_guard "
