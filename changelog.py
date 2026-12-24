@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the webhook "
+            "signing transition steps (ending an "
+            "overlap early and revoking a secret) "
+            "moved into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the support "
             "draft restore focus step moved into "
             "its own focused module, with "

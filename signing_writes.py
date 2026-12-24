@@ -18,8 +18,24 @@ from signing_crypto import (
 )
 from signing_purge import (
     _ensure_signing_columns,
-    _purge_expired_overlap,
     _signing_moment,
+)
+
+# Track QM: the transition writes (ending an overlap early
+# and revoking a secret) and the shared signing state
+# vocabulary live in signing_transitions.py; re-exported
+# here so every existing caller is unchanged. Patch the
+# transition helpers on signing_transitions, not here: the
+# transition path resolves its globals in the leaf. The
+# create and rotate write below binds the same sentinel,
+# exception, and choices objects from the leaf, so identity
+# holds across the chain.
+from signing_transitions import (  # noqa: E402,F401
+    SIGNING_OVERLAP_CHOICES,
+    SigningStateChanged,
+    _SIGNING_ANY,
+    end_webhook_signing_overlap,
+    revoke_webhook_signing_secret,
 )
 
 _audit = _audit_module._audit
@@ -41,19 +57,6 @@ _connect = dbconn.connect
 # rotation overlap: the previous secret, encrypted the
 # same way, keeps signing beside the new one until an
 # owner-chosen window ends or the owner ends it early.
-
-
-SIGNING_OVERLAP_CHOICES = (0, 3600, 86400, 604800)
-
-
-class SigningStateChanged(Exception):
-    """The signing state changed under a transition
-    (track DC review): a concurrent rotate, revoke,
-    or end-overlap won, so this attempt must refuse
-    plainly instead of overwriting the winner."""
-
-
-_SIGNING_ANY = object()
 
 
 def set_webhook_signing_secret(db_path, dataset_id, raw,
@@ -159,97 +162,3 @@ def set_webhook_signing_secret(db_path, dataset_id, raw,
                 overlap_seconds=overlap_seconds,
             )
     return fingerprint
-
-
-
-
-def end_webhook_signing_overlap(db_path, dataset_id,
-                                actor_user_id=None,
-                                now=None,
-                                expected_overlap_until=
-                                _SIGNING_ANY):
-    """End a rotation overlap early (track DC): the
-    previous secret stops signing at once. Audited
-    with both fingerprints and the scheduled end.
-    Returns True when an active overlap ended."""
-    moment = _signing_moment(now)
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if not _ensure_signing_columns(conn):
-            return False
-        _purge_expired_overlap(conn, dataset_id, moment)
-        row = conn.execute(
-            "SELECT fingerprint, previous_fingerprint,"
-            " overlap_until FROM webhook_signing_secrets"
-            " WHERE dataset_id = ?", (dataset_id,),
-        ).fetchone()
-        if (row is None or not row["overlap_until"]
-                or row["overlap_until"]
-                <= moment.isoformat()):
-            return False
-        if (expected_overlap_until is not _SIGNING_ANY
-                and row["overlap_until"]
-                != expected_overlap_until):
-            raise SigningStateChanged(
-                "signing state changed")
-        cur = conn.execute(
-            "UPDATE webhook_signing_secrets SET"
-            " previous_secret_enc = NULL,"
-            " previous_fingerprint = NULL,"
-            " overlap_until = NULL"
-            " WHERE dataset_id = ?"
-            " AND overlap_until = ?",
-            (dataset_id, row["overlap_until"]))
-        if cur.rowcount:
-            _audit(
-                conn, "webhook_signing_overlap_ended",
-                "Webhook signing overlap ended early; "
-                "the previous secret stops signing",
-                actor_user_id=actor_user_id,
-                dataset_id=dataset_id,
-                previous_fingerprint=(
-                    row["previous_fingerprint"]),
-                new_fingerprint=row["fingerprint"],
-                overlap_until=row["overlap_until"],
-            )
-        return cur.rowcount > 0
-
-
-def revoke_webhook_signing_secret(db_path, dataset_id,
-                                  actor_user_id=None,
-                                  expected_fingerprint=
-                                  _SIGNING_ANY):
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        _ensure_signing_columns(conn)
-        prior = conn.execute(
-            "SELECT fingerprint, previous_fingerprint,"
-            " overlap_until FROM webhook_signing_secrets"
-            " WHERE dataset_id = ?", (dataset_id,),
-        ).fetchone()
-        if expected_fingerprint is not _SIGNING_ANY:
-            current_fingerprint = (
-                prior["fingerprint"] if prior else None)
-            if current_fingerprint != expected_fingerprint:
-                raise SigningStateChanged(
-                    "signing state changed")
-        cur = conn.execute(
-            "DELETE FROM webhook_signing_secrets"
-            " WHERE dataset_id = ?", (dataset_id,),
-        )
-        if cur.rowcount:
-            _audit(
-                conn, "webhook_signing_revoked",
-                "Webhook signing secret revoked",
-                actor_user_id=actor_user_id,
-                dataset_id=dataset_id,
-                old_fingerprint=(
-                    prior["fingerprint"]
-                    if prior else None),
-                previous_fingerprint=(
-                    prior["previous_fingerprint"]
-                    if prior else None),
-                had_overlap=bool(
-                    prior and prior["overlap_until"]),
-            )
-        return cur.rowcount > 0
