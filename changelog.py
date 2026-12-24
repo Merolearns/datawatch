@@ -14,6 +14,12 @@ ENTRIES = [
             "Internal maintenance: the support "
             "inbox carry-clear salt step moved "
             "into its own focused module, with "
+            "Internal maintenance: the webhook "
+            "hourly backfill steps (admissions "
+            "granted during a database outage, "
+            "written into the saved hourly "
+            "counts on recovery) moved into "
+            "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: the CSV "
             "and delimited text record "

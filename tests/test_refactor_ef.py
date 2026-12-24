@@ -73,6 +73,7 @@ APP_MODULES = [
     "cross_core.py",
     "webhook_guards.py", "webhook_admission.py", "webhook_hourly.py",
     "webhook_hourly_store.py",
+    "webhook_hourly_backfill.py",
     "webhook_breaker.py",
     "webhook_breaker_outcome.py",
     "webhook_breaker_mirror.py",
