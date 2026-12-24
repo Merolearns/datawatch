@@ -24,22 +24,13 @@ support_schema.py (track JN) and are re-exported here
 identically. Registration order note: the support rules now register
 after the remaining pilot rules instead of interleaved; no support
 pattern overlaps a remaining pilot pattern (distinct literals and
-int converters), so matching precedence is unchanged.
+int converters), so matching precedence is unchanged. The route
+access guards moved to support_route_guards.py (track QP) and
+are re-exported here identically.
 """
 
 import datetime
-import functools
 
-from flask import (
-    abort,
-    current_app,
-    redirect,
-    request,
-    session,
-    url_for,
-)
-
-import store
 import support_drafts
 import support_notes
 
@@ -115,10 +106,6 @@ from support_helpers import (  # noqa: F401
 # Pilot success bar from the plan verdict: same contract on 3 or more
 
 
-def _db():
-    return current_app.config["DB_PATH"]
-
-
 # Track JN schema split: support tables and migrations live in
 # support_schema.py; re-exported here so every existing
 # caller is unchanged. Patch support_schema for moved names.
@@ -128,30 +115,16 @@ from support_schema import (  # noqa: F401
 )
 
 
-def _login_required(view):
-    @functools.wraps(view)
-    def wrapped(*args, **kwargs):
-        if not session.get("user_id"):
-            if request.method == "GET":
-                return redirect(
-                    url_for("login", next=request.full_path.rstrip("?"))
-                )
-            return redirect(url_for("login"))
-        return view(*args, **kwargs)
-
-    return wrapped
-
-
-def _admin_required(view):
-    @functools.wraps(view)
-    def wrapped(*args, **kwargs):
-        user = store.get_user_by_id(_db(), session.get("user_id"))
-        if not user or not user["is_admin"]:
-            abort(404)
-        return view(*args, **kwargs)
-
-    return wrapped
-
+# Track QP guards split: the database path helper and the
+# login/admin guard decorators live in
+# support_route_guards.py; re-exported here so every
+# existing caller is unchanged. Patch support_route_guards
+# for the moved names.
+from support_route_guards import (  # noqa: F401
+    _admin_required,
+    _db,
+    _login_required,
+)
 
 
 def purge_expired_drafts(db_path, now=None):
