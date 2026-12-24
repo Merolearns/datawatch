@@ -122,61 +122,12 @@ def get_personal_workspace(db_path, user_id):
         ).fetchone()
         return dict(row) if row else None
 
-SETTINGS_FIELDS = (
-    "source_url",
-    "source_header_name",
-    "source_header_value",
-    "source_header_host",
-    "webhook_url",
-    "freshness_time",
-    "freshness_utc_offset_minutes",
-    "row_count_change_pct",
-    "email_alerts",
-    "expected_interval_days",
-)
+import dataset_settings as _dataset_settings_module
 
-def get_dataset_settings(db_path, dataset_id):
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM dataset_settings WHERE dataset_id = ?", (dataset_id,)
-        ).fetchone()
-    result = {field: None for field in SETTINGS_FIELDS}
-    result["email_alerts"] = 0
-    if row:
-        result.update({field: row[field] for field in SETTINGS_FIELDS})
-    result["email_alerts"] = 1 if result["email_alerts"] else 0
-    return result
-
-def upsert_dataset_settings(db_path, dataset_id, settings):
-    values = [settings.get(field) for field in SETTINGS_FIELDS]
-    # Partial settings dicts are valid callers; email_alerts is NOT NULL.
-    values[SETTINGS_FIELDS.index("email_alerts")] = (
-        1 if settings.get("email_alerts") else 0
-    )
-    with _connect(db_path) as conn:
-        conn.execute(
-            f"""
-            INSERT INTO dataset_settings (dataset_id, {", ".join(SETTINGS_FIELDS)}, updated_at)
-            VALUES (?, {", ".join("?" for _ in SETTINGS_FIELDS)}, ?)
-            ON CONFLICT(dataset_id) DO UPDATE SET
-                {", ".join(f"{f} = excluded.{f}" for f in SETTINGS_FIELDS)},
-                updated_at = excluded.updated_at
-            """,
-            (dataset_id, *values, _utc_now()),
-        )
-
-def list_freshness_settings(db_path):
-    with _connect(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT s.dataset_id, s.freshness_time, s.freshness_utc_offset_minutes,
-                   d.name, d.created_at
-            FROM dataset_settings s JOIN datasets d ON d.id = s.dataset_id
-            WHERE s.freshness_time IS NOT NULL
-              AND d.archived_at IS NULL
-            """
-        ).fetchall()
-        return [dict(row) for row in rows]
+SETTINGS_FIELDS = _dataset_settings_module.SETTINGS_FIELDS
+get_dataset_settings = _dataset_settings_module.get_dataset_settings
+upsert_dataset_settings = _dataset_settings_module.upsert_dataset_settings
+list_freshness_settings = _dataset_settings_module.list_freshness_settings
 
 def usage_counts(db_path, user_id, now=None):
     now = now or timeutil.utc_now()

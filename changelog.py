@@ -15,6 +15,10 @@ ENTRIES = [
             "limit review lookup and confirmation "
             "step moved into its own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the dataset "
+            "settings storage steps moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the job queue "
             "status reporting and old job cleanup "
             "steps moved into their own focused "
