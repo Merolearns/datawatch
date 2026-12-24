@@ -29,6 +29,7 @@ APP_MODULES = [
     "checker_templates_accounting.py",
     "checker_templates_crm.py",
     "checker_templates_core.py",
+    "checker_templates_shopify.py",
     "checker_templates_woo.py",
     "checker_gate.py", "measurement_hooks.py", "measurement_routes.py", "measurement_render.py", "measurement_context.py",
     "measurement_response.py",

@@ -1,14 +1,16 @@
 """Commerce, contacts, and journal vendor templates for the free
 checker (track MZ).
 
-The Shopify product, HubSpot contacts, and QuickBooks Online
-journal template definitions: their extra row checks and registry
-entries. checker_templates re-exports every name here so existing
-callers are unchanged. checker_templates_core is canonical for
-patching these names. The WooCommerce product definition lives in
-checker_templates_woo (track NH) and is re-exported here, so the
-combined registry in checker_templates keeps its established
-order, with the WooCommerce entry after the CRM group.
+The HubSpot contacts and QuickBooks Online journal template
+definitions: their extra row checks and registry entries.
+checker_templates re-exports every name here so existing callers
+are unchanged. checker_templates_core is canonical for patching
+the names that live here. The Shopify product definition lives in
+checker_templates_shopify (track NS) and the WooCommerce product
+definition lives in checker_templates_woo (track NH); both are
+re-exported here, so the combined registry in checker_templates
+keeps its established order, with the WooCommerce entry after the
+CRM group.
 """
 
 import datetime
@@ -26,26 +28,11 @@ from checker_templates_woo import (  # noqa: F401  (re-exported)
 )
 
 
-TF = ["true", "false"]
-
-
-def _shopify_checks(rows, out=None):
-    """A row with a blank Title is a variant/image row and must carry the
-    product's URL handle."""
-    out = [] if out is None else out
-    for i, row in enumerate(rows, 1):
-        if not row.get("Title", "").strip() and not row.get("URL handle", "").strip():
-            out.append(
-                _violation(
-                    i,
-                    "Title",
-                    "shopify_title",
-                    "Title is blank, so URL handle is needed to "
-                    "attach this variant or image row to a product",
-                    "",
-                )
-            )
-    return out, len(rows)
+from checker_templates_shopify import (  # noqa: F401  (re-exported)
+    SHOPIFY_TEMPLATES,
+    TF,
+    _shopify_checks,
+)
 
 
 def _journal_checks(rows, out=None):
@@ -126,72 +113,7 @@ def _journal_checks(rows, out=None):
 
 
 CORE_TEMPLATES = {
-    # https://help.shopify.com/en/manual/products/import-export/using-csv#csv-file-description
-    "shopify-products": {
-        "name": "Shopify product import",
-        "vendor": "Shopify",
-        "summary": "Check a Shopify product CSV before you import it.",
-        "description": (
-            "Validates the columns Shopify documents for product imports: URL "
-            "handles with only letters, numbers, and dashes, prices and costs "
-            "of 0 or more, whole-number inventory and weights, and the fixed "
-            "values Shopify accepts for status, tax, inventory tracker, "
-            "weight unit, and true/false fields. Rows with a blank Title are "
-            "treated as variant or image rows and must carry a URL handle."
-        ),
-        "source": "https://help.shopify.com/en/manual/products/import-export/using-csv#csv-file-description",
-        "must_have": {"Title"},
-        "checks": _shopify_checks,
-        "columns": [
-            _col("Title"),
-            _col("URL handle", pattern="[A-Za-z0-9-]+"),
-            *[
-                _col(n)
-                for n in (
-                    "Description",
-                    "Vendor",
-                    "Product category",
-                    "Type",
-                    "Tags",
-                    "Collection",
-                )
-            ],
-            _col("Published on online store", allowed=TF),
-            # Shopify: when the Status column is present it needs a value.
-            # Columns absent from the file are left out of the contract.
-            _col("Status", required=True, allowed=["active", "draft", "archived"]),
-            *[_col(f"Option{i} {k}") for i in (1, 2, 3) for k in ("name", "value")],
-            _col("SKU"),
-            _col("Barcodes"),
-            *[
-                _col(n, "number", min=0)
-                for n in ("Price", "Compare-at price", "Cost per item")
-            ],
-            _col("Charge tax", allowed=TF),
-            _col(
-                "Inventory tracker",
-                allowed=["shopify", "shipwire", "amazon_marketplace_web"],
-            ),
-            _col("Inventory quantity", "integer"),
-            _col("Continue selling when out of stock", allowed=["deny", "continue"]),
-            _col("Weight value (grams)", "integer", min=0),
-            _col("Weight unit for display", allowed=["g", "kg", "lb", "oz"]),
-            _col("Requires shipping", allowed=TF),
-            _col("Fulfillment service"),
-            *[
-                _col(n)
-                for n in (
-                    "Product image URL",
-                    "Variant image URL",
-                    "Image alt text",
-                    "SEO title",
-                    "SEO description",
-                )
-            ],
-            _col("Image position", "integer", min=1),
-            _col("Gift card", allowed=TF),
-        ],
-    },
+    **SHOPIFY_TEMPLATES,
     # https://knowledge.hubspot.com/properties/hubspots-default-contact-properties
     # https://knowledge.hubspot.com/import-and-export/understand-the-import-tool
     # https://knowledge.hubspot.com/records/use-lifecycle-stages
