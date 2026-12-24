@@ -15,6 +15,10 @@ ENTRIES = [
             "file download step moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the template "
+            "suggestion step for uploaded files "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the manual "
             "source fetch step moved into its "
             "own focused module, with behavior "
