@@ -12,13 +12,17 @@ below. The thread version stamp and stale-warning checks
 live in support_inbox_thread_version.py (track RK) and
 are re-exported below. The final-reply insert and the
 event recording live in support_inbox_writes.py
-(track RM) and are re-exported below.
+(track RM) and are re-exported below. The carry-clear
+salt body lives in support_inbox_salt.py (track RO);
+the public name stays here as a thin wrapper, because
+a pre-existing pin holds its module home on this module
+(the track RM residency pin, the track RC wrapper
+precedent). Patch support_inbox_salt for the salt body.
 """
 
-import re
-import secrets
-
-from flask import session
+from support_inbox_salt import (
+    _carry_clear_salt as _salt_body,
+)
 
 from support_inbox_paging import (  # noqa: F401  (re-exported)
     _cursor_arg,
@@ -42,18 +46,8 @@ from support_inbox_writes import (  # noqa: F401  (re-exported)
 def _carry_clear_salt():
     """Per-session salt for cross-tab clear hashes (CM).
 
-    The storage signal carries only a hash of the
-    cleared text; unsalted, a short paste could be
-    guessed back from that hash by anyone who read it
-    inside its brief lifetime. The salt lives in the
-    signed session and is rendered only on the admin
-    support page, so every tab of this session hashes
-    alike while the signal alone reveals nothing
-    guessable. A new sign-in mints a fresh salt.
+    Thin wrapper over support_inbox_salt._carry_clear_salt;
+    see that module for the salt semantics. The wrapper
+    keeps this name's module home on support_inbox_core.
     """
-    salt = session.get("carry_clear_salt")
-    if not isinstance(salt, str) or \
-            not re.fullmatch(r"[0-9a-f]{32}", salt):
-        salt = secrets.token_hex(16)
-        session["carry_clear_salt"] = salt
-    return salt
+    return _salt_body()
