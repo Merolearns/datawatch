@@ -13,6 +13,8 @@ ENTRIES = [
         "items": [
             "Internal maintenance: the group "
             "rename apply step moved into its "
+            "Internal maintenance: the dataset "
+            "contract edit step moved into its "
             "own focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the support "
