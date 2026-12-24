@@ -66,7 +66,7 @@ APP_MODULES = [
     "support_draft_discard.py",
     "support_draft_parking.py",
     "support_draft_versioning.py",
-    "support_notes.py", "parsers.py", "text_intake.py", "decimal_commas.py", "json_parsers.py", "json_sniff.py", "json_key_precheck.py", "json_cell_values.py", "xlsx_parsers.py",
+    "support_notes.py", "parsers.py", "csv_parsing.py", "text_intake.py", "decimal_commas.py", "json_parsers.py", "json_sniff.py", "json_key_precheck.py", "json_cell_values.py", "xlsx_parsers.py",
     "parser_caps.py", "cross_rules.py",
     "cross_evaluate.py",
     "cross_row_rules.py",
