@@ -11,6 +11,10 @@ attachment moved to builder_cross_options.py in track OD;
 builder_cross_parse re-exports them identically. The option
 attachment resolves the readers through builder_cross_options;
 the parser resolves them through its own module globals.
+The per-kind rule construction moved to
+builder_cross_parse_kinds.py in track RF; builder_cross_parse
+re-exports the builder identically and resolves it through its
+own module globals.
 Pinned by tests/test_builder_cross_parse_mi.py.
 """
 
@@ -21,6 +25,10 @@ from builder_cross_options import (  # noqa: F401  (re-exported)
     _form_field,
     _form_lines,
     _form_tolerance,
+)
+
+from builder_cross_parse_kinds import (  # noqa: F401  (re-exported)
+    _build_cross_rule,
 )
 
 
@@ -91,150 +99,15 @@ def _parse_cross_rules_form(form):
             "sum_equals_column", "group_sum_equals_column",
         ):
             return None, "Pick a cross-field rule kind from the list."
-        left = field(lefts, i)
-        right = field(rights, i)
-        if kind == "date_order":
-            rule = {"kind": kind, "left": left, "right": right}
-        elif kind == "compare":
-            rule = {
-                "kind": kind,
-                "left": left,
-                "op": field(ops, i),
-                "right": right,
-            }
-            value, error = tolerance(tolerances, i, "tolerance")
-            if error:
-                return None, error
-            if value is not None:
-                rule["tolerance"] = value
-        elif kind == "product":
-            rule = {
-                "kind": kind,
-                "left": left,
-                "right": right,
-                "result": field(results, i),
-            }
-            value, error = tolerance(tolerances, i, "tolerance")
-            if error:
-                return None, error
-            if value is not None:
-                rule["tolerance"] = value
-            value, error = tolerance(
-                relatives, i, "relative tolerance"
-            )
-            if error:
-                return None, error
-            if value is not None:
-                rule["relative_tolerance"] = value
-        elif kind == "required_if":
-            rule = {
-                "kind": kind,
-                "when_column": left,
-                "when_value": field(when_values, i),
-                "column": right,
-            }
-        elif kind in ("sum_equals", "sum_equals_column", "balance"):
-            if kind == "balance":
-                rule = {"kind": kind, "left": left, "right": right}
-            elif kind == "sum_equals_column":
-                rule = {
-                    "kind": "sum_equals",
-                    "column": left,
-                    "expected_column": right,
-                }
-            else:
-                value, error = tolerance(expecteds, i, "expected total")
-                if error:
-                    return None, error
-                if value is None:
-                    return None, (
-                        "A sum rule needs its expected total; type it, "
-                        "or pick the sum-equals-total-column kind."
-                    )
-                rule = {
-                    "kind": "sum_equals",
-                    "column": left,
-                    "expected": value,
-                }
-            value, error = tolerance(tolerances, i, "tolerance")
-            if error:
-                return None, error
-            if value is not None:
-                rule["tolerance"] = value
-        elif kind == "total_band":
-            rule = {"kind": kind, "column": left}
-            for values, key, label in (
-                (minimums, "min", "minimum"),
-                (maximums, "max", "maximum"),
-            ):
-                value, error = tolerance(values, i, label)
-                if error:
-                    return None, error
-                if value is not None:
-                    rule[key] = value
-        elif kind == "row_count_band":
-            rule = {"kind": kind}
-            for values, key, label in (
-                (minimums, "min_rows", "minimum rows"),
-                (maximums, "max_rows", "maximum rows"),
-            ):
-                raw = field(values, i)
-                if not raw:
-                    continue
-                try:
-                    rule[key] = int(raw)
-                except ValueError:
-                    return None, (
-                        f"Cross-field rule {label} must be a whole "
-                        "number."
-                    )
-        elif kind == "group_unique":
-            rule = {"kind": kind, "column": left, "group_by": right}
-        elif kind in ("group_sum_equals", "group_sum_equals_column"):
-            if kind == "group_sum_equals_column":
-                rule = {
-                    "kind": "group_sum_equals",
-                    "column": left,
-                    "group_by": right,
-                    "expected_column": field(results, i),
-                }
-            else:
-                value, error = tolerance(expecteds, i, "expected subtotal")
-                if error:
-                    return None, error
-                if value is None:
-                    return None, (
-                        "A group sum rule needs the subtotal every "
-                        "group must reach; type it, or pick the "
-                        "group-sum-to-subtotal-column kind."
-                    )
-                rule = {
-                    "kind": "group_sum_equals",
-                    "column": left,
-                    "group_by": right,
-                    "expected": value,
-                }
-            value, error = tolerance(tolerances, i, "tolerance")
-            if error:
-                return None, error
-            if value is not None:
-                rule["tolerance"] = value
-        else:  # group_count_band
-            rule = {"kind": kind, "group_by": left}
-            for values, key, label in (
-                (minimums, "min_rows", "minimum rows per group"),
-                (maximums, "max_rows", "maximum rows per group"),
-            ):
-                raw = field(values, i)
-                if not raw:
-                    continue
-                try:
-                    rule[key] = int(raw)
-                except ValueError:
-                    return None, (
-                        f"Cross-field rule {label} must be a whole "
-                        "number."
-                    )
+        rule, error = _build_cross_rule(
+            kind, i, field, tolerance,
+            lefts=lefts, ops=ops, rights=rights, results=results,
+            tolerances=tolerances, relatives=relatives,
+            when_values=when_values, expecteds=expecteds,
+            minimums=minimums, maximums=maximums,
+        )
+        if error is not None:
+            return None, error
         error = _attach_rule_options(
             rule, i, filter_columns, filter_values, expected_groups,
             expected_lists, strict_groups, rule_severities,

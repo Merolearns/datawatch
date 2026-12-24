@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the per-kind "
+            "rule building steps of the contract "
+            "builder form parser moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the QR "
             "code mask patterns and format "
             "information steps moved into "
