@@ -14,6 +14,8 @@ ENTRIES = [
             "Internal maintenance: the support "
             "thread version stamp and the "
             "stale-thread warning steps moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the "
             "acknowledgement excess tally "
             "steps (the per-guard tallies "
