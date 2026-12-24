@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the cross-rule "
+            "and expected-list checking for the "
+            "free checker moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the support "
             "draft version bookkeeping moved "
             "into its own focused module, with "
