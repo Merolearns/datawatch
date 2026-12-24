@@ -2,13 +2,23 @@
 
 Byte mode, error correction level M, versions 1 to 10: function
 pattern placement, data placement, mask selection by penalty
-score, format information, and the inline SVG rendering.
-Extracted verbatim from print_identity, which re-exports every
-name here. Patch print_qr_matrix for leaf-internal calls; patch
-print_identity only for its resident verification_code lookups.
+score, and the inline SVG rendering. The mask patterns and the
+format information live in print_qr_format and are re-exported
+here; qr_matrix resolves them through this module's globals, but
+_apply_format resolves _format_bits through the leaf, so patch
+print_qr_format._format_bits for the format computation.
+Extracted verbatim from print_identity, which re-exports
+every name here. Patch print_qr_matrix for leaf-internal calls;
+patch print_identity only for its resident verification_code
+lookups.
 """
 
 from print_qr_codewords import _data_codewords, _pick_version
+from print_qr_format import (  # noqa: F401
+    _MASKS,
+    _apply_format,
+    _format_bits,
+)
 
 
 _ALIGNMENT = {
@@ -111,48 +121,6 @@ def _place_data(modules, codewords, version):
     return modules
 
 
-_MASKS = [
-    lambda r, c: (r + c) % 2 == 0,
-    lambda r, c: r % 2 == 0,
-    lambda r, c: c % 3 == 0,
-    lambda r, c: (r + c) % 3 == 0,
-    lambda r, c: (r // 2 + c // 3) % 2 == 0,
-    lambda r, c: (r * c) % 2 + (r * c) % 3 == 0,
-    lambda r, c: ((r * c) % 2 + (r * c) % 3) % 2 == 0,
-    lambda r, c: ((r + c) % 2 + (r * c) % 3) % 2 == 0,
-]
-
-
-def _format_bits(mask):
-    # Level M indicator bits are 00; 5 data bits, 10 BCH bits,
-    # XOR mask 0x5412.
-    data = mask
-    rem = data
-    for _ in range(10):
-        rem = (rem << 1) ^ ((rem >> 9) * 0x537)
-    return ((data << 10) | (rem & 0x3FF)) ^ 0x5412
-
-
-def _apply_format(modules, mask):
-    size = len(modules)
-    bits = _format_bits(mask)
-
-    def bit(i):
-        return (bits >> i) & 1 == 1
-
-    for i in range(6):
-        modules[i][8] = bit(i)
-    modules[7][8] = bit(6)
-    modules[8][8] = bit(7)
-    modules[8][7] = bit(8)
-    for i in range(9, 15):
-        modules[8][14 - i] = bit(i)
-    for i in range(8):
-        modules[8][size - 1 - i] = bit(i)
-    for i in range(8, 15):
-        modules[size - 15 + i][8] = bit(i)
-    modules[size - 8][8] = True
-    return modules
 
 
 def _penalty(modules):
