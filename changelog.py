@@ -16,6 +16,10 @@ ENTRIES = [
             "overlap early and revoking a secret) "
             "moved into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the public "
+            "file check step moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the support "
             "draft restore focus step moved into "
             "its own focused module, with "
