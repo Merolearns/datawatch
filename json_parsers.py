@@ -4,14 +4,20 @@ Extracted verbatim from parsers.py (track HB). parsers re-exports
 every name here so existing callers are unchanged. Shared parser
 caps live in parser_caps and are read dynamically through that
 module; patch parser_caps (and this module for the JSON constants)
-in tests, not parsers.
+in tests, not parsers. Flat value conversion (the duplicate-key
+object hook, the constant hook, and cell text) lives in
+json_cell_values (track OR); re-exported here.
 """
 
 import json
-import math
 import time
 
 import parser_caps
+from json_cell_values import (  # noqa: F401
+    _json_constant,
+    _json_object,
+    json_cell_text,
+)
 from json_key_precheck import (  # noqa: F401
     JSON_PRECHECK_MIN_BYTES,
     JSON_SEGMENT_TRIGGER,
@@ -68,55 +74,6 @@ def sniff_json_kind(data):
         if isinstance(value, dict):
             return "ndjson"
     return None
-
-
-def _json_object(pairs):
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError(f"Duplicate key {key!r} in a JSON object.")
-        obj[key] = value
-    return obj
-
-
-def _json_constant(name):
-    raise ValueError(f"JSON value {name} is not allowed; use null for missing.")
-
-
-def json_cell_text(value, row_no, column) -> str:
-    """Flat JSON value to cell text. Nested objects/arrays are refused:
-    a contract column is one value, and silently stringifying structure
-    would hide a shape change in the delivery."""
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        if value.bit_length() > 333:
-            raise ValueError(
-                f"Row {row_no} column {column!r} holds a number too large "
-                "to check."
-            )
-        return str(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError(
-                f"Row {row_no} column {column!r} holds a non-finite number."
-            )
-        if value.is_integer() and abs(value) < 1e16:
-            return str(int(value))
-        return repr(value)
-    if isinstance(value, str):
-        if "\x00" in value:
-            raise ValueError(
-                f"Row {row_no} column {column!r} contains a NUL character."
-            )
-        return value
-    raise ValueError(
-        f"Row {row_no} column {column!r} holds a nested "
-        f"{'object' if isinstance(value, dict) else 'array'}; only flat "
-        "values (text, number, boolean, null) can be checked."
-    )
 
 
 def parse_json_bytes(
