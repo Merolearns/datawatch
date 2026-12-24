@@ -2,16 +2,26 @@
 
 Extracted verbatim from builder_cross_forms.py: the
 cross-field rule form parser. Leaf module: imports only
-math and engine, never builder_cross_forms, builder_forms,
-builder_routes, or app. builder_cross_forms re-exports the
-parser identically, so existing callers are unchanged.
-Patch target for the parser is builder_cross_parse.
+engine and builder_cross_options, never builder_cross_forms,
+builder_forms, builder_routes, or app. builder_cross_forms
+re-exports the parser identically, so existing callers are
+unchanged. Patch target for the parser is builder_cross_parse.
+The shared form field readers and the per-rule option
+attachment moved to builder_cross_options.py in track OD;
+builder_cross_parse re-exports them identically. The option
+attachment resolves the readers through builder_cross_options;
+the parser resolves them through its own module globals.
 Pinned by tests/test_builder_cross_parse_mi.py.
 """
 
-import math
-
 import engine
+
+from builder_cross_options import (  # noqa: F401  (re-exported)
+    _attach_rule_options,
+    _form_field,
+    _form_lines,
+    _form_tolerance,
+)
 
 
 def _parse_cross_rules_form(form):
@@ -45,30 +55,8 @@ def _parse_cross_rules_form(form):
     expected_lists = form.getlist("rule_expected_list")
     strict_groups = form.getlist("rule_strict_groups")
 
-    def field(values, i):
-        return values[i].strip() if i < len(values) else ""
-
-    def lines(values, i):
-        # One value per line, so values containing commas work.
-        if i >= len(values):
-            return []
-        return [
-            value.strip()
-            for value in values[i].splitlines()
-            if value.strip()
-        ]
-
-    def tolerance(values, i, label):
-        raw = field(values, i)
-        if not raw:
-            return None, None
-        try:
-            number = float(raw)
-        except ValueError:
-            return None, f"Cross-field rule {label} must be a number."
-        if not math.isfinite(number):
-            return None, f"Cross-field rule {label} must be a finite number."
-        return number, None
+    field = _form_field
+    tolerance = _form_tolerance
 
     rules = []
     for i, raw_kind in enumerate(kinds):
@@ -247,63 +235,11 @@ def _parse_cross_rules_form(form):
                         f"Cross-field rule {label} must be a whole "
                         "number."
                     )
-        # Optional row filter on aggregate and grouped rules:
-        # count only rows whose filter column matches one of the
-        # typed values, one per line so commas in values work.
-        filter_column = field(filter_columns, i)
-        values = lines(filter_values, i)
-        if filter_column or values:
-            if rule["kind"] not in engine.FILTERABLE_KINDS:
-                return None, (
-                    "Only sum, balance, total band, and grouped "
-                    "rules can count filtered rows; clear the "
-                    "filter fields on this rule."
-                )
-            if not filter_column or not values:
-                return None, (
-                    "A filtered rule needs both a filter column "
-                    "and the values that count, or neither."
-                )
-            rule["filter_column"] = filter_column
-            rule["filter_values"] = values
-        # Optional expected groups on grouped rules: groups that
-        # must arrive every delivery, one per line; strict mode
-        # also flags arrived groups outside the list.
-        groups = lines(expected_groups, i)
-        list_name = field(expected_lists, i)
-        strict = field(strict_groups, i)
-        if groups or list_name or strict:
-            if rule["kind"] not in engine.GROUP_KINDS:
-                return None, (
-                    "Only grouped rules can expect named groups; "
-                    "clear the expected groups on this rule."
-                )
-            if strict not in ("", "yes"):
-                return None, "Strict groups is on or off."
-            if groups and list_name:
-                return None, (
-                    "A grouped rule takes its expected groups from "
-                    "one place: the typed list or a named list, "
-                    "not both. Clear one of them."
-                )
-            if strict == "yes" and not groups and not list_name:
-                return None, (
-                    "Strict groups needs the expected group list "
-                    "it compares against, one group per line, or "
-                    "a named list."
-                )
-            if groups:
-                rule["expected_groups"] = groups
-            if list_name:
-                rule["expected_list"] = list_name
-            if strict == "yes":
-                rule["strict_groups"] = True
-        severity = field(rule_severities, i)
-        if severity == "warning":
-            rule["severity"] = "warning"
-        elif severity not in ("", "error"):
-            return None, (
-                "Cross-field rule severity must be error or warning."
-            )
+        error = _attach_rule_options(
+            rule, i, filter_columns, filter_values, expected_groups,
+            expected_lists, strict_groups, rule_severities,
+        )
+        if error is not None:
+            return None, error
         rules.append(rule)
     return rules, None
