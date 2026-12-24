@@ -161,6 +161,7 @@ APP_MODULES = [
     "cross_validation_count_bands.py",
     "cross_validation_helpers.py",
     "expected_groups.py",
+    "expected_group_validation.py",
     "schedules_alerts.py",
     "webhook_delivery.py",
     "webhook_test_send.py",
