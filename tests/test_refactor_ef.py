@@ -24,6 +24,7 @@ APP_MODULES = [
     "engine.py", "violation_counts.py", "column_value_checks.py", "events.py", "events_schema.py", "mailer.py", "mail_probe_key.py", "mail_config.py", "mail_circuit.py", "mail_circuit_outcome.py", "mail_circuit_probe.py", "mail_caps.py", "mail_usage.py", "mail_guard_state.py", "monitor.py", "rename_transition_alerts.py", "pilot.py", "pilot_dashboard_routes.py", "pilot_terms_routes.py",
     "checker_templates_backoffice.py",
     "checker_templates_items.py",
+    "checker_templates_klaviyo.py",
     "checker_templates_accounting.py",
     "checker_templates_crm.py",
     "checker_templates_core.py",
