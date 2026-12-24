@@ -3,6 +3,8 @@
 Extracted verbatim from store.py; store re-exports every moved
 name here so existing callers are unchanged. Patch store_init
 for internal calls. The logger keeps the historical store name.
+Track OI: the core table creation moved to store_init_core;
+store_init re-exports it.
 """
 
 import logging
@@ -27,6 +29,7 @@ _init_user_timezone = _webhook_email_tags_module._init_user_timezone
 _init_tags = _webhook_email_tags_module._init_tags
 _migrate_trust = _trust_migration_module._migrate_trust
 normalize_identity = _users_settings_module.normalize_identity
+from store_init_core import _init_core_schema
 from store_init_usernames import (
     _normalize_existing_usernames,
 )
@@ -56,128 +59,7 @@ def init_db(db_path) -> None:
             log.warning(
                 "event=wal_unavailable error_type=%s", type(exc).__name__
             )
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY,
-                username TEXT UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS datasets (
-                id INTEGER PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                contract_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS runs (
-                id INTEGER PRIMARY KEY,
-                dataset_id INTEGER NOT NULL,
-                filename TEXT NOT NULL,
-                score REAL NOT NULL,
-                errors INTEGER NOT NULL,
-                warnings INTEGER NOT NULL,
-                total_rows INTEGER NOT NULL,
-                checks_run INTEGER NOT NULL,
-                column_stats_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS violations (
-                id INTEGER PRIMARY KEY,
-                run_id INTEGER NOT NULL,
-                row_no INTEGER,
-                column_name TEXT,
-                rule TEXT NOT NULL,
-                severity TEXT NOT NULL,
-                message TEXT NOT NULL,
-                value TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS schedules (
-                id INTEGER PRIMARY KEY,
-                dataset_id INTEGER UNIQUE NOT NULL,
-                interval_minutes INTEGER NOT NULL DEFAULT 60,
-                enabled INTEGER NOT NULL DEFAULT 0,
-                last_run_at TEXT,
-                next_run_at TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS alert_rules (
-                dataset_id INTEGER PRIMARY KEY,
-                score_below REAL,
-                errors_above INTEGER
-            );
-
-            CREATE TABLE IF NOT EXISTS alerts (
-                id INTEGER PRIMARY KEY,
-                dataset_id INTEGER NOT NULL,
-                run_id INTEGER,
-                rule TEXT NOT NULL,
-                message TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                acknowledged INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS support_messages (
-                id INTEGER PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                subject TEXT NOT NULL,
-                body TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                handled_at TEXT,
-                closed_at TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS support_replies (
-                id INTEGER PRIMARY KEY,
-                message_id INTEGER NOT NULL,
-                author TEXT NOT NULL,
-                body TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                final INTEGER NOT NULL DEFAULT 0,
-                was_final INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS support_notes (
-                id INTEGER PRIMARY KEY,
-                message_id INTEGER NOT NULL,
-                author TEXT,
-                body TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                corrects_note_id INTEGER
-            );
-
-            CREATE TABLE IF NOT EXISTS support_events (
-                id INTEGER PRIMARY KEY,
-                message_id INTEGER NOT NULL,
-                event TEXT NOT NULL,
-                actor TEXT,
-                detail TEXT,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS support_drafts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                operator_user_id INTEGER NOT NULL,
-                message_id INTEGER NOT NULL,
-                kind TEXT NOT NULL,
-                body TEXT NOT NULL,
-                final INTEGER NOT NULL DEFAULT 0,
-                corrects_note_id INTEGER,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS pending_contracts (
-                token TEXT PRIMARY KEY,
-                contract_json TEXT NOT NULL,
-                expires_at REAL NOT NULL
-            );
-            """
-        )
+        _init_core_schema(conn)
         # Migrate databases created before Phase 2: add the new columns
         # when they are missing. Existing data is left untouched.
         _add_column_if_missing(conn, "runs", "profile_json", "TEXT")

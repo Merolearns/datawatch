@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the core "
+            "database table setup moved into "
+            "its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the pattern "
             "safety checker's escape handling "
             "moved into its own focused module, "
