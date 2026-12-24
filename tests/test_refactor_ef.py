@@ -159,6 +159,7 @@ APP_MODULES = [
     "run_execution.py",
     "recurring_helpers.py", "share_links.py", "share_access.py",
     "contract_validation.py",
+    "contract_semantics.py",
     "row_validation.py",
     "signing_crypto.py",
     "events_report.py",
