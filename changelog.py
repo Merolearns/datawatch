@@ -15,6 +15,10 @@ ENTRIES = [
             "source fetch step moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the shared "
+            "file download steps moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the dataset "
             "and run page panel data moved into "
             "its own focused module, with "

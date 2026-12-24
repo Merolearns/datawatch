@@ -160,7 +160,7 @@ APP_MODULES = [
     "run_read.py",
     "run_save.py",
     "run_execution.py",
-    "recurring_helpers.py", "share_links.py", "share_access.py",
+    "recurring_helpers.py", "share_links.py", "share_access.py", "share_downloads.py",
     "contract_validation.py",
     "contract_semantics.py",
     "row_validation.py",
