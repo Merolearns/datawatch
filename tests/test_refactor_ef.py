@@ -73,6 +73,7 @@ APP_MODULES = [
     "webhook_breaker_probe.py",
     "webhook_queue.py",
     "primitives.py", "alerts.py",
+    "alerts_freshness.py",
     "ack_alert_lifecycle.py", "ack_alert_dispatch.py",
     "ack_review_deadline_alerts.py",
     "ack_routes.py", "ack_review_routes.py", "ack_action_routes.py",
