@@ -61,6 +61,7 @@ APP_MODULES = [
     "support_draft_display.py",
     "support_draft_preview.py",
     "support_draft_redaction.py",
+    "support_draft_discard.py",
     "support_draft_parking.py",
     "support_draft_versioning.py",
     "support_notes.py", "parsers.py", "text_intake.py", "decimal_commas.py", "json_parsers.py", "json_key_precheck.py", "json_cell_values.py", "xlsx_parsers.py",
