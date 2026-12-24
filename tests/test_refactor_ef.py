@@ -36,7 +36,7 @@ APP_MODULES = [
     "checker_templates_woo.py",
     "checker_gate.py", "measurement_hooks.py", "measurement_routes.py", "measurement_render.py", "measurement_context.py",
     "measurement_response.py",
-    "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "trust_email_routes.py", "admin_ops.py",
+    "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "trust_dataset_routes.py", "trust_email_routes.py", "admin_ops.py",
     "ingest_account.py",
     "ingest_admission.py",
     "account_page_routes.py",
