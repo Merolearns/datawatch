@@ -120,6 +120,7 @@ APP_MODULES = [
     "support_admin_list.py",
     "datasets.py", "ack_core.py", "ack_cadence.py", "ack_deviation.py",
     "dataset_digest.py",
+    "dataset_render.py",
     "contracts.py", "contract_clone.py", "contract_allowed.py", "ack_allocation.py", "ack_refill.py",
     "webhook_email_tags.py", "dataset_tags.py", "email_tokens.py",
     "user_timezone.py", "webhook_log.py",
