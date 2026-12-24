@@ -89,7 +89,7 @@ APP_MODULES = [
     "previous_secret_sightings.py",
     "previous_secret_corrections.py",
     "auth_rate_limiter.py",
-    "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "contract_io_routes.py", "run_routes.py",
+    "auth_routes.py", "dashboard_routes.py", "dashboard_home_routes.py", "contract_io_routes.py", "contract_import_parse.py", "run_routes.py",
     "account_export.py", "account_export_sections.py",
     "account_export_dataset.py",
     "account_export_truncation.py",

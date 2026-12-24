@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "import parsing moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the cross-field "
             "rule form field readers and rule "
             "options moved into their own focused "
