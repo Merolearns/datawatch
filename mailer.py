@@ -57,8 +57,6 @@ within the provider dedupe window.
 import json
 import logging
 import os
-import queue
-import threading
 import urllib.error
 import urllib.request
 
@@ -113,14 +111,18 @@ from mail_probe_key import (  # noqa: F401  (re-exported)
     _probe_idempotency_key,
 )
 
+from mail_dispatch import (  # noqa: F401  (re-exported)
+    _queue,
+    _worker,
+    _workers,
+    _workers_lock,
+)
+from mail_dispatch import dispatch as _dispatch
+
 logger = logging.getLogger(__name__)
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
 SEND_TIMEOUT_SECONDS = 10
-
-_queue = queue.Queue(maxsize=100)
-_workers = []
-_workers_lock = threading.Lock()
 
 
 def _post_json(url, payload, headers, timeout):
@@ -244,13 +246,14 @@ def send_now(to, subject, text, *, kind="mail"):
         return False
 
 
-def _worker():
-    while True:
-        to, subject, text, kind = _queue.get()
-        try:
-            send_now(to, subject, text, kind=kind)
-        finally:
-            _queue.task_done()
+def _send_now_at_call_time(to, subject, text, *, kind="mail"):
+    """Resolve send_now through this module's globals at call time.
+
+    The dispatch workers in mail_dispatch hold this trampoline, so
+    patching mailer.send_now intercepts queued delivery too, not just
+    the copy that was current when a worker thread started.
+    """
+    return send_now(to, subject, text, kind=kind)
 
 
 def dispatch(to, subject, text, *, kind="mail"):
@@ -259,35 +262,16 @@ def dispatch(to, subject, text, *, kind="mail"):
     Returns True when queued (or delivered inline under
     DATAWATCH_MAIL_SYNC=1), False when dropped. Callers must not treat
     True as proof of delivery.
+
+    The queue, worker pool, and drop counting live in mail_dispatch
+    (track OU). This wrapper passes this module's current globals at
+    call time, so the established patch seams (mailer.send_now,
+    mailer.transport_name, mailer._guard_blocked, mailer._count) keep
+    governing dispatch exactly as before the split.
     """
-    try:
-        if os.environ.get("DATAWATCH_MAIL_SYNC") == "1":
-            return send_now(to, subject, text, kind=kind)
-        if transport_name() == "resend":
-            blocked = _guard_blocked(kind)
-            if blocked:
-                total = _count(blocked)
-                logger.warning(
-                    "event=mail_%s kind=%s total=%s",
-                    blocked, kind, total)
-                return False
-        with _workers_lock:
-            while len(_workers) < 2:
-                worker = threading.Thread(target=_worker, daemon=True)
-                worker.start()
-                _workers.append(worker)
-        _queue.put_nowait((to, subject, text, kind))
-        return True
-    except queue.Full:
-        total = _count("dropped")
-        logger.warning("event=mail_queue_full kind=%s dropped_total=%s", kind, total)
-        return False
-    except Exception as exc:  # noqa: BLE001 - deliberate: mail must never break a user action
-        total = _count("failed")
-        logger.warning(
-            "event=mail_dispatch_error kind=%s error_type=%s failures_total=%s",
-            kind,
-            type(exc).__name__,
-            total,
-        )
-        return False
+    return _dispatch(
+        to, subject, text, kind=kind,
+        send_now=_send_now_at_call_time,
+        transport_name=transport_name,
+        guard_blocked=_guard_blocked,
+        count=_count)

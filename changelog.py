@@ -15,6 +15,10 @@ ENTRIES = [
             "token claim storage moved into "
             "its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the outgoing "
+            "mail queue and its delivery workers "
+            "moved into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the flat "
             "value conversion for JSON and "
             "NDJSON deliveries moved into "
