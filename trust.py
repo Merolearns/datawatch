@@ -16,6 +16,7 @@ import redos
 import store
 import trust_account_routes
 import trust_clone_routes
+import trust_dataset_routes
 from trust_helpers import (  # noqa: F401  (re-exported for existing callers)
     SESSION_USER_KEYS,
     _parse_bounded_int,
@@ -32,6 +33,11 @@ register_account_routes = trust_account_routes.register
 # Clone route lives in trust_clone_routes (track JV); re-exported register
 # function for existing callers. Patch trust_clone_routes names.
 register_clone_routes = trust_clone_routes.register
+
+# Delete/retention routes live in trust_dataset_routes (track PM);
+# re-exported register function for existing callers. Patch
+# trust_dataset_routes names.
+register_dataset_routes = trust_dataset_routes.register
 
 
 def register_routes(
@@ -237,39 +243,8 @@ def register_routes(
     trust_clone_routes.register(
         app, db_path, login_required, render_dataset, owned)
 
-    @app.route("/datasets/<int:dataset_id>/delete", methods=["GET", "POST"])
-    @login_required
-    def dataset_delete(dataset_id):
-        dataset = owned(dataset_id)
-        if request.method == "GET":
-            return render_template("dataset_delete.html", dataset=dataset)
-        if not store.delete_dataset(db_path, dataset_id, session["user_id"]):
-            abort(404)
-        return redirect(url_for("dashboard"))
-
-    @app.route("/datasets/<int:dataset_id>/retention", methods=["POST"])
-    @login_required
-    def dataset_retention(dataset_id):
-        dataset = owned(dataset_id)
-        mode = request.form.get("retention_mode", "all")
-        max_runs = days = None
-        if mode == "runs":
-            max_runs = _parse_bounded_int(request.form.get("retention_runs"), 1, 10000)
-            if max_runs is None:
-                return render_dataset(
-                    dataset, "Keep last N runs must be a whole number from 1 to 10000."
-                )
-        elif mode == "days":
-            days = _parse_bounded_int(request.form.get("retention_days"), 1, 3650)
-            if days is None:
-                return render_dataset(
-                    dataset, "Keep runs for N days must be a whole number from 1 to 3650."
-                )
-        elif mode != "all":
-            return render_dataset(dataset, "Pick a valid retention setting.")
-        store.set_retention(db_path, dataset_id, session["user_id"], max_runs, days)
-        store.prune_runs(db_path, dataset_id)
-        return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+    trust_dataset_routes.register(
+        app, db_path, login_required, render_dataset, owned)
 
     trust_account_routes.register(
         app, db_path, login_required, confirm_limiter)

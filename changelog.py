@@ -15,6 +15,10 @@ ENTRIES = [
             "sending step moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the dataset "
+            "delete and retention settings moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the beta "
             "terms acceptance recording and "
             "status checks moved into their "
