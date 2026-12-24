@@ -15,6 +15,10 @@ ENTRIES = [
             "run summary rebuild moved into "
             "its own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the email "
+            "alert sending moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the new "
             "dataset page opening steps moved "
             "into their own focused module, "
