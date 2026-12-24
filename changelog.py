@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the support "
+            "final reply and event recording "
+            "steps moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the support "
             "thread version stamp and the "
             "stale-thread warning steps moved "
             "into their own focused module, "
