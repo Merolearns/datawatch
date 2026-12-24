@@ -17,6 +17,17 @@ ack_matcher. The factory pickles under this module path, which
 did not exist before; old-path pickles resolve through the
 ack_matcher re-export, and no persisted function pickles are
 known in the app.
+
+Track RJ: the excess tally body lives in
+ack_matcher_excess as _tally_excess; the nested _excess
+helper below is a delegate that resolves it through the
+ack_matcher module object at call time, the same seam
+shape as finalize below, so patching
+ack_matcher._tally_excess intercepts tallying and patching
+the leaf name does not. The delegate passes the two
+closure variables the tally used (the matcher and the
+aggregate excess key map) as explicit arguments; the
+tally statements themselves are unchanged in the leaf.
 """
 
 from decimal import Decimal
@@ -101,28 +112,15 @@ def warning_acknowledgement_matcher(
     deviation_by_key = {}
 
     def _excess(entry, reason, key=None, also=()):
-        matches.excess += 1
-        matches.excess_by_ack[entry["id"]] = (
-            matches.excess_by_ack.get(entry["id"], 0) + 1
+        # Patch seam: this delegate resolves the tally
+        # through the ack_matcher module object at call
+        # time, so patching ack_matcher._tally_excess
+        # intercepts tallying; patching the leaf name in
+        # ack_matcher_excess does not.
+        return _ack_matcher_module._tally_excess(
+            matches, aggregate_excess_keys, entry, reason,
+            key, also,
         )
-        reasons = entry["excess_reasons"]
-        reasons[reason] = reasons.get(reason, 0) + 1
-        guards = entry["guard_reasons"]
-        for fired in (reason, *also):
-            guards[fired] = guards.get(fired, 0) + 1
-        if entry.get("provisional"):
-            matches.provisional_excess += 1
-        if reason == "aggregate_cap":
-            matches.aggregate_excess += 1
-            if key is not None:
-                aggregate_excess_keys.setdefault(
-                    entry["id"], []
-                ).append(key)
-        elif reason == "deviation":
-            matches.deviation_excess += 1
-        elif reason == "aggregate_deviation_cap":
-            matches.aggregate_deviation_excess += 1
-        return False
 
     def matches(
         column, rule, value, group=None, group_by=None,

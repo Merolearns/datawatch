@@ -53,6 +53,15 @@ from ack_matcher_count_cap import (  # noqa: E402,F401
 )
 
 
+# Track RJ: the excess tally lives in ack_matcher_excess;
+# bound here identically. The factory's nested delegate
+# resolves it through this module at call time, so patch
+# _tally_excess here to intercept tallying for factory
+# matchers, or in ack_matcher_excess for direct leaf
+# callers.
+from ack_matcher_excess import _tally_excess  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

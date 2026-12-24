@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement excess tally "
+            "steps (the per-guard tallies "
+            "kept when a warning passes its "
+            "acknowledgement limits) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the runs "
             "list of the account export (one "
             "dataset's past checks, with their "
