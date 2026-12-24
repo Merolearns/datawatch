@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: the archived "
             "week view of the weekly measurement "
             "report moved into its own focused "
+            "Internal maintenance: the checks for "
+            "overall and per-group row-count "
+            "limits moved into their own focused "
             "module, with behavior unchanged.",
             "Internal maintenance: the core "
             "database table setup moved into "
