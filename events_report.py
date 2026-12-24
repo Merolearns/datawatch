@@ -8,7 +8,9 @@ report resolves them through these bindings. The archived-week
 rendering lives in events_report_archive (track OL) and is
 re-exported here; report calls it through that binding. The
 pilot section lives in events_report_pilots (track QG) and is
-re-exported here; report calls it through that binding.
+re-exported here; report calls it through that binding. The
+pilot stage section lives in events_report_stages (track QK)
+and is re-exported here; report calls it through that binding.
 """
 
 import json
@@ -17,13 +19,15 @@ from datetime import datetime, timedelta, timezone
 
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
+from events_report_stages import stage_lines  # noqa: F401  (re-exported)
 from events_report_window import (  # noqa: F401  (re-exported)
     FUNNEL,
     now,
     retention_cutoff,
     week_start,
 )
-from events_schema import SOURCES, STAGES
+from events_schema import SOURCES
+from events_schema import STAGES  # noqa: F401  (re-exported)
 
 
 def report(conn, week=None, save_snapshot=False):
@@ -152,44 +156,9 @@ def report(conn, week=None, save_snapshot=False):
             metrics[source, label] = headline_count("current", source, typ)
     pilots = [dict(r) for r in conn.execute("SELECT * FROM pilot_records ORDER BY id")]
 
-    stage_rows = [
-        load(row)
-        for row in conn.execute(
-            "SELECT * FROM measurement_events"
-            " WHERE event_type = 'pilot_stage_changed'"
-            " AND pilot_id IS NOT NULL AND occurred_at < ?"
-            " ORDER BY occurred_at,id",
-            (end.isoformat(),),
-        )
-    ]
-
-    def stages_at(boundary):
-        state = {}
-        for e in stage_rows:
-            if e["day"] < boundary:
-                state[e["pilot_id"]] = e["props"].get("stage")
-        return Counter(
-            stage for stage in state.values() if stage not in ("recruited", "churned")
-        )
-
-    active_now, active_before = stages_at(end), stages_at(start)
-    for stage in STAGES:
-        if stage in ("recruited", "churned"):
-            continue
-        a, b = active_now[stage], active_before[stage]
-        lines.append(f"active pilots {stage}: {a} | {b} | {a - b:+d}")
-        metrics["pilot", "active pilots " + stage] = a
-    stages = Counter(
-        p["stage"] for p in pilots if p["stage"] not in ("recruited", "churned")
-    )
-    lines += [
-        "Active pilots by recorded stage (current state): "
-        + json.dumps(stages, sort_keys=True),
-        "MRR: not available until billing exists.",
-        "Recorded paid pilot amounts (current records, cents): "
-        + str(sum(p["paid_amount_cents"] or 0 for p in pilots)),
-        "Funnel: step | organic actors (conversion) | pilot actors (conversion)",
-    ]
+    stage_section, stage_metrics = stage_lines(conn, pilots, start, end, load)
+    lines.extend(stage_section)
+    metrics.update(stage_metrics)
     # One pass over the current week feeds the funnel, the template
     # leaderboard, and checker failures.
     funnel_types = dict(FUNNEL)
