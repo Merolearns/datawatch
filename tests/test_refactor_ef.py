@@ -118,6 +118,7 @@ APP_MODULES = [
     "ack_backfill.py",
     "users_settings.py", "ack_create.py",
     "ack_create_sections.py", "ack_create_validate.py",
+    "ack_deviation_bounds.py",
     "ack_attribution.py",
     "ack_list_revoke.py",
     "ack_ceiling.py", "ack_next_delivery.py",

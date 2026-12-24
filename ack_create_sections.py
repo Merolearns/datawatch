@@ -1,20 +1,21 @@
 """Warning acknowledgement creation sections (track IZ).
 
 Section helpers for create_warning_acknowledgement, extracted
-from ack_create.py: observed volume, deviation bounds, and
-the overlap check. Request validation and rule binding live
-in ack_create_validate.py (track JY) and are re-exported
-here. ack_create re-exports every name here so existing
-callers are unchanged; patch section helpers in this
-module, the canonical home, and validation helpers in
-ack_create_validate. Leaf module: imports ack_core,
-ack_create_validate, ack_matcher, and the standard library
-only; never imports ack_create, acks, or store.
+from ack_create.py: observed volume and the overlap check.
+The deviation bound computation lives in
+ack_deviation_bounds.py (track OE) and request validation
+and rule binding live in ack_create_validate.py (track
+JY); both are re-exported here. ack_create re-exports
+every name here so existing callers are unchanged; patch
+section helpers in this module, the canonical home,
+validation helpers in ack_create_validate, and the
+deviation bounds in ack_deviation_bounds. Leaf module:
+imports ack_core, ack_create_validate, ack_deviation_bounds,
+ack_matcher, and the standard library only; never imports
+ack_create, acks, or store.
 """
 
 import json
-from decimal import Decimal
-
 import ack_core as _ack_core_module
 ACK_SCOPES = _ack_core_module.ACK_SCOPES
 MAX_ACTIVE_ACKNOWLEDGEMENTS = (
@@ -37,6 +38,15 @@ _validate_ack_request = (
     _ack_create_validate_module._validate_ack_request
 )
 _bind_ack_rule = _ack_create_validate_module._bind_ack_rule
+
+# Track OE: the deviation bound computation lives in
+# ack_deviation_bounds.py; re-exported here so every
+# existing caller is unchanged. Patch it in
+# ack_deviation_bounds, the canonical module.
+import ack_deviation_bounds as _ack_deviation_bounds_module
+_ack_deviation_bounds = (
+    _ack_deviation_bounds_module._ack_deviation_bounds
+)
 
 
 def _observed_ack_volume(
@@ -116,124 +126,6 @@ def _observed_ack_volume(
         observed_count = max(observed_count, exact)
     ceiling = ack_ceiling_for(observed_count)
     return latest["id"], observed_count, ceiling, None
-
-
-def _ack_deviation_bounds(
-    conn, latest_id, column_name, rule, group, rule_fingerprint,
-):
-    """Deviation bound for numeric aggregate rules from the
-    reviewed run. Returns (observed_deviation,
-    deviation_bound, deviation_bounds_by_group)."""
-    # Deviation bound for numeric aggregate rules: the largest
-    # deviation on the reviewed run, or zero when the failure
-    # carried no numeric distance. The retained list is
-    # capped, but aggregate rules fire once per rule or group,
-    # so their deviations are never crowded out by row volume
-    # in practice; a truncated list understates at worst and
-    # the bound headroom plus raise control cover it.
-    observed_deviation = None
-    deviation_bound = None
-    deviation_bounds_by_group = None
-    if rule in NUMERIC_AGGREGATE_RULES:
-        if group is not None:
-            deviation_rows = conn.execute(
-                "SELECT deviation, group_value FROM violations"
-                " WHERE run_id = ? AND rule = ?"
-                " AND severity = 'warning'"
-                " AND group_by = ? AND group_value = ?"
-                " AND (? IS NULL OR rule_fingerprint = ?)"
-                " AND deviation IS NOT NULL",
-                (
-                    latest_id, rule, column_name, group,
-                    rule_fingerprint, rule_fingerprint,
-                ),
-            ).fetchall()
-        else:
-            deviation_rows = conn.execute(
-                "SELECT deviation, group_value FROM violations"
-                " WHERE run_id = ?"
-                " AND (column_name = ?"
-                "      OR (? = '' AND column_name IS NULL))"
-                " AND rule = ? AND severity = 'warning'"
-                " AND (? IS NULL OR rule_fingerprint = ?)",
-                (
-                    latest_id, column_name, column_name, rule,
-                    rule_fingerprint, rule_fingerprint,
-                ),
-            ).fetchall()
-        deviations = [
-            number for number in (
-                _decimal_or_none(row["deviation"])
-                for row in deviation_rows
-            ) if number is not None
-        ]
-        observed_deviation = max(
-            deviations, key=abs, default=Decimal(0)
-        )
-        deviation_bound = ack_deviation_bound_for(
-            abs(observed_deviation)
-        )
-        if group is None and rule == "group_sum_equals":
-            # Group failures attribute to different columns
-            # (summed, subtotal, group-by), so read every
-            # warning this rule fired on the reviewed run.
-            deviation_rows = conn.execute(
-                "SELECT deviation, group_value FROM violations"
-                " WHERE run_id = ? AND rule = ?"
-                " AND severity = 'warning'"
-                " AND (? IS NULL OR rule_fingerprint = ?)",
-                (
-                    latest_id, rule,
-                    rule_fingerprint, rule_fingerprint,
-                ),
-            ).fetchall()
-            deviations = [
-                number for number in (
-                    _decimal_or_none(row["deviation"])
-                    for row in deviation_rows
-                ) if number is not None
-            ]
-            observed_deviation = max(
-                deviations, key=abs, default=Decimal(0)
-            )
-            deviation_bound = ack_deviation_bound_for(
-                abs(observed_deviation)
-            )
-            # Per-group bounds: each observed group keeps its
-            # own accepted deviation. A group that only
-            # failed without a numeric deviation records
-            # zero, like the whole-rule case. Groups never
-            # observed get the floor bound only at match
-            # time, so one group's fortune never funds
-            # another group's.
-            per_group = {}
-            for dev_row in deviation_rows:
-                name = dev_row["group_value"]
-                if name is None:
-                    continue
-                number = _decimal_or_none(
-                    dev_row["deviation"]
-                )
-                current = per_group.get(name)
-                if current is None or (
-                    number is not None
-                    and abs(number) > abs(current)
-                ):
-                    per_group[name] = (
-                        number if number is not None
-                        else Decimal(0)
-                    )
-            deviation_bounds_by_group = {
-                name: (
-                    observed,
-                    ack_deviation_bound_for(abs(observed)),
-                )
-                for name, observed in per_group.items()
-            }
-    return (
-        observed_deviation, deviation_bound,
-        deviation_bounds_by_group,
-    )
 
 
 def _ack_overlap_error(
