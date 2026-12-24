@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the template "
+            "suggestion step for uploaded files "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the manual "
             "source fetch step moved into its "
             "own focused module, with behavior "
