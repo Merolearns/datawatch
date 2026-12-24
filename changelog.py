@@ -15,6 +15,11 @@ ENTRIES = [
             "alert check moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the file "
+            "reading and table shaping steps "
+            "for uploaded files moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the guarded "
             "file download step moved into its "
             "own focused module, with behavior "
