@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the beta "
+            "terms acceptance recording and "
+            "status checks moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the step-up "
             "password check reservation steps "
             "moved into their own focused module, "
