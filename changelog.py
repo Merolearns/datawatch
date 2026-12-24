@@ -14,6 +14,9 @@ ENTRIES = [
             "Internal maintenance: the step-up "
             "password check reservation steps "
             "moved into their own focused module, "
+            "Internal maintenance: the signup "
+            "and account creation steps moved "
+            "into their own focused module, "
             "with behavior unchanged.",
             "Internal maintenance: the 30-day "
             "warning acknowledgement renewal "
