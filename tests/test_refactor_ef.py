@@ -92,7 +92,7 @@ APP_MODULES = [
     "create_token_pending.py",
     "create_token_claims.py",
     "previous_secret.py",
-    "netguard_resolve.py", "netguard_transport.py",
+    "netguard_resolve.py", "netguard_transport.py", "netguard_fetch.py",
     "previous_secret_sightings.py",
     "previous_secret_corrections.py",
     "previous_secret_snooze.py",
