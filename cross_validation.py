@@ -8,11 +8,17 @@ imports cross_rules or engine; patch names here, not on
 cross_rules, to affect internal calls.
 The row count and group count band checks moved to
 cross_validation_count_bands (track OK).
+The per-kind branch chain moved to
+cross_validation_kinds (track QZ); the dispatcher here
+calls it at the exact original position. The cross_core
+constants below stay bound as retained namespace: they are
+part of this module's importable surface, and the leaf
+binds the same objects from cross_core.
 """
 
 import json
 
-from cross_core import (
+from cross_core import (  # noqa: F401
     COMPARE_OPS,
     CROSS_RULE_KINDS,
     MAX_ALLOWED_VALUE,
@@ -45,6 +51,9 @@ from cross_validation_helpers import (  # noqa: F401
 from cross_validation_count_bands import (  # noqa: F401
     _validate_group_count_band,
     _validate_row_count_band,
+)
+from cross_validation_kinds import (  # noqa: F401
+    _validate_rule_kind,
 )
 
 
@@ -85,153 +94,7 @@ def _validate_cross_rules(contract, columns):
                 )
         _validate_filter(rule, columns)
         _validate_expected_groups(rule, columns, contract)
-        if kind == "date_order":
-            left, right = names
-            if left == right:
-                raise ValueError(
-                    "A date order rule needs two different columns."
-                )
-            for name in names:
-                if types[name] != "date":
-                    raise ValueError(
-                        f"Date order rule needs date columns; "
-                        f"{name!r} is {types[name]}."
-                    )
-        elif kind == "compare":
-            left, right = names
-            if left == right:
-                raise ValueError(
-                    "A compare rule needs two different columns."
-                )
-            if rule.get("op") not in COMPARE_OPS:
-                raise ValueError(
-                    "Compare rule op must be lte, gte, or eq."
-                )
-            for name in names:
-                if types[name] not in ("integer", "number"):
-                    raise ValueError(
-                        f"Compare rule needs numeric columns; "
-                        f"{name!r} is {types[name]}."
-                    )
-            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
-        elif kind == "product":
-            left, right, result = names
-            if result in (left, right):
-                raise ValueError(
-                    "A product rule result must be a different column "
-                    "from its two factors."
-                )
-            for name in names:
-                if types[name] not in ("integer", "number"):
-                    raise ValueError(
-                        f"Product rule needs numeric columns; "
-                        f"{name!r} is {types[name]}."
-                    )
-            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
-            _validate_tolerance(rule, "relative_tolerance", 1)
-        elif kind == "required_if":
-            when_column, column = names
-            if when_column == column:
-                raise ValueError(
-                    "A required-if rule needs two different columns."
-                )
-            value = rule.get("when_value")
-            if (
-                not isinstance(value, str)
-                or not value
-                or len(value) > MAX_ALLOWED_VALUE
-            ):
-                raise ValueError(
-                    "Required-if rule needs a trigger value of 1 to "
-                    f"{MAX_ALLOWED_VALUE} characters."
-                )
-            allowed = next(
-                (
-                    column.get("allowed")
-                    for column in columns
-                    if isinstance(column, dict)
-                    and column.get("name") == when_column
-                ),
-                None,
-            )
-            if allowed and value not in allowed:
-                raise ValueError(
-                    f"Required-if trigger {value!r} is not one of "
-                    f"{when_column!r}'s allowed values, so the rule "
-                    "could never fire on a clean row."
-                )
-        elif kind == "sum_equals":
-            _require_numeric(
-                types,
-                [name for name in names
-                 if name != rule.get("filter_column")],
-                "Sum rule",
-            )
-            expected = rule.get("expected")
-            expected_column = rule.get("expected_column")
-            if (expected is None) == (expected_column is None):
-                raise ValueError(
-                    "A sum rule needs exactly one expected total: a "
-                    "number, or a column holding the total."
-                )
-            if expected is not None:
-                _validate_aggregate_value(rule, "expected")
-            elif expected_column == rule.get("column"):
-                raise ValueError(
-                    "A sum rule total column must be a different "
-                    "column from the one being summed."
-                )
-            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
-        elif kind == "balance":
-            left, right = rule.get("left"), rule.get("right")
-            if left == right:
-                raise ValueError(
-                    "A balance rule needs two different columns."
-                )
-            _require_numeric(types, [left, right], "Balance rule")
-            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
-        elif kind == "total_band":
-            _require_numeric(
-                types, [rule.get("column")], "Total band rule"
-            )
-            _validate_band(rule, "min", "max", "Total band rule")
-        elif kind == "row_count_band":
-            _validate_row_count_band(rule)
-        elif kind == "group_unique":
-            column, group_by = rule.get("column"), rule.get("group_by")
-            if column == group_by:
-                raise ValueError(
-                    "A group-unique rule needs two different columns."
-                )
-        elif kind == "group_sum_equals":
-            column, group_by = rule.get("column"), rule.get("group_by")
-            if column == group_by:
-                raise ValueError(
-                    "A group sum rule needs two different columns "
-                    "for the summed values and the group."
-                )
-            numeric = [column]
-            if rule.get("expected_column") is not None:
-                numeric.append(rule["expected_column"])
-            _require_numeric(types, numeric, "Group sum rule")
-            expected = rule.get("expected")
-            expected_column = rule.get("expected_column")
-            if (expected is None) == (expected_column is None):
-                raise ValueError(
-                    "A group sum rule needs exactly one expected "
-                    "subtotal: a number every group must reach, or "
-                    "a column holding each group's subtotal."
-                )
-            if expected is not None:
-                _validate_aggregate_value(rule, "expected")
-            elif expected_column in (column, group_by):
-                raise ValueError(
-                    "A group sum subtotal column must be different "
-                    "from the summed column and the group column."
-                )
-            _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
-        elif kind == "group_count_band":
-            _validate_group_count_band(rule)
+        _validate_rule_kind(rule, kind, names, types, columns)
         marker = json.dumps(
             {
                 key: int(value)
