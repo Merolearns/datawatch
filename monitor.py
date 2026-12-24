@@ -9,11 +9,12 @@ import threading  # noqa: F401  (monitor.threading patch seam)
 import time  # noqa: F401  (monitor.time patch seam)
 
 import alerts as _alerts_module
+import email_alert_dispatch as _email_alert_dispatch_module
 import rename_transition_alerts as _rename_transition_alerts_module
 import scheduler as _scheduler_module
-import engine
-import mailer
-import store
+import engine  # noqa: F401  (monitor.engine re-export seam)
+import mailer  # noqa: F401  (monitor.mailer re-export seam)
+import store  # noqa: F401  (monitor.store re-export seam)
 import webhook_delivery as _webhook_delivery_module
 import run_execution as _run_execution_module
 import webhook_guards as _webhook_guards_module
@@ -183,60 +184,17 @@ def evaluate_group_rename_transitions(db_path, now=None):
             dispatch_completions=dispatch_transition_completions))
 
 
-def dispatch_email_alert(db_path, dataset, alert, run=None):
-    """Email a new alert to the verified owner address when the dataset
-    opted in. Never raises; no-ops until a real mail transport is
-    configured (see mailer.py). Dedupe matches in-app alerts: only
-    newly created alerts reach here, freshness alerts are deduped by
-    their dedupe_key before dispatch, and claim_alert_email allows
-    exactly one send attempt per alert."""
-    try:
-        if not mailer.is_enabled():
-            return None
-        target = store.get_alert_email_target(db_path, dataset["id"])
-        if not target:
-            return None
-        if not store.claim_alert_email(db_path, alert.get("id")):
-            return None
-        lines = [
-            f"DataWatch alert for {dataset['name']}:",
-            "",
-            alert["message"],
-        ]
-        if run:
-            lines += [
-                "",
-                f"Score: {run['score']}",
-                f"Errors: {run['errors']}",
-                f"Rows: {run['total_rows']}",
-            ]
-            sentence = engine.guard_disclosure(
-                run.get("acknowledgement_excess_detail")
-            )
-            if sentence:
-                lines += ["", sentence]
-            origin = mailer.configured_origin()
-            if origin:
-                lines += ["", f"Report: {origin}/runs/{run['id']}"]
-        lines += [
-            "",
-            "You get these because email alerts are on for this dataset.",
-            "Turn them off on the dataset page in DataWatch.",
-        ]
-        queued = mailer.dispatch(
-            target,
-            f"DataWatch alert: {dataset['name']}",
-            "\n".join(lines),
-            kind="alert",
-        )
-        if not queued:
-            store.release_alert_email(db_path, alert.get("id"))
-        return queued
-    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
-        logger.warning(
-            "event=email_alert_dispatch_error error_type=%s", type(exc).__name__
-        )
-        return None
+# Track PA monitor split: email alert dispatch lives in a leaf
+# module; re-exported here so every existing caller is unchanged.
+# The leaf resolves the mailer, store, and engine modules directly
+# (the same module objects monitor holds), so patching attributes
+# on those modules still reaches dispatch, and monitor's wrappers
+# pass the monitor global at call time, so patching
+# monitor.dispatch_email_alert still reaches evaluation.
+# Rebinding monitor.mailer/store/engine/logger does not reach
+# dispatch (the leaf holds its own module references); that
+# narrowing is pinned in the track PA tests.
+dispatch_email_alert = _email_alert_dispatch_module.dispatch_email_alert
 
 
 # Track EY monitor split: scheduler and housekeeping purges live in
