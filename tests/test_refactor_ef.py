@@ -25,6 +25,7 @@ APP_MODULES = [
     "checker_templates_backoffice.py",
     "checker_templates_items.py",
     "checker_templates_klaviyo.py",
+    "checker_templates_netsuite.py",
     "checker_templates_accounting.py",
     "checker_templates_crm.py",
     "checker_templates_core.py",
