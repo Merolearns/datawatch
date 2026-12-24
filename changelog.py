@@ -20,6 +20,10 @@ ENTRIES = [
             "saving code moved into its own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the previous "
+            "secret alert snooze handling moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the weekly "
             "digest delivery summary moved into "
             "its own focused module, with "
