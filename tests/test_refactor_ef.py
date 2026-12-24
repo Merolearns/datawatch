@@ -187,6 +187,7 @@ APP_MODULES = [
     "redos_parser.py",
     "redos_errors.py",
     "print_qr_codewords.py",
+    "print_qr_matrix.py",
 ]
 
 
