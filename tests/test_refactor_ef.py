@@ -121,6 +121,7 @@ APP_MODULES = [
     "onboarding_sample.py",
     "support_fallback.py",
     "support_inbox_core.py",
+    "support_inbox_writes.py",
     "support_inbox_thread_version.py",
     "support_inbox_paging.py",
     "support_admin_drafts.py",
