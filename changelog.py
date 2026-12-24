@@ -18,6 +18,10 @@ ENTRIES = [
             "handlers) moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the dataset "
+            "acknowledgement aggregate cap steps "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the "
             "acknowledgement growth guard steps "
             "(warning ceilings and the shared "
