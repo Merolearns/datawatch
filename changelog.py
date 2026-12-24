@@ -16,6 +16,10 @@ ENTRIES = [
             "dataset list, run lookup) moved "
             "into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the webhook "
+            "test send step moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement matching step moved "
             "into its own focused module, with "
