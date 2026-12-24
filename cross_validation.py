@@ -6,11 +6,12 @@ word rule descriptions. cross_rules re-exports every name
 here so existing callers are unchanged. This leaf never
 imports cross_rules or engine; patch names here, not on
 cross_rules, to affect internal calls.
+The row count and group count band checks moved to
+cross_validation_count_bands (track OK).
 """
 
 import json
 
-import parser_caps
 from cross_core import (
     COMPARE_OPS,
     CROSS_RULE_KINDS,
@@ -40,6 +41,10 @@ from cross_validation_helpers import (  # noqa: F401
     _validate_band,
     _validate_filter,
     _validate_tolerance,
+)
+from cross_validation_count_bands import (  # noqa: F401
+    _validate_group_count_band,
+    _validate_row_count_band,
 )
 
 
@@ -191,37 +196,7 @@ def _validate_cross_rules(contract, columns):
             )
             _validate_band(rule, "min", "max", "Total band rule")
         elif kind == "row_count_band":
-            for key in ("min_rows", "max_rows"):
-                value = rule.get(key)
-                if value is None:
-                    continue
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, int)
-                    or not 0 <= value <= parser_caps.MAX_ROWS
-                ):
-                    raise ValueError(
-                        f"Row count rule {key} must be a whole "
-                        f"number from 0 to {parser_caps.MAX_ROWS:,}."
-                    )
-            if rule.get("min_rows") is None and rule.get("max_rows") is None:
-                raise ValueError(
-                    "A row count rule needs a minimum, a maximum, "
-                    "or both."
-                )
-            if rule.get("min_rows") == 0 and rule.get("max_rows") is None:
-                raise ValueError(
-                    "A row count minimum of 0 checks nothing; give a "
-                    "real minimum or a maximum."
-                )
-            if (
-                rule.get("min_rows") is not None
-                and rule.get("max_rows") is not None
-                and rule["min_rows"] > rule["max_rows"]
-            ):
-                raise ValueError(
-                    "Row count rule minimum is above its maximum."
-                )
+            _validate_row_count_band(rule)
         elif kind == "group_unique":
             column, group_by = rule.get("column"), rule.get("group_by")
             if column == group_by:
@@ -256,37 +231,7 @@ def _validate_cross_rules(contract, columns):
                 )
             _validate_tolerance(rule, "tolerance", MAX_TOLERANCE)
         elif kind == "group_count_band":
-            for key in ("min_rows", "max_rows"):
-                value = rule.get(key)
-                if value is None:
-                    continue
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, int)
-                    or not 0 <= value <= parser_caps.MAX_ROWS
-                ):
-                    raise ValueError(
-                        f"Group count rule {key} must be a whole "
-                        f"number from 0 to {parser_caps.MAX_ROWS:,}."
-                    )
-            if rule.get("min_rows") is None and rule.get("max_rows") is None:
-                raise ValueError(
-                    "A group count rule needs a minimum, a maximum, "
-                    "or both."
-                )
-            if rule.get("min_rows") == 0 and rule.get("max_rows") is None:
-                raise ValueError(
-                    "A group count minimum of 0 checks nothing; "
-                    "give a real minimum or a maximum."
-                )
-            if (
-                rule.get("min_rows") is not None
-                and rule.get("max_rows") is not None
-                and rule["min_rows"] > rule["max_rows"]
-            ):
-                raise ValueError(
-                    "Group count rule minimum is above its maximum."
-                )
+            _validate_group_count_band(rule)
         marker = json.dumps(
             {
                 key: int(value)

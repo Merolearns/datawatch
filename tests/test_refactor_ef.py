@@ -134,6 +134,7 @@ APP_MODULES = [
     "cross_rename.py",
     "cross_descriptions.py",
     "cross_validation.py",
+    "cross_validation_count_bands.py",
     "cross_validation_helpers.py",
     "expected_groups.py",
     "schedules_alerts.py",
