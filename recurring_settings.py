@@ -4,30 +4,29 @@ Extracted verbatim from recurring.py. Patch target for the moved
 names (including fetch_now_limiter) is this module,
 recurring_settings; recurring re-exports them identically and
 registers the routes in their original position.
+
+Track PP: the fetch-now view body and the source auth header
+helper moved to recurring_fetch. fetch_now below is a thin
+wrapper that passes this module's current limiter and error-page
+helper to the leaf body at call time, so patching
+recurring_settings.fetch_now_limiter still governs manual
+fetches; patch recurring_fetch for the body itself.
 """
 
-import csv
 import math
 import re
 
 from flask import current_app, g, redirect, request, session, url_for
 
-import engine
 import mailer
 import monitor
 import netguard
+import recurring_fetch
 import store
+from recurring_fetch import _source_header  # noqa: F401  (re-exported)
 from recurring_helpers import KeyRateLimiter, _db, _login_required, _owned_dataset
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-
-
-def _source_header(settings):
-    """(name, value) auth header for source fetch, or None.
-
-    Host-bound: a header saved for one source host is never sent to
-    another (store.bound_source_header)."""
-    return store.bound_source_header(settings)
 
 
 
@@ -221,45 +220,11 @@ fetch_now_limiter = KeyRateLimiter(limit=30, window=3600)
 
 @_login_required
 def fetch_now(dataset_id):
-    dataset = _owned_dataset(dataset_id)
-    settings = store.get_dataset_settings(_db(), dataset_id)
-    source_url = settings["source_url"]
-    if not source_url:
-        return _dataset_page_with_error(dataset_id, "Set a source URL first.")
-    if fetch_now_limiter.hit(f"{_db()}:{dataset['user_id']}"):
-        return _dataset_page_with_error(
-            dataset_id,
-            "Too many manual fetches this hour. "
-            "Scheduled checks still run.",
-            429,
-        )
-    with monitor.fetch_slot(dataset["user_id"]) as admitted:
-        if not admitted:
-            return _dataset_page_with_error(
-                dataset_id, "Too many fetches are in progress. Try again shortly.", 429
-            )
-        try:
-            body, content_type = netguard.fetch_https_file(
-                source_url, extra_header=_source_header(settings)
-            )
-            text, table_bytes, filename, kind, encoding = (
-                monitor.fetched_file(body, content_type)
-            )
-            run_id, _result = monitor.execute_run(
-                _db(), dataset, text, filename, source="url",
-                xlsx_bytes=table_bytes if kind == "xlsx" else None,
-                json_bytes=table_bytes if kind in ("json", "ndjson") else None,
-                source_encoding=encoding,
-            )
-        except netguard.NetGuardError as exc:
-            return _dataset_page_with_error(dataset_id, f"Fetch failed: {exc}")
-        except engine.ValidationBusy as exc:
-            return _dataset_page_with_error(dataset_id, str(exc), 429)
-        except (ValueError, csv.Error) as exc:
-            return _dataset_page_with_error(
-                dataset_id, f"Could not parse the fetched file: {exc}"
-            )
-        return redirect(url_for("run_detail", run_id=run_id))
+    return recurring_fetch.fetch_now(
+        dataset_id,
+        limiter=fetch_now_limiter,
+        page_with_error=_dataset_page_with_error,
+    )
 
 
 def register(bp):

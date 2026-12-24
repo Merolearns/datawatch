@@ -176,6 +176,7 @@ APP_MODULES = [
     "signing_writes.py",
     "group_rename_transitions.py",
     "recurring_settings.py",
+    "recurring_fetch.py",
     "group_rename_suggestions.py",
     "group_rename_review.py",
     "group_rename_dismiss.py",
