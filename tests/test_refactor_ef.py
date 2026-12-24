@@ -62,6 +62,7 @@ APP_MODULES = [
     "support_notes.py", "parsers.py", "text_intake.py", "decimal_commas.py", "json_parsers.py", "json_key_precheck.py", "json_cell_values.py", "xlsx_parsers.py",
     "parser_caps.py", "cross_rules.py",
     "cross_evaluate.py",
+    "cross_row_rules.py",
     "cross_core.py",
     "webhook_guards.py", "webhook_admission.py", "webhook_hourly.py",
     "webhook_hourly_store.py",

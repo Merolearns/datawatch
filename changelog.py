@@ -15,6 +15,10 @@ ENTRIES = [
             "warning acknowledgement renewal "
             "moved into its own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the row-by-row "
+            "cross-field rule judging moved into "
+            "its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the webhook "
             "delivery admission checks moved into "
             "their own focused module, with "
