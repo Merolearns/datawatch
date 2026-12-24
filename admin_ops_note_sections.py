@@ -11,16 +11,20 @@ re-exported here; patch _backup_lines there. The backfill section
 moved to admin_ops_note_backfill (track MS) and is re-exported
 here; patch _backfill_lines there. The overlap section
 moved to admin_ops_note_overlap (track MW) and is re-exported
-here; patch _overlap_lines there.
+here; patch _overlap_lines there. The mail section
+moved to admin_ops_note_mail (track NX) and is re-exported
+here; patch _mail_lines there.
 """
 
 import datetime
 
 from flask import current_app
 
-import mailer
 import store
 import timeutil
+from admin_ops_note_mail import (  # noqa: F401  (re-exported; patch admin_ops_note_mail)
+    _mail_lines,
+)
 from admin_ops_note_backup import (  # noqa: F401  (re-exported; patch admin_ops_note_backup)
     _backup_lines,
 )
@@ -30,61 +34,6 @@ from admin_ops_note_backfill import (  # noqa: F401  (re-exported; patch admin_o
 from admin_ops_note_overlap import (  # noqa: F401  (re-exported; patch admin_ops_note_overlap)
     _overlap_lines,
 )
-
-
-def _mail_lines():
-    lines = []
-    mail_counts = mailer.counters()
-    lines.append(
-        "Mail this process: sent "
-        + str(mail_counts["sent"])
-        + ", failed " + str(mail_counts["failed"])
-        + ", stopped by daily cap "
-        + str(mail_counts["capped"])
-        + ", stopped by circuit breaker "
-        + str(mail_counts["circuit_open"])
-        + " (daily cap "
-        + str(mailer.daily_cap()) + ")")
-    pools = mailer.pool_usage()
-    lines.append(
-        "Mail cap usage today by pool: alert "
-        + str(pools["alert"][0]) + " of "
-        + str(pools["alert"][1])
-        + ", other (verification and reset) "
-        + str(pools["other"][0]) + " of "
-        + str(pools["other"][1])
-        + " daily cap")
-    mail_circuit = mailer.circuit_state()
-    lines.append(
-        "Mail sending: "
-        + ("recovery test send running after a "
-           "pause; other mail is dropped, not "
-           "queued, until it resolves by "
-           + (mail_circuit["probe_resume"] or "")[:16]
-           .replace("T", " ")
-           + " UTC. If it succeeds, sending "
-           "resumes; if the provider fails again, "
-           "mail pauses for another 15 minutes."
-           if mail_circuit.get("probe")
-           else "paused until " + mail_circuit["resume"]
-           + " UTC after repeated provider "
-           "failures; mail blocked while paused is "
-           "dropped, not queued. Reset it below "
-           "once the provider problem is fixed; "
-           "resetting resumes future mail and "
-           "clears the failure count, but does not "
-           "resend dropped mail."
-           if mail_circuit["open"]
-           else "sending normally"
-           + (f" ({mail_circuit['failures']} of "
-              f"{mailer.CIRCUIT_FAILURES} provider "
-              "failures in the last hour; sending "
-              "pauses at "
-              f"{mailer.CIRCUIT_FAILURES})"
-              if mail_circuit["failures"] else "")))
-    return lines
-
-
 
 
 def _previous_secret_lines():

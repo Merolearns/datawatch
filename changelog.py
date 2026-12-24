@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the mail "
+            "section of the operator note moved "
+            "into its own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the per-dataset "
             "section of the account export moved "
             "into its own focused module, with "
