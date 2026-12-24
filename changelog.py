@@ -15,6 +15,10 @@ ENTRIES = [
             "re-auth table setup moved into its "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the group "
+            "unique check of the aggregate rules "
+            "moved into its own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the mail "
             "section of the operator note moved "
             "into its own focused module, with "
