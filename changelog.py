@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "comparison behind the no-change "
+            "save check moved into its own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the printed "
             "report QR code drawing moved into "
             "its own focused module, with "
