@@ -3,9 +3,11 @@
 Whole-file aggregate rules. Grouped rule evaluation and the
 shared filter, column-total, and note helpers live in
 cross_group.py (track HJ) and are re-exported here so existing
-callers are unchanged. This leaf never imports cross_rules or
-engine; patch grouped names on cross_group, not here, for
-internal calls.
+callers are unchanged. The group_unique branch lives in
+cross_group_unique.py (track NZ) and is re-exported here.
+This leaf never imports cross_rules or engine; patch grouped
+names on cross_group, and the group_unique name on
+cross_group_unique, not here, for internal calls.
 """
 
 from decimal import Decimal
@@ -22,6 +24,7 @@ from cross_group import (  # noqa: F401
     _report_group_failures,
     _zero_filter_failure,
 )
+from cross_group_unique import _evaluate_group_unique  # noqa: F401
 from cross_rename import (  # noqa: F401
     _edit_distance,
     _normalize_group_name,
@@ -72,70 +75,10 @@ def _evaluate_aggregate_rule(
             )
         return 1, 0, 0
     if kind == "group_unique":
-        column, group_by = rule["column"], rule["group_by"]
-        matched, filtered, filter_skipped = _filtered_rows(
-            rule, rows, columns, headers
+        return _evaluate_group_unique(
+            rule, rows, columns, headers, arrived, violations,
+            severity,
         )
-        if rule.get("filter_column") is not None and not matched:
-            failures, checks = _expected_group_failures(
-                rule, set(), filtered, 0
-            )
-            if failures:
-                _report_group_failures(
-                    failures, violations, kind, severity, group_by
-                )
-                return checks, filter_skipped, filtered
-            _zero_filter_failure(
-                rule, kind, column, violations, severity
-            )
-            return 1, filter_skipped, filtered
-        seen = {}
-        present = set()
-        checks = 0
-        ungroupable = 0
-        for row_idx, row in matched:
-            value = row.get(arrived[0], "")
-            group = row.get(arrived[1], "")
-            if group == "" or not type_is_valid(
-                group, columns[group_by].get("type", "string"),
-                columns[group_by].get("date_format"),
-            ):
-                ungroupable += 1
-                continue
-            # The group arrived even when this row's value cell
-            # cannot be judged; presence is about the group.
-            present.add(group)
-            if value == "" or not type_is_valid(
-                value, columns[column].get("type", "string"),
-                columns[column].get("date_format"),
-            ):
-                continue
-            checks += 1
-            key = (group, value)
-            if key in seen:
-                violations.append(
-                    _violation(
-                        row_idx + 1,
-                        column,
-                        "group_unique",
-                        f"{column} {value!r} repeats within "
-                        f"{group_by} {group!r}; first appeared in "
-                        f"row {seen[key]}",
-                        value,
-                        severity,
-                        group=group,
-                        group_by=group_by,
-                    )
-                )
-            else:
-                seen[key] = row_idx + 1
-        presence, presence_checks = _expected_group_failures(
-            rule, present, filtered, len(matched), ungroupable
-        )
-        _report_group_failures(
-            presence, violations, kind, severity, group_by
-        )
-        return checks + presence_checks, filter_skipped, filtered
 
     if kind in ("group_sum_equals", "group_count_band"):
         return _evaluate_group_rule(

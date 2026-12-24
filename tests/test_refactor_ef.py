@@ -123,6 +123,7 @@ APP_MODULES = [
     "run_history.py", "ack_alerts.py", "ack_schema.py",
     "cross_aggregate.py",
     "cross_group.py",
+    "cross_group_unique.py",
     "cross_group_failures.py",
     "cross_group_helpers.py",
     "cross_rename.py",
