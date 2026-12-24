@@ -74,6 +74,8 @@ def test_registry_deep_equality_and_order():
             expected = (
                 "checker_templates_woo"
                 if key == "woocommerce-products"
+                else "checker_templates_shopify"
+                if key == "shopify-products"
                 else leaf.__name__
             )
             assert checks.__module__ == expected
