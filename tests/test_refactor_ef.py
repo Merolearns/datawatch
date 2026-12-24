@@ -72,7 +72,7 @@ APP_MODULES = [
     "builder_routes.py", "builder_infer_routes.py",
     "builder_new_routes.py",
     "route_helpers.py",
-    "builder_forms.py", "builder_cross_forms.py",
+    "builder_forms.py", "builder_prefill.py", "builder_cross_forms.py",
     "builder_cross_parse.py",
     "builder_list_forms.py",
     "builder_rule_rows.py",
