@@ -7,7 +7,8 @@ validation moved to group_rename_transition_span (track QD) and
 is re-exported below. Dismissals moved to group_rename_dismiss
 (track LM) and are re-exported below. Imports acks, audit,
 dbconn, engine, timeutil, group_rename_suggestions,
-group_rename_dismiss, group_rename_transition_span, and the
+group_rename_dismiss, group_rename_transition_span,
+group_rename_apply, and the
 standard library only; never imports group_rename or store.
 """
 
@@ -48,6 +49,15 @@ validate_transition_span = _span_module.validate_transition_span
 import group_rename_dismiss as _dismiss_module
 
 dismiss_group_rename = _dismiss_module.dismiss_group_rename
+
+
+# Track QS: applying the rename to the contract dict lives in
+# group_rename_apply; group_rename_review re-exports the name so
+# existing callers are unchanged. Patch target for
+# apply_group_rename is group_rename_apply.
+import group_rename_apply as _apply_module
+
+apply_group_rename = _apply_module.apply_group_rename
 
 
 def accept_group_rename(
@@ -126,41 +136,12 @@ def accept_group_rename(
                 "That rename is no longer suggested by the latest "
                 "run. Review the current suggestions."
             )
-        if list_name:
-            values = (contract.get("expected_lists") or {}).get(
-                list_name
-            )
-            if not isinstance(values, list) or expected not in values:
-                return None, "That expected list has changed."
-            if arrived in values:
-                return None, "That group is already in the list."
-            contract["expected_lists"][list_name] = (
-                [*values, arrived]
-                if transition
-                else [
-                    arrived if value == expected else value
-                    for value in values
-                ]
-            )
-            list_count = len(contract["expected_lists"][list_name])
-        else:
-            rules = contract.get("cross_rules") or []
-            if not 0 <= rule_index < len(rules):
-                return None, "That rule has changed."
-            values = rules[rule_index].get("expected_groups") or []
-            if expected not in values:
-                return None, "That expected list has changed."
-            if arrived in values:
-                return None, "That group is already in the list."
-            rules[rule_index]["expected_groups"] = (
-                [*values, arrived]
-                if transition
-                else [
-                    arrived if value == expected else value
-                    for value in values
-                ]
-            )
-            list_count = len(rules[rule_index]["expected_groups"])
+        list_count, apply_error = apply_group_rename(
+            contract, list_name, rule_index, expected, arrived,
+            transition,
+        )
+        if apply_error is not None:
+            return None, apply_error
         try:
             engine.validate_contract(contract, name=row["name"])
         except ValueError as exc:

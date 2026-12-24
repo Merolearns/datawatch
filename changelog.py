@@ -11,6 +11,10 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the group "
+            "rename apply step moved into its "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the support "
             "page access guards (sign-in and "
             "admin checks) moved into their own "
