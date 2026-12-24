@@ -71,6 +71,7 @@ APP_MODULES = [
     "webhook_hourly_store.py",
     "webhook_breaker.py",
     "webhook_breaker_outcome.py",
+    "webhook_breaker_mirror.py",
     "webhook_breaker_probe.py",
     "webhook_queue.py",
     "primitives.py", "alerts.py",
