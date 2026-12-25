@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the previous "
+            "secret overdue alert message "
+            "steps (the wording, the deadline "
+            "dates, and the delivery payload) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the "
             "acknowledgement refill slot "
             "table setup steps (the persisted "
