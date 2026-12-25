@@ -63,6 +63,7 @@ APP_MODULES = [
     "support_helpers.py",
     "audit_events.py",
     "support_drafts.py",
+    "support_draft_carry.py",
     "support_draft_display.py",
     "support_draft_focus.py",
     "support_draft_preview.py",

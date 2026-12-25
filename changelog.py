@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the support "
+            "draft carry rescue steps (parking "
+            "unsaved form text before a restore "
+            "or undo, the distinct-paste extra "
+            "fields, and the source fallback "
+            "count) moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret verification window steps "
             "(the rotation date parsing, the "
