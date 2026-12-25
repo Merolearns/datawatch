@@ -9,6 +9,10 @@ Track QH: send_test_webhook lives in webhook_test_send and is
 re-exported here identically; it resolves _current_deliver through
 this module object at call time, so the resolver seam above keeps
 governing the test send.
+Track SK: the queue worker loop lives in webhook_worker and is
+re-exported here identically; it resolves _current_deliver through
+this module object at call time, so the resolver seam above keeps
+governing worker delivery.
 """
 
 import logging
@@ -37,6 +41,7 @@ from webhook_payload import (  # noqa: F401
     webhook_test_payload,
 )
 from webhook_test_send import send_test_webhook  # noqa: F401
+from webhook_worker import _webhook_worker  # noqa: F401
 
 # Historical logger name, kept so log filtering is unchanged.
 logger = logging.getLogger("monitor")
@@ -80,63 +85,6 @@ def _current_fetch():
 # monitor's patch seams keep governing them.
 _webhook_job_exec_module.current_deliver = _current_deliver
 _webhook_job_exec_module.current_fetch = _current_fetch
-
-
-def _webhook_worker():
-    while True:
-        item = _webhook_queue.get()
-        (db_path, dataset_id, alert_id, url, payload,
-         probe_claim) = item
-        try:
-            job = None
-            if isinstance(payload, dict) and \
-                    payload.get("_job_id") is not None:
-                job = jobqueue.claim_id(
-                    db_path, payload["_job_id"])
-                if job is None:
-                    # Scheduler drain already ran it.
-                    continue
-            if job is not None:
-                _execute_webhook_job(db_path, job)
-            else:
-                # Legacy in-memory item (probe claims are
-                # not serializable, so they stay inline
-                # in dispatch; this path is defensive).
-                secrets, blocked = _signing_secret_for(
-                    db_path, dataset_id)
-                if blocked:
-                    result = {
-                        "ok": False, "http_status": None,
-                        "error_type": "signing_unavailable",
-                        "attempts": 0}
-                else:
-                    result = _current_deliver()(
-                        url, payload,
-                        is_probe=probe_claim is not None,
-                        signing_secret=secrets)
-                _note_webhook_outcome(
-                    db_path, dataset_id, result,
-                    probe_claim=probe_claim)
-                _record_delivery(
-                    db_path, dataset_id, alert_id, False,
-                    result,
-                    is_probe=probe_claim is not None)
-        except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
-            logger.warning(
-                "event=webhook_worker_failed "
-                "dataset_id=%s error_type=%s",
-                dataset_id, type(exc).__name__)
-            try:
-                _record_delivery(
-                    db_path, dataset_id, alert_id, False,
-                    {"ok": False, "http_status": None,
-                     "error_type": type(exc).__name__,
-                     "attempts": 0},
-                    is_probe=item[5] is not None)
-            except Exception:  # noqa: BLE001 - deliberate: one failure must not stop the others
-                pass
-        finally:
-            _webhook_queue.task_done(item)
 
 
 def dispatch_webhook(db_path, dataset, alert, run=None):

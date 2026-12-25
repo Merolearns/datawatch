@@ -180,6 +180,7 @@ APP_MODULES = [
     "expected_group_validation.py",
     "schedules_alerts.py",
     "webhook_delivery.py",
+    "webhook_worker.py",
     "webhook_test_send.py",
     "webhook_delivery_core.py",
     "webhook_job_exec.py",
