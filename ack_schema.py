@@ -2,16 +2,22 @@
 
 Extracted verbatim from acks.py; acks re-exports the name so
 existing callers are unchanged. Patch it here, the canonical
-module. Leaf module: imports ack_core, ack_lifecycle, and
-dbconn only; never imports acks or store.
+module. Leaf module: imports ack_core, ack_lifecycle,
+ack_schema_refill_slots, and dbconn only; never imports acks
+or store. The refill slot table setup lives in
+ack_schema_refill_slots.py (track SG), re-exported below.
 """
 
 
 import ack_core as _ack_core_module
 import ack_lifecycle as _ack_lifecycle_module
+import ack_schema_refill_slots as _ack_schema_refill_slots_module
 import dbconn
 
 _add_column_if_missing = dbconn.add_column_if_missing
+_init_ack_refill_slots = (
+    _ack_schema_refill_slots_module._init_ack_refill_slots
+)
 _parse_cadence_basis = _ack_core_module._parse_cadence_basis
 _utc_now = _ack_core_module._utc_now
 _record_snapshot_history = (
@@ -205,30 +211,4 @@ def _init_warning_acknowledgements(conn) -> None:
                 conn, row["id"], kind, event, basis, None,
                 basis.get("set_at") or _utc_now(),
             )
-    # Persisted refill queue time per rule identity, so the
-    # slot clock is monotonic: removing, expiring, or revoking
-    # the newest member cannot restore an older queue time,
-    # and a reactivated member rejoins at the slot stamp.
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS ack_refill_slots (
-            dataset_id INTEGER NOT NULL,
-            column_name TEXT NOT NULL,
-            rule TEXT NOT NULL,
-            queue_time TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (dataset_id, column_name, rule)
-        );
-        """)
-    conn.execute(
-        "INSERT INTO ack_refill_slots"
-        " (dataset_id, column_name, rule, queue_time, updated_at)"
-        " SELECT dataset_id, column_name, rule,"
-        " MAX(last_refill_at), MAX(last_refill_at)"
-        " FROM warning_acknowledgements"
-        " WHERE last_refill_at IS NOT NULL"
-        " GROUP BY dataset_id, column_name, rule"
-        " ON CONFLICT (dataset_id, column_name, rule) DO UPDATE"
-        " SET queue_time = max(queue_time, excluded.queue_time),"
-        " updated_at = max(updated_at, excluded.updated_at)"
-    )
+    _init_ack_refill_slots(conn)
