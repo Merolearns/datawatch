@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "form parsing steps (turning the "
+            "builder form into a contract, "
+            "including the min and max limit "
+            "parsing) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the ingest "
             "request reading steps (reading the "
             "uploaded file, checking its size "

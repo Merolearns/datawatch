@@ -95,7 +95,7 @@ APP_MODULES = [
     "builder_new_routes.py",
     "builder_new_get.py",
     "route_helpers.py",
-    "builder_forms.py", "builder_prefill.py", "builder_cross_forms.py",
+    "builder_forms.py", "builder_contract_parse.py", "builder_prefill.py", "builder_cross_forms.py",
     "builder_cross_parse.py",
     "builder_cross_parse_kinds.py",
     "builder_cross_options.py",
