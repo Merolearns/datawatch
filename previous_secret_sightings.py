@@ -1,28 +1,44 @@
 """Previous-secret sighting and age machinery (track IM).
 
-Extracted verbatim from previous_secret.py; previous_secret
+Extracted verbatim from previous_secret; previous_secret
 re-exports every name here so secret_tokens, store, and
 other callers are unchanged. Leaf module: imports dbconn,
 timeutil, reauth (sighting schema), and the standard
 library only; never imports previous_secret, secret_tokens,
 or store. Patch previous_secret_sightings (this module)
 for the moved names, not previous_secret.
+
+Track SP: the verification-window names (rotation-date
+parsing, age, override, and the live allowed check, plus
+the warn, refuse, and sighting-grace day constants) live
+in previous_secret_window and are re-exported below by
+binding; patch previous_secret_window for those bodies.
 """
 
 import hashlib
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import dbconn
+import previous_secret_window as _window_module
 import reauth as _reauth_module
 import timeutil
 
 _ensure_sighting_tables = _reauth_module._ensure_sighting_tables
 _connect = dbconn.connect
 
+PREVIOUS_SECRET_WARN_DAYS = _window_module.PREVIOUS_SECRET_WARN_DAYS
+PREVIOUS_SECRET_REFUSE_DAYS = \
+    _window_module.PREVIOUS_SECRET_REFUSE_DAYS
+parse_previous_since = _window_module.parse_previous_since
+previous_secret_age_days = _window_module.previous_secret_age_days
+PREVIOUS_SECRET_SIGHTING_GRACE_DAYS = \
+    _window_module.PREVIOUS_SECRET_SIGHTING_GRACE_DAYS
+previous_override_effective = \
+    _window_module.previous_override_effective
+previous_secret_verification_allowed = \
+    _window_module.previous_secret_verification_allowed
 
-PREVIOUS_SECRET_WARN_DAYS = 7
-PREVIOUS_SECRET_REFUSE_DAYS = 14
 
 # Track BR: first-sighting rows for secrets no longer
 # configured are purged after this many days, so the table
@@ -31,95 +47,6 @@ PREVIOUS_SECRET_REFUSE_DAYS = 14
 # the previous secret has been around this long.
 PREVIOUS_SECRET_SIGHTING_RETENTION_DAYS = 90
 PREVIOUS_OVERRIDE_ESCALATION_DAYS = 30
-
-
-def parse_previous_since(text):
-    """Date the previous secret was configured, as an aware
-    UTC datetime at midnight, or None when unset or not a
-    plain YYYY-MM-DD date. Blank means unset, matching the
-    key id convention for deploy templates."""
-    text = (text or "").strip()
-    if not text:
-        return None
-    try:
-        parsed = datetime.strptime(text, "%Y-%m-%d")
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=timezone.utc)
-
-
-def previous_secret_age_days(since_text, now=None):
-    """Whole days since the previous secret was configured,
-    or None when no valid date is recorded. Negative when
-    the recorded date is in the future."""
-    since = parse_previous_since(since_text)
-    if since is None:
-        return None
-    now = now or timeutil.utc_now()
-    return (now.date() - since.date()).days
-
-
-# Track BP: when no rotation date is recorded, the first
-# sighting of the previous secret is stored and gives the
-# operator this many days to record the date before the
-# ops page treats the previous secret as overdue. The
-# fourteen-day live cutoff below also runs from that first
-# sighting, so omitting the date cannot keep an old secret
-# verifying forever.
-PREVIOUS_SECRET_SIGHTING_GRACE_DAYS = 7
-
-
-def previous_override_effective(override, override_until="",
-                                now=None):
-    """True when the retirement override currently applies.
-    An override may carry an expiry date (track BP): past
-    that date the refusal and the live cutoff return, so a
-    forgotten override cannot hold the window open forever.
-    An unparseable expiry date is not effective; startup
-    refuses on it in previous_secret_guard."""
-    if not override:
-        return False
-    text = (override_until or "").strip()
-    if not text:
-        return True
-    until = parse_previous_since(text)
-    if until is None:
-        return False
-    moment = now or timeutil.utc_now()
-    return moment.date() <= until.date()
-
-
-def previous_secret_verification_allowed(
-        previous_secret, since_text="", override=False,
-        override_until="", first_seen_text="", now=None):
-    """True when the previous secret may still verify tokens
-    and fingerprints right now (track BP live check). The
-    startup guard only runs at boot, so a long-running
-    process would otherwise keep an old secret verifying
-    past the fourteen-day limit until the next restart.
-    Age runs from the recorded rotation date, or from the
-    stored first sighting when no date was recorded. With
-    no basis date at all the secret still verifies; the
-    sighting is recorded on first use and starts the clock.
-    The current secret is never affected."""
-    if not previous_secret:
-        return False
-    ages = [
-        age for age in (
-            previous_secret_age_days(since_text, now=now),
-            previous_secret_age_days(
-                first_seen_text, now=now))
-        if age is not None]
-    if not ages:
-        return True
-    # Earliest credible date wins: recording a rotation
-    # date after the first sighting cannot extend the
-    # window past fourteen days from that sighting.
-    age = max(ages)
-    if age <= PREVIOUS_SECRET_REFUSE_DAYS:
-        return True
-    return previous_override_effective(
-        override, override_until, now=now)
 
 
 def _previous_secret_hash(previous_secret):

@@ -109,6 +109,7 @@ APP_MODULES = [
     "previous_secret.py",
     "netguard_resolve.py", "netguard_transport.py", "netguard_fetch.py",
     "previous_secret_sightings.py",
+    "previous_secret_window.py",
     "previous_secret_corrections.py",
     "previous_secret_snooze.py",
     "auth_rate_limiter.py",
