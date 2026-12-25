@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the account "
+            "export download steps (choosing "
+            "the date range and the pages of "
+            "the account data download) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret verification window steps "
             "(the rotation date parsing, the "
