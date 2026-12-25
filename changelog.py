@@ -18,6 +18,12 @@ ENTRIES = [
             "refill stamps) moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the builder "
+            "page renderer steps (the template "
+            "and example draft summaries and "
+            "the error field links) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the group "
             "rename transition completion "
             "steps (dropping the old name "
