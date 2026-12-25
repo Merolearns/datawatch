@@ -58,7 +58,7 @@ APP_MODULES = [
     "admin_ops_note_previous.py",
     "admin_ops_note_sighting.py",
     "admin_ops_note_mail.py",
-    "support_route_guards.py", "support_routes.py", "support_schema.py", "support_schema_beta.py",
+    "support_route_guards.py", "support_routes.py", "support_draft_purge.py", "support_schema.py", "support_schema_beta.py",
     "support_user_routes.py",
     "support_helpers.py",
     "audit_events.py",

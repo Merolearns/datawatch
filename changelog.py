@@ -18,6 +18,12 @@ ENTRIES = [
             "the live cutoff) moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the expired "
+            "support draft cleanup steps (the "
+            "daily removal of old draft "
+            "versions past their keep window) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the contract "
             "form parsing steps (turning the "
             "builder form into a contract, "

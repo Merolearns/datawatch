@@ -29,8 +29,6 @@ access guards moved to support_route_guards.py (track QP) and
 are re-exported here identically.
 """
 
-import datetime
-
 import support_drafts
 import support_notes
 
@@ -127,29 +125,11 @@ from support_route_guards import (  # noqa: F401
 )
 
 
-def purge_expired_drafts(db_path, now=None):
-    """Delete expired drafts of every operator (track BQ).
-
-    Live versions past DRAFT_MAX_AGE_DAYS and discarded
-    versions past the undo window. Run daily by the
-    scheduler so rows do not linger until the next admin
-    page load. Returns how many rows were deleted; callers
-    log the count only, never draft text.
-    """
-    now = now or _now()
-    live_cutoff = (now - datetime.timedelta(
-        days=DRAFT_MAX_AGE_DAYS)).isoformat()
-    undo_cutoff = (now - datetime.timedelta(
-        minutes=DRAFT_UNDO_MINUTES)).isoformat()
-    with _connect(db_path) as conn:
-        cur = conn.execute(
-            "DELETE FROM support_drafts WHERE"
-            " (discarded_at IS NULL AND created_at < ?)"
-            " OR (discarded_at IS NOT NULL"
-            "     AND discarded_at < ?)",
-            (live_cutoff, undo_cutoff))
-        conn.commit()
-        return cur.rowcount
+# Track SQ purge split: the expired-draft purge lives in
+# support_draft_purge.py; re-exported here so every
+# existing caller is unchanged. Patch support_draft_purge
+# for the purge body.
+from support_draft_purge import purge_expired_drafts  # noqa: F401
 
 
 
