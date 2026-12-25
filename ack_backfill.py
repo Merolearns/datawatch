@@ -4,25 +4,22 @@ Extracted verbatim from ack_lifecycle.py: recording standard
 guards on legacy acknowledgements from the delivery just
 saved. ack_lifecycle re-exports the name so existing callers
 are unchanged; patch it in this module, the canonical home.
-Leaf module: imports ack_core, ack_review, audit, timeutil,
-and the standard library only; never imports ack_lifecycle,
-acks, or store.
+Leaf module: imports ack_core, ack_backfill_record,
+timeutil, and the standard library only; never imports
+ack_lifecycle, acks, or store. The record phase of the
+backfill lives in ack_backfill_record (track SE).
 """
 
 import json
 from datetime import timedelta
 from decimal import Decimal
 
-import audit as _audit_module
 import timeutil
-
-_audit = _audit_module._audit
 
 import ack_core as _ack_core_module
 NUMERIC_AGGREGATE_RULES = _ack_core_module.NUMERIC_AGGREGATE_RULES
 _connect = _ack_core_module._connect
 _decimal_or_none = _ack_core_module._decimal_or_none
-_decimal_text = _ack_core_module._decimal_text
 _deviation_bounds_by_group_text = (
     _ack_core_module._deviation_bounds_by_group_text
 )
@@ -31,10 +28,14 @@ ack_ceiling_for = _ack_core_module.ack_ceiling_for
 ack_deviation_bound_for = _ack_core_module.ack_deviation_bound_for
 cadence_basis_snapshot = _ack_core_module.cadence_basis_snapshot
 
-import ack_review as _ack_review_module
-_record_snapshot_history = (
-    _ack_review_module._record_snapshot_history
-)
+# Track SE: the backfill record phase lives in
+# ack_backfill_record.py. ack_backfill re-exports it, and
+# the backfill loop calls it through the module object, so
+# patching the leaf governs the write phase; patching the
+# re-export here replaces only the facade attribute.
+import ack_backfill_record as _ack_backfill_record_module
+
+record_backfill = _ack_backfill_record_module.record_backfill
 
 
 def backfill_legacy_acknowledgements(
@@ -173,87 +174,14 @@ def backfill_legacy_acknowledgements(
                         _deviation_bounds_by_group_text(per_group)
                         if per_group else None
                     )
-            cur = conn.execute(
-                "UPDATE warning_acknowledgements SET"
-                " observed_count = ?, ceiling = ?,"
-                " observed_deviation = ?, deviation_bound = ?,"
-                " deviation_bounds_by_group = ?,"
-                " backfilled_at = ?,"
-                " backfill_provisional_until = ?,"
-                " provisional_basis = ?,"
-                " backfill_confirmed_at = NULL,"
-                " review_deadline_at = NULL,"
-                " review_basis = NULL,"
-                " review_warned_at = NULL,"
-                " review_paused_alerted_at = NULL,"
-                " review_snoozed_at = NULL,"
-                " review_snooze_reason = NULL"
-                " WHERE id = ? AND revoked_at IS NULL"
-                " AND backfill_declined_at IS NULL"
-                " AND (ceiling IS NULL"
-                "      OR observed_count IS NULL"
-                "      OR (? AND deviation_bound IS NULL))",
-                (
-                    observed_count,
-                    ceiling,
-                    (
-                        _decimal_text(observed_deviation)
-                        if observed_deviation is not None
-                        else None
-                    ),
-                    (
-                        _decimal_text(deviation_bound)
-                        if deviation_bound is not None
-                        else None
-                    ),
-                    bounds_by_group,
-                    now_dt.isoformat(),
-                    provisional_until,
-                    provisional_basis,
-                    ack_id,
-                    1 if numeric else 0,
-                ),
+            entry = _ack_backfill_record_module.record_backfill(
+                conn, ack, ack_id, run_id, now_dt,
+                observed_count, ceiling,
+                observed_deviation, deviation_bound,
+                bounds_by_group, provisional_basis,
+                provisional_until, numeric,
             )
-            if cur.rowcount == 0:
+            if entry is None:
                 continue
-            _record_snapshot_history(
-                conn, ack_id, "provisional",
-                "provisional_recorded", provisional_basis,
-                provisional_until, now_dt.isoformat(),
-            )
-            if ack["review_deadline_at"]:
-                _record_snapshot_history(
-                    conn, ack_id, "review",
-                    "review_deadline_cleared",
-                    ack["review_basis"],
-                    ack["review_deadline_at"],
-                    now_dt.isoformat(),
-                )
-            _audit(
-                conn,
-                "warning_acknowledgement_backfilled",
-                "Legacy warning acknowledgement guards recorded",
-                ack["user_id"],
-                ack["workspace_id"],
-                ack["dataset_id"],
-                acknowledgement_id=ack_id,
-                run_id=run_id,
-                observed_count=observed_count,
-                ceiling=ceiling,
-                deviation_bounded=deviation_bound is not None,
-            )
-            backfilled.append({
-                "id": ack_id,
-                "dataset_id": ack["dataset_id"],
-                "dataset_name": ack["dataset_name"],
-                "column_name": ack["column_name"],
-                "rule": ack["rule"],
-                "observed_count": observed_count,
-                "ceiling": ceiling,
-                "deviation_bound": (
-                    _decimal_text(deviation_bound)
-                    if deviation_bound is not None else None
-                ),
-                "provisional_until": provisional_until,
-            })
+            backfilled.append(entry)
     return backfilled

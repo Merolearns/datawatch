@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the legacy "
+            "acknowledgement backfill recording "
+            "steps (the guard update, the "
+            "snapshot history entries, and the "
+            "audit entry) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement credit steps "
             "(counting an accepted warning "
