@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the QR "
+            "code function pattern and data "
+            "placement steps moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the webhook "
             "circuit breaker outcome recording "
             "steps (failure counting, the pause "
