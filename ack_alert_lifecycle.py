@@ -4,8 +4,10 @@ Extracted from alerts.py (track HN). Delivery stays in monitor:
 the webhook and email dispatchers are passed in explicitly, so
 this leaf never imports alerts or monitor. alerts re-exports
 every moved name; patch ack_alert_lifecycle for resident
-behavior, ack_alert_dispatch for dispatch behavior, and
-ack_review_deadline_alerts for review-deadline behavior.
+behavior, ack_alert_dispatch for dispatch behavior,
+ack_review_deadline_alerts for review-deadline behavior, and
+ack_provisional_alerts for provisional backfill alert
+behavior.
 """
 
 import datetime
@@ -19,6 +21,9 @@ from ack_alert_dispatch import (  # noqa: F401  (re-exported; patch ack_alert_di
 )
 from ack_review_deadline_alerts import (  # noqa: F401  (re-exported; patch ack_review_deadline_alerts)
     evaluate_ack_review_deadline_alerts,
+)
+from ack_provisional_alerts import (  # noqa: F401  (re-exported; patch ack_provisional_alerts)
+    dispatch_provisional_backfill_alerts,
 )
 
 # Keep the monitor logger name: log consumers key on it.
@@ -59,68 +64,9 @@ def evaluate_acknowledgement_alerts(
             "event=refill_slot_expiry_error error_type=%s",
             type(exc).__name__,
         )
-    try:
-        auto_confirmed = (
-            store.confirm_expired_provisional_backfills(
-                db_path, now=now
-            )
-        )
-    except Exception as exc:  # noqa: BLE001 - deliberate: one failure must not stop the others
-        logger.warning(
-            "event=ack_auto_confirm_error error_type=%s",
-            type(exc).__name__,
-        )
-        auto_confirmed = []
-    for ack in auto_confirmed:
-        group = (
-            f"{ack['column_name'] or 'whole file'} {ack['rule']}"
-        )
-        message = (
-            f"The provisional recorded limits on a warning "
-            f"acknowledgement ({group}) were auto-confirmed "
-            "after the review window: it covers up to "
-            f"{ack['ceiling']} warnings per delivery"
-        )
-        if ack.get("deviation_bound") is not None:
-            message += (
-                ", with a deviation bound of "
-                f"{ack['deviation_bound']}"
-            )
-        message += (
-            ". Raise the limits or revoke it on the dataset "
-            "page."
-        )
-        alert = _dispatch_ack_lifecycle_alert(
-            db_path, ack, "ack_backfill_auto_confirmed",
-            message, f"ack-auto-confirmed:{ack['id']}",
-            dispatch_webhook, dispatch_email_alert,
-        )
-        if alert is not None:
-            created.append(alert)
-    for ack in store.provisional_backfills_expiring(
-        db_path, now=now
-    ):
-        group = (
-            f"{ack['column_name'] or 'whole file'} {ack['rule']}"
-        )
-        message = (
-            "Reminder: the provisional recorded limits on a "
-            f"warning acknowledgement ({group}) auto-confirm "
-            f"on {ack['backfill_provisional_until'][:10]} if "
-            "you do nothing. They were learned from one "
-            "delivery; confirm, adjust, or roll them back on "
-            "the dataset page before then if that delivery "
-            "was not normal."
-        )
-        alert = _dispatch_ack_lifecycle_alert(
-            db_path, ack, "ack_backfill_provisional_reminder",
-            message,
-            "ack-provisional-reminder:"
-            f"{ack['id']}:{ack['backfill_provisional_until']}",
-            dispatch_webhook, dispatch_email_alert,
-        )
-        if alert is not None:
-            created.append(alert)
+    created.extend(dispatch_provisional_backfill_alerts(
+        db_path, now, dispatch_webhook, dispatch_email_alert,
+    ))
     created.extend(evaluate_ack_review_deadline_alerts(
         db_path, now, dispatch_webhook,
         dispatch_email_alert,
