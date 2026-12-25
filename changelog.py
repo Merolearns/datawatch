@@ -18,6 +18,12 @@ ENTRIES = [
             "remembering it for the fair "
             "sharing pass) moved into their "
             "own focused module, with behavior "
+            "accounting template row check "
+            "steps (the Xero journal head, "
+            "balance, and tracking pair "
+            "checks, and the QuickBooks name "
+            "checks) moved into their own "
+            "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the "
             "recurring schedule field steps "
