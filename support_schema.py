@@ -6,10 +6,16 @@ change. support_routes re-exports _connect and
 _canonical_connect identically so existing callers are unchanged.
 Patch support_schema for the moved names; rebinding
 support_routes._connect does not affect leaf-internal calls.
-This module never imports support_routes.
+This module never imports support_routes. The beta acceptance
+tables live in support_schema_beta (track RP); _connect calls
+init_beta_tables through that module object at the exact
+original position, so patch support_schema_beta for them.
 """
 
 import dbconn
+
+import support_schema_beta
+from support_schema_beta import init_beta_tables  # noqa: F401
 
 
 _canonical_connect = dbconn.connect
@@ -210,32 +216,5 @@ def _connect(db_path):
                 last_at TEXT
             )
         """)
-    # Beta terms acceptance (track DP): recorded per account
-    # with version, time, and a hashed client address. New
-    # web accounts are marked required; accounts that predate
-    # the gate have no required row and are grandfathered.
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS beta_acceptances (
-            user_id INTEGER NOT NULL,
-            username TEXT NOT NULL DEFAULT '',
-            version INTEGER NOT NULL,
-            accepted_at TEXT NOT NULL,
-            ip_hash TEXT NOT NULL,
-            terms_hash TEXT NOT NULL DEFAULT '',
-            method TEXT NOT NULL DEFAULT '',
-            ua_hash TEXT NOT NULL DEFAULT '', 
-            PRIMARY KEY (user_id, version)
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS beta_acceptance_required (
-            user_id INTEGER PRIMARY KEY,
-            username TEXT NOT NULL DEFAULT '',
-            required_at TEXT NOT NULL
-        )
-        """
-    )
+    support_schema_beta.init_beta_tables(conn)
     return conn
