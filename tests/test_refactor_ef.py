@@ -141,6 +141,7 @@ APP_MODULES = [
     "ack_matcher.py", "ack_active.py",
     "ack_matcher_sections.py", "ack_matcher_finalize.py",
     "ack_matcher_count_cap.py",
+    "ack_matcher_deviation_cap.py",
     "ack_matcher_factory.py",
     "ack_matcher_excess.py",
     "ack_lifecycle.py", "ack_review.py", "ack_review_deadline.py", "ack_queues.py",

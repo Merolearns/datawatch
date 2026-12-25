@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement aggregate "
+            "deviation cap steps (the largest "
+            "accepted deviations resurfacing "
+            "first, and the refill of freed "
+            "credit) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the QR "
             "code function pattern and data "
             "placement steps moved into their "

@@ -9,11 +9,9 @@ object. The finalize body is the closure body verbatim, with
 the closure names read off the state object, so behavior is
 unchanged. ack_matcher re-exports both names identically;
 patch them in this module, the canonical home. Leaf module:
-imports ack_matcher_sections, ack_matcher_count_cap, and the
-standard library only.
+imports ack_matcher_sections, ack_matcher_count_cap, and
+ack_matcher_deviation_cap only.
 """
-
-from decimal import Decimal
 
 from ack_matcher_sections import _slot_queue, _split_cap  # noqa: F401
 
@@ -22,6 +20,13 @@ from ack_matcher_sections import _slot_queue, _split_cap  # noqa: F401
 # Patch it in ack_matcher_count_cap.
 from ack_matcher_count_cap import (  # noqa: E402,F401
     apply_aggregate_cap,
+)
+
+# Track RU: the aggregate deviation-cap phase lives in
+# ack_matcher_deviation_cap; re-exported here identically.
+# Patch it in ack_matcher_deviation_cap.
+from ack_matcher_deviation_cap import (  # noqa: E402,F401
+    apply_aggregate_deviation_cap,
 )
 
 
@@ -53,12 +58,8 @@ def finalize_matcher(state):
     second call moves nothing."""
     matches = state.matches
     ack_info = state.ack_info
-    credited_keys = state.credited_keys
-    aggregate_excess_keys = state.aggregate_excess_keys
-    deviation_by_key = state.deviation_by_key
     aggregate_cap = state.aggregate_cap
     aggregate_deviation_cap = state.aggregate_deviation_cap
-    slot_queue_times = state.slot_queue_times
     if matches._finalized:
         return [], []
     if aggregate_cap is None and (
@@ -100,177 +101,9 @@ def finalize_matcher(state):
         )
 
     if aggregate_deviation_cap is not None:
-        # Credited numeric warnings after the count-cap
-        # pass, with the deviation each carries. Demote
-        # the largest absolute deviations first until the
-        # total fits, so the biggest accepted deviation
-        # resurfaces before smaller ones and attribution
-        # never depends on validation order.
-        demoted_counts = {}
-        for key in demoted:
-            demoted_counts[key] = (
-                demoted_counts.get(key, 0) + 1
-            )
-        remaining_deviations = {
-            key: list(entries)
-            for key, entries in deviation_by_key.items()
-        }
-
-        def take_deviation(key, ack_id=None):
-            entries = remaining_deviations.get(key, [])
-            for index, (owner, amount) in enumerate(
-                entries
-            ):
-                if ack_id is None or owner == ack_id:
-                    del entries[index]
-                    return owner, amount
-            return None
-
-        credited_deviations = []
-        for ack_id, keys in credited_keys.items():
-            for key in keys:
-                if demoted_counts.get(key):
-                    demoted_counts[key] -= 1
-                    take_deviation(key, ack_id)
-                    continue
-                taken = take_deviation(key, ack_id)
-                if taken is not None:
-                    credited_deviations.append(
-                        (key, ack_id, taken[1])
-                    )
-        for key in promoted:
-            taken = take_deviation(key)
-            if taken is not None:
-                credited_deviations.append(
-                    (key, taken[0], taken[1])
-                )
-        total = sum(
-            (amount for _k, _a, amount
-             in credited_deviations),
-            Decimal(0),
+        apply_aggregate_deviation_cap(
+            state, tally, demoted, promoted,
+            promoted_counts,
         )
-        if total > aggregate_deviation_cap:
-            credited_deviations.sort(
-                key=lambda item: (
-                    -item[2], str(item[0]), item[1]
-                )
-            )
-            for key, ack_id, amount in credited_deviations:
-                if total <= aggregate_deviation_cap:
-                    break
-                total -= amount
-                if key in promoted:
-                    # Promoted by the count cap, demoted
-                    # by deviation: net no engine move,
-                    # one excess warning under the
-                    # deviation reason. The aggregate cap
-                    # also fired on it while streaming, so
-                    # disclose both guards.
-                    promoted.remove(key)
-                    guards = ack_info[ack_id][
-                        "guard_reasons"
-                    ]
-                    guards["aggregate_cap"] = (
-                        guards.get("aggregate_cap", 0) + 1
-                    )
-                else:
-                    demoted.append(key)
-                tally(
-                    ack_id,
-                    "aggregate_deviation_cap",
-                    1,
-                )
-        # Refill: deviation demotion frees count-cap
-        # headroom, so the next aggregate-excess warnings
-        # take the freed credit instead of the cap going
-        # unused. Priority rotates to the least recently
-        # refill-credited rule identity: acknowledgements
-        # sharing a column and rule kind share one queue
-        # slot, so splitting one acknowledgement into
-        # several cannot multiply its turns. A slot's
-        # queue time is the latest credit-or-creation time
-        # among its members, so a fresh split joins the
-        # back of the queue instead of jumping ahead, and
-        # crediting any member credits the slot (the
-        # stamp lands on every member). Acknowledgement
-        # id breaks ties, then validation order within
-        # one acknowledgement. A candidate whose
-        # deviation would break the deviation cap is
-        # skipped and that guard is disclosed for it.
-        if aggregate_cap is not None:
-            credited_final = (
-                matches.acknowledged_total
-                - len(demoted) + len(promoted)
-            )
-            headroom = aggregate_cap - credited_final
-            if headroom > 0:
-                slot_times, slot_credited = (
-                    _slot_queue(
-                        ack_info, slot_queue_times
-                    )
-                )
 
-                def refill_priority(ack_id):
-                    info = ack_info[ack_id]
-                    slot = (info["column"], info["rule"])
-                    return (
-                        slot_times.get(slot, ""),
-                        # At equal queue time a slot that
-                        # has never taken credit goes
-                        # before one credited at that
-                        # moment: the sleeper floor caps
-                        # aging at the cycle start, it
-                        # does not erase the wait.
-                        1 if slot_credited.get(slot) else 0,
-                        ack_id,
-                    )
-
-                for ack_id in sorted(
-                    aggregate_excess_keys,
-                    key=refill_priority,
-                ):
-                    if headroom <= 0:
-                        break
-                    excess_keys = aggregate_excess_keys[
-                        ack_id
-                    ]
-                    start = promoted_counts.get(ack_id, 0)
-                    for key in excess_keys[start:]:
-                        if headroom <= 0:
-                            break
-                        amount = Decimal(0)
-                        for owner, value in (
-                            remaining_deviations.get(
-                                key, []
-                            )
-                        ):
-                            if owner == ack_id:
-                                amount = value
-                                break
-                        if (
-                            total + amount
-                            > aggregate_deviation_cap
-                        ):
-                            guards = ack_info[ack_id][
-                                "guard_reasons"
-                            ]
-                            guards[
-                                "aggregate_deviation_cap"
-                            ] = guards.get(
-                                "aggregate_deviation_cap",
-                                0,
-                            ) + 1
-                            continue
-                        total += amount
-                        promoted.append(key)
-                        if ack_id not in (
-                            matches.refill_credited
-                        ):
-                            matches.refill_credited.append(
-                                ack_id
-                            )
-                        tally(
-                            ack_id, "aggregate_cap", -1
-                        )
-                        headroom -= 1
     return demoted, promoted
