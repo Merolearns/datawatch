@@ -54,6 +54,7 @@ APP_MODULES = [
     "admin_ops_note_backup.py",
     "admin_ops_note_backfill.py",
     "admin_ops_note_overlap.py",
+    "admin_ops_note_purge.py",
     "admin_ops_note_previous.py",
     "admin_ops_note_sighting.py",
     "admin_ops_note_mail.py",
