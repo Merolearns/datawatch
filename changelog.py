@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "run delivery counting steps (the "
+            "delivery day count, the first and "
+            "last delivery days, and the third "
+            "delivery mark) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the ingest "
             "request reading steps (reading the "
             "uploaded file, checking its size "
