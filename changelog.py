@@ -18,6 +18,12 @@ ENTRIES = [
             "fields, and the source fallback "
             "count) moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the account "
+            "export download steps (choosing "
+            "the date range and the pages of "
+            "the account data download) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret verification window steps "
             "(the rotation date parsing, the "
