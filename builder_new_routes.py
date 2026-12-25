@@ -13,6 +13,11 @@ registered view. The GET branch moved to
 builder_new_get in track OY; patch
 builder_new_get._render_dataset_new for GET renders,
 since the leaf holds its own import of the renderer.
+The contract-origin resolution block moved to
+builder_new_origin in track ST; patch
+builder_new_origin for the origin body, and patching
+builder_new_routes.resolve_contract_origin governs
+dataset_new (it resolves its own imported binding).
 """
 
 from flask import (
@@ -24,7 +29,7 @@ from flask import (
 )
 
 import builder_new_get
-import checker
+import checker  # noqa: F401  (retained namespace; identity pinned, used by builder_new_origin)
 import datasets  # noqa: F401  (re-exported; identity pinned, used by builder_new_get)
 import engine
 import store
@@ -35,6 +40,9 @@ from builder_forms import (
     _parse_contract_form,
 )
 from builder_infer_routes import _render_dataset_new
+from builder_new_origin import (
+    resolve_contract_origin,
+)
 from route_helpers import (
     resolve_create_token as _resolve_create_token,
     secret_ring_kwargs as _secret_ring_kwargs,
@@ -50,34 +58,12 @@ def dataset_new():
     if request.method == "GET":
         return builder_new_get.dataset_new_get()
 
-    template_slug = request.form.get("template_slug", "")
-    template_variant = request.form.get("template_variant", "full")
-    example_slug = request.form.get("example_slug", "")
-    if template_variant not in checker.TEMPLATE_VARIANTS:
-        template_variant = "full"
-    if (
-        request.form.get("contract_origin") == "template"
-        and template_slug in checker.TEMPLATES
-    ):
-        contract_origin = "template"
-        example_slug = ""
-    elif (
-        request.form.get("contract_origin") == "example"
-        and example_slug in checker.EXAMPLES
-    ):
-        contract_origin = "example"
-        template_slug = ""
-        template_variant = "full"
-    elif request.form.get("contract_origin") == "inferred":
-        contract_origin = "inferred"
-        template_slug = ""
-        template_variant = "full"
-        example_slug = ""
-    else:
-        contract_origin = "manual"
-        template_slug = ""
-        template_variant = "full"
-        example_slug = ""
+    (
+        contract_origin,
+        template_slug,
+        template_variant,
+        example_slug,
+    ) = resolve_contract_origin(request.form)
     contract, error = _parse_contract_form(request.form)
     dataset_name = (
         request.form.get("dataset_name", "").strip()[:engine.MAX_NAME]

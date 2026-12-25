@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the new "
+            "dataset starting point steps (the "
+            "template, example, inferred, or "
+            "blank choice and its field "
+            "cleanup) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the support "
             "draft carry rescue steps (parking "
             "unsaved form text before a restore "
