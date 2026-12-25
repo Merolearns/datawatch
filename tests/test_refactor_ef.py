@@ -42,6 +42,7 @@ APP_MODULES = [
     "measurement_response.py",
     "recurring.py", "store.py", "trust.py", "trust_helpers.py", "trust_account_routes.py", "trust_clone_routes.py", "trust_dataset_routes.py", "trust_edit_routes.py", "trust_email_routes.py", "admin_ops.py",
     "ingest_account.py",
+    "ingest_read.py",
     "ingest_admission.py",
     "account_page_routes.py",
     "admin_ops_actions.py",

@@ -7,16 +7,15 @@ unchanged. This module is canonical for patching the ingest
 limiters and MAX_INGEST_BYTES; the account page and API key
 views live in account_page_routes, re-exported here; the
 admission, validation, and response builders live in
-ingest_admission, re-exported here (track LF).
+ingest_admission, re-exported here (track LF); the request
+body reading and idempotency dispatch live in ingest_read,
+re-exported here (track SM).
 """
 
-import hashlib
 import re
-import threading
 
-from flask import jsonify, request
+from flask import request
 
-import engine
 import store
 from account_page_routes import (  # noqa: F401  (re-exported)
     MAX_ACTIVE_KEYS,
@@ -34,6 +33,11 @@ from ingest_admission import (  # noqa: F401  (re-exported)
     _json_error,
     _validate_ingest,
 )
+from ingest_read import (  # noqa: F401  (re-exported)
+    _ingest_in_flight,
+    _ingest_lock,
+    _read_ingest,
+)
 from recurring_helpers import (
     KeyRateLimiter,
     _db,
@@ -48,8 +52,6 @@ MAX_INGEST_BYTES = 5 * 1024 * 1024
 
 ingest_limiter = KeyRateLimiter()
 account_ingest_limiter = KeyRateLimiter(limit=120)
-_ingest_in_flight = {}
-_ingest_lock = threading.Lock()
 
 
 def _api_too_large(_error):
@@ -115,102 +117,6 @@ def ingest(dataset_id):
         return _json_error("Idempotency-Key must be 1 to 200 characters.", 400)
     scope = (_db(), key["user_id"], dataset_id, request_key) if request_key is not None else None
     return _read_ingest(dataset, key["id"], scope)
-
-def _read_ingest(dataset, key_id, scope):
-    # Only multipart bodies are parsed as forms; anything else (including
-    # curl's default form content type) is read as a raw file. CSV, XLSX,
-    # JSON, and NDJSON are accepted: content decides, with the declared
-    # content type or filename as the fallback signal, and a file
-    # declared as one format whose content is not that format is refused.
-    upload = None
-    if request.mimetype == "multipart/form-data":
-        upload = request.files.get("file") or request.files.get("csv_file")
-        if upload is None:
-            return _json_error(
-                "Send the CSV, XLSX, JSON, or NDJSON as a 'file' or "
-                "'csv_file' part.", 400
-            )
-    if upload is not None:
-        data = upload.read(MAX_INGEST_BYTES + 1)
-        declared_xlsx = (
-            (upload.filename or "").lower().endswith(".xlsx")
-            or upload.mimetype == engine.XLSX_CONTENT_TYPE
-        )
-        declared_json = (
-            (upload.filename or "").lower().endswith((".json", ".ndjson"))
-            or upload.mimetype in engine.JSON_CONTENT_TYPES
-        )
-        declared_csv = (
-            (upload.filename or "").lower().endswith(".csv")
-            or upload.mimetype in ("text/csv", "application/csv")
-        )
-        raw_name = upload.filename
-    else:
-        data = request.get_data(cache=False)
-        declared_xlsx = (
-            request.mimetype == engine.XLSX_CONTENT_TYPE
-            or (request.headers.get("X-Filename") or "").lower().endswith(".xlsx")
-        )
-        declared_json = (
-            request.mimetype in engine.JSON_CONTENT_TYPES
-            or (request.headers.get("X-Filename") or "").lower().endswith(
-                (".json", ".ndjson")
-            )
-        )
-        declared_csv = (
-            request.mimetype in ("text/csv", "application/csv")
-            or (request.headers.get("X-Filename") or "").lower().endswith(".csv")
-        )
-        raw_name = request.headers.get("X-Filename")
-    if len(data) > MAX_INGEST_BYTES:
-        return _json_error("Body is larger than the 5 MB limit.", 413)
-    is_xlsx = engine.is_xlsx_bytes(data)
-    if declared_xlsx and not is_xlsx:
-        return _json_error("That file is not a valid XLSX workbook.", 400)
-    # Declared CSV beats the JSON sniff, mirroring fetched_file.
-    json_kind = (
-        None if is_xlsx or (declared_csv and not declared_json)
-        else engine.sniff_json_kind(data)
-    )
-    if declared_json and json_kind is None:
-        return _json_error(
-            "That file is not valid JSON. Send a JSON array of objects "
-            "or NDJSON (one object per line).",
-            400,
-        )
-    default_name = (
-        "api-upload.xlsx" if is_xlsx
-        else "api-upload.ndjson" if json_kind == "ndjson"
-        else "api-upload.json" if json_kind == "json"
-        else "api-upload.csv"
-    )
-    filename = _safe_filename(raw_name, default=default_name)
-    # Hash the exact file bytes (including any BOM) and the effective
-    # stored filename. The multipart envelope has no effect on the run.
-    payload_hash = hashlib.sha256(filename.encode("ascii") + b"\0" + data).hexdigest()
-    if scope is None:
-        return _admit_ingest(dataset, key_id, data, filename, None, payload_hash, is_xlsx, json_kind)
-    with _ingest_lock:
-        if scope in _ingest_in_flight:
-            if _ingest_in_flight[scope] != payload_hash:
-                return _json_error("This Idempotency-Key is bound to a different payload.", 409)
-            return _json_error("An ingest with this Idempotency-Key is in progress.", 409)
-        _ingest_in_flight[scope] = payload_hash
-    try:
-        replay = store.get_ingest_replay(_db(), scope[1:])
-        if replay is not None:
-            stored_hash, response = replay
-            if stored_hash is None:
-                # Pre-migration replays cannot prove payload identity.
-                return _json_error("This legacy Idempotency-Key cannot be verified. Use a new key.", 409)
-            if stored_hash != payload_hash:
-                return _json_error("This Idempotency-Key is bound to a different payload.", 409)
-            store.touch_api_key(_db(), key_id)
-            return jsonify(response), 201, {"Idempotency-Replayed": "true"}
-        return _admit_ingest(dataset, key_id, data, filename, scope[1:], payload_hash, is_xlsx, json_kind)
-    finally:
-        with _ingest_lock:
-            del _ingest_in_flight[scope]
 
 
 def register(bp, api_bp):
