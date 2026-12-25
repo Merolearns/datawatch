@@ -17,6 +17,13 @@ ENTRIES = [
             "dates, and the delivery payload) "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the group "
+            "rename suggestion lookup steps "
+            "(the ownership and freshness "
+            "checks and the match against the "
+            "latest run) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement refill slot "
             "table setup steps (the persisted "

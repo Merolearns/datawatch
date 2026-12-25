@@ -10,6 +10,8 @@ dbconn, engine, timeutil, group_rename_suggestions,
 group_rename_dismiss, group_rename_transition_span,
 group_rename_apply, and the
 standard library only; never imports group_rename or store.
+Suggestion lookup moved to group_rename_lookup (track SH) and
+is re-exported below.
 """
 
 import json
@@ -20,7 +22,10 @@ import audit as _audit_module
 import dbconn
 import engine
 import timeutil
-from group_rename_suggestions import _contract_headers, _latest_run_source
+from group_rename_suggestions import (  # noqa: F401  (retained namespace)
+    _contract_headers,
+    _latest_run_source,
+)
 
 _audit = _audit_module._audit
 _owned_dataset = _acks_module._owned_dataset
@@ -60,6 +65,16 @@ import group_rename_apply as _apply_module
 apply_group_rename = _apply_module.apply_group_rename
 
 
+# Track SH: locating the current suggestion (ownership,
+# staleness guards, contract reload, suggestion match) lives in
+# group_rename_lookup; group_rename_review re-exports the name
+# so existing callers are unchanged. Patch target for
+# find_rename_suggestion is group_rename_lookup.
+import group_rename_lookup as _lookup_module
+
+find_rename_suggestion = _lookup_module.find_rename_suggestion
+
+
 def accept_group_rename(
     db_path, dataset_id, user_id, *, list_name, rule_index,
     expected, arrived, run_id=None, contract_version_id=None,
@@ -91,51 +106,14 @@ def accept_group_rename(
     )
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return None, "Dataset not found."
-        if (
-            contract_version_id is not None
-            and row["current_contract_version_id"]
-            != contract_version_id
-        ):
-            return None, (
-                "The contract changed since this suggestion. "
-                "Review the current suggestions."
-            )
-        latest_id, text, _created = _latest_run_source(conn, dataset_id)
-        if text is None or (run_id is not None and run_id != latest_id):
-            return None, (
-                "A newer run has arrived since this suggestion. "
-                "Review the latest run before accepting renames."
-            )
-        contract = json.loads(row["contract_json"])
-        try:
-            rows = engine.parse_csv_text(text)
-        except ValueError:
-            rows = []
-        headers = _contract_headers(contract, rows)
-        current = engine.expected_group_renames(contract, rows, headers)
-        match = next(
-            (
-                suggestion
-                for suggestion in current
-                if suggestion["expected"] == expected
-                and suggestion["arrived"] == arrived
-                and (
-                    suggestion["list_name"] == list_name
-                    if list_name
-                    else suggestion["list_name"] is None
-                    and suggestion["rule_index"] == rule_index
-                )
-            ),
-            None,
+        row, contract, match, lookup_error = find_rename_suggestion(
+            conn, dataset_id, user_id,
+            expected=expected, arrived=arrived,
+            list_name=list_name, rule_index=rule_index,
+            run_id=run_id, contract_version_id=contract_version_id,
         )
-        if match is None:
-            return None, (
-                "That rename is no longer suggested by the latest "
-                "run. Review the current suggestions."
-            )
+        if lookup_error is not None:
+            return None, lookup_error
         list_count, apply_error = apply_group_rename(
             contract, list_name, rule_index, expected, arrived,
             transition,
