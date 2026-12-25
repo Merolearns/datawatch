@@ -16,6 +16,13 @@ ENTRIES = [
             "attempt per alert and the verified "
             "address lookup) moved into their "
             "own focused module, with behavior "
+            "Internal maintenance: the "
+            "acknowledgement aggregate "
+            "deviation cap steps (the largest "
+            "accepted deviations resurfacing "
+            "first, and the refill of freed "
+            "credit) moved into their own "
+            "focused module, with behavior "
             "unchanged.",
             "Internal maintenance: the QR "
             "code function pattern and data "
