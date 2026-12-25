@@ -11,20 +11,21 @@ re-exported here.
 The logger name stays "mailer" so log lines are unchanged.
 The send counters moved to mail_send_counters (track QU)
 and are re-exported here.
+The persistent reserve moved to mail_reserve (track RR)
+and is re-exported here; it reads RECIPIENT_DAILY_CAP
+through this module at call time, so patching it here
+still governs the reserve.
 """
 
-import datetime
 import logging
 import sqlite3
 
-import dbconn
 import timeutil
 from mail_circuit import (
     _circuit_admit,
     _circuit_blocked,
     _circuit_conn,
     _guard,
-    _guard_db_path,
     _guard_lock,
     _release_probe,
 )
@@ -45,6 +46,8 @@ from mail_send_counters import (  # noqa: F401  (re-exported)
     counters,
 )
 
+from mail_reserve import _persistent_reserve  # noqa: F401  (re-exported)
+
 
 RECIPIENT_DAILY_CAP = 20
 
@@ -61,81 +64,6 @@ def _pools(kind):
     if kind == "alert" and cap:
         pools.append(("alert", max(1, cap // 2)))
     return pools
-
-
-def _persistent_reserve(pools, today, recipient=None):
-    """Reserve in SQLite in the app database, so a restart or
-    deploy cannot refill the daily budget. Returns True when
-    reserved, False when capped, None when no database is
-    configured or it cannot be used (caller falls back to the
-    in-process counter, which still stops volume between
-    restarts)."""
-    db_path = _guard_db_path()
-    if not db_path:
-        return None
-    try:
-
-        conn = dbconn.connect(db_path, rows=False, synchronous="FULL")
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS mail_send_guard ("
-                "day TEXT NOT NULL, pool TEXT NOT NULL, "
-                "attempts INTEGER NOT NULL, "
-                "PRIMARY KEY (day, pool))")
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS "
-                "mail_recipient_guard ("
-                "day TEXT NOT NULL, recipient TEXT NOT NULL, "
-                "attempts INTEGER NOT NULL, "
-                "PRIMARY KEY (day, recipient))")
-            for pool, cap in pools:
-                row = conn.execute(
-                    "SELECT attempts FROM mail_send_guard "
-                    "WHERE day = ? AND pool = ?",
-                    (today.isoformat(), pool)).fetchone()
-                if (row[0] if row else 0) >= cap:
-                    conn.rollback()
-                    return False
-            if recipient:
-                row = conn.execute(
-                    "SELECT attempts FROM mail_recipient_guard "
-                    "WHERE day = ? AND recipient = ?",
-                    (today.isoformat(), recipient)).fetchone()
-                if (row[0] if row else 0) >= RECIPIENT_DAILY_CAP:
-                    conn.rollback()
-                    return False
-            for pool, _cap in pools:
-                conn.execute(
-                    "INSERT INTO mail_send_guard (day, pool, attempts) "
-                    "VALUES (?, ?, 1) ON CONFLICT(day, pool) "
-                    "DO UPDATE SET attempts = attempts + 1",
-                    (today.isoformat(), pool))
-            if recipient:
-                conn.execute(
-                    "INSERT INTO mail_recipient_guard "
-                    "(day, recipient, attempts) "
-                    "VALUES (?, ?, 1) "
-                    "ON CONFLICT(day, recipient) "
-                    "DO UPDATE SET attempts = attempts + 1",
-                    (today.isoformat(), recipient))
-            cutoff = (
-                today - datetime.timedelta(days=7)).isoformat()
-            conn.execute(
-                "DELETE FROM mail_send_guard WHERE day < ?",
-                (cutoff,))
-            conn.execute(
-                "DELETE FROM mail_recipient_guard WHERE day < ?",
-                (cutoff,))
-            conn.commit()
-            return True
-        finally:
-            conn.close()
-    except sqlite3.Error as exc:
-        logger.warning(
-            "event=mail_guard_persist_failed error_type=%s",
-            type(exc).__name__)
-        return None
 
 
 def _guard_blocked(kind="mail"):

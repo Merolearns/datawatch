@@ -11,6 +11,11 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the mail "
+            "reserve steps (keeping the daily "
+            "send limits saved across restarts) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the webhook "
             "circuit breaker outcome recording "
             "steps (failure counting, the pause "
