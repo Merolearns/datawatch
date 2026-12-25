@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the admin "
+            "support list draft grouping steps "
+            "(the current and older parked "
+            "drafts, the discarded draft "
+            "groups, the one-time restore "
+            "focus pop, and the drafts whose "
+            "conversation is off the shown "
+            "page) moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret sighting grace steps (the "
             "first-observed date and the grace "

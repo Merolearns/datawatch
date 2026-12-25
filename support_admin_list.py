@@ -9,13 +9,16 @@ support_admin_thread re-exports the moved name identically;
 patch this module, not support_admin_thread, for the moved
 view and its helpers. Internal support notes stay
 admin-only: this page renders only for admins and notes are
-never shown or exported to users.
+never shown or exported to users. The draft grouping
+assembly lives in support_admin_list_drafts (track RY);
+patch that module for the grouping body.
 """
 
 import datetime
 
 from flask import render_template, request, session
 
+from support_admin_list_drafts import _organize_drafts
 from support_inbox_core import (
     _carry_clear_salt,
     _cursor_arg,
@@ -40,7 +43,6 @@ from support_routes import (
     _events,
     _notes,
     _operator_drafts,
-    _pop_restore_focus,
     _source_fallback_stats,
     _threads,
 )
@@ -133,46 +135,11 @@ def admin_support():
         conn.commit()
     for note_list in notes.values():
         _annotate_notes(note_list)
-    drafts_by_message = {}
-    older_by_message = {}
-    for d in drafts:
-        kinds = drafts_by_message.setdefault(d["message_id"], {})
-        if d["kind"] in kinds:
-            older_by_message.setdefault(
-                d["message_id"], {}).setdefault(
-                    d["kind"], []).append(d)
-        else:
-            kinds[d["kind"]] = d
-    # Group discarded drafts per conversation and kind
-    # (track BW): one undo form and one preserve-text
-    # disclosure serve every version in the group, so each
-    # discarded version no longer adds a summary tab stop.
-    discarded_groups = []
-    groups_by_key = {}
-    for d in discarded_drafts:
-        key = (d["message_id"], d["kind"])
-        group = groups_by_key.get(key)
-        if group is None:
-            group = {"message_id": d["message_id"],
-                     "kind": d["kind"],
-                     "subject": d.get("subject") or "",
-                     "drafts": []}
-            groups_by_key[key] = group
-            discarded_groups.append(group)
-        group["drafts"].append(d)
-    restore_focus = _pop_restore_focus(
-        request.args.get("focus_nonce", ""),
-        drafts_by_message)
     shown_ids = {m["id"] for m in rows}
-    orphan_drafts = []
-    for mid, kinds in drafts_by_message.items():
-        if mid in shown_ids:
-            continue
-        for kind, d in kinds.items():
-            d = dict(d)
-            d["older"] = older_by_message.get(mid, {}).get(
-                kind, [])
-            orphan_drafts.append(d)
+    (drafts_by_message, older_by_message, discarded_groups,
+     restore_focus, orphan_drafts) = _organize_drafts(
+        drafts, discarded_drafts,
+        request.args.get("focus_nonce", ""), shown_ids)
     for m in rows:
         m["replies"] = replies[m["id"]]
         m["notes"] = notes[m["id"]]
