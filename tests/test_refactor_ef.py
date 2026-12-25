@@ -218,6 +218,7 @@ APP_MODULES = [
     "recurring_fetch.py",
     "group_rename_suggestions.py",
     "group_rename_review.py",
+    "group_rename_lookup.py",
     "group_rename_apply.py",
     "group_rename_transition_span.py",
     "group_rename_dismiss.py",

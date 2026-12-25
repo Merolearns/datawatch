@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the group "
+            "rename suggestion lookup steps "
+            "(the ownership and freshness "
+            "checks and the match against the "
+            "latest run) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement refill slot "
             "table setup steps (the persisted "
