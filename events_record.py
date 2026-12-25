@@ -6,6 +6,11 @@ saved/run hooks. events re-exports every name here so existing
 callers are unchanged. This module is the patch target for the
 moved names: patch events_record.<name>, not events.<name>, because
 the hooks resolve record and context here. It never imports events.
+The run hook body lives in events_contract_run (track SN) and is
+re-exported below; patch events_contract_run.contract_run for that
+body. The leaf resolves record, result_properties, days_bucket, and
+delivery_bucket through this module at call time, so the patch seams
+here still govern it.
 No client data belongs in this module.
 """
 
@@ -13,8 +18,9 @@ import contextvars
 import json
 import logging
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
+from events_contract_run import contract_run  # noqa: F401  (re-exported)
 from events_report import now
 from events_schema import (
     days_bucket,
@@ -152,76 +158,3 @@ def contract_saved(conn, user_id, dataset_id, clone=False):
             dataset_id=dataset_id,
         )
 
-
-def contract_run(conn, dataset_id, result, source, timestamp):
-    # A delivery is a client-originated run: manual upload, API ingest, or a
-    # fetched file. Scheduled re-checks of the stored file emit contract_run
-    # but never advance the delivery counter or repeat-3.
-    mapped = {
-        "manual": "manual",
-        "scheduled": "scheduled",
-        "api": "api",
-        "fetch": "fetch",
-        "url": "fetch",
-        "url_fetch": "fetch",
-        "scheduled_fetch": "fetch",
-    }.get(source, "other")
-    is_delivery = mapped in ("manual", "api", "fetch")
-    days = set()
-    for occurred_at, properties_json in conn.execute(
-        "SELECT occurred_at, properties_json FROM measurement_events WHERE dataset_id=? AND event_type='contract_run'",
-        (dataset_id,),
-    ):
-        if json.loads(properties_json).get("run_source") in ("manual", "api", "fetch"):
-            days.add(datetime.fromisoformat(occurred_at).astimezone(timezone.utc).date())
-    current = datetime.fromisoformat(timestamp).astimezone(timezone.utc).date()
-    state = conn.execute(
-        "SELECT measurement_repeat_3,measurement_delivery_count,measurement_last_delivery_day,measurement_first_delivery_day FROM datasets WHERE id=?",
-        (dataset_id,),
-    ).fetchone()
-    if state is None:
-        return
-    increment = is_delivery and (
-        current not in days and str(current) != state["measurement_last_delivery_day"]
-    )
-    if is_delivery:
-        days.add(current)
-    count = max(state["measurement_delivery_count"] + int(increment), len(days))
-    known_days = days | {
-        date.fromisoformat(state[key])
-        for key in ("measurement_first_delivery_day", "measurement_last_delivery_day")
-        if state[key]
-    }
-    first = min(known_days) if known_days else None
-    last = max(known_days) if known_days else None
-    conn.execute(
-        "UPDATE datasets SET measurement_delivery_count=?,measurement_first_delivery_day=?,measurement_last_delivery_day=? WHERE id=?",
-        (
-            count,
-            str(first) if first else None,
-            str(last) if last else None,
-            dataset_id,
-        ),
-    )
-    record(
-        conn,
-        "contract_run",
-        dict(
-            result_properties(result),
-            run_source=mapped,
-            delivery_index_bucket=delivery_bucket(count),
-        ),
-        dataset_id=dataset_id,
-        occurred_at=timestamp,
-    )
-    if is_delivery and count >= 3 and not state["measurement_repeat_3"]:
-        conn.execute(
-            "UPDATE datasets SET measurement_repeat_3=1 WHERE id=?", (dataset_id,)
-        )
-        record(
-            conn,
-            "contract_repeat_3",
-            dict(days_from_first_bucket=days_bucket((current - first).days)),
-            dataset_id=dataset_id,
-            occurred_at=timestamp,
-        )

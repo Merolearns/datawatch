@@ -233,6 +233,7 @@ APP_MODULES = [
     "reauth_sighting_schema.py",
     "events_account.py",
     "events_record.py",
+    "events_contract_run.py",
     "events_pilot.py",
     "webhook_signing_routes.py",
     "webhook_signing_step_up.py",
