@@ -53,6 +53,7 @@ APP_MODULES = [
     "admin_ops_note_backfill.py",
     "admin_ops_note_overlap.py",
     "admin_ops_note_previous.py",
+    "admin_ops_note_sighting.py",
     "admin_ops_note_mail.py",
     "support_route_guards.py", "support_routes.py", "support_schema.py", "support_schema_beta.py",
     "support_user_routes.py",

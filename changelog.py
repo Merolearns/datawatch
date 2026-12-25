@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the previous "
+            "secret sighting grace steps (the "
+            "first-observed date and the grace "
+            "clock shown when no rotation date "
+            "is recorded) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the alert "
             "email claim steps (the one send "
             "attempt per alert and the verified "
