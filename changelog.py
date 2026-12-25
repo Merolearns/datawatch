@@ -16,6 +16,7 @@ ENTRIES = [
             "attempt per alert and the verified "
             "address lookup) moved into their "
             "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement aggregate "
             "deviation cap steps (the largest "
