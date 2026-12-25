@@ -11,6 +11,9 @@ pilot section lives in events_report_pilots (track QG) and is
 re-exported here; report calls it through that binding. The
 pilot stage section lives in events_report_stages (track QK)
 and is re-exported here; report calls it through that binding.
+The headline section lives in events_report_headlines (track
+RV) and is re-exported here; report calls it through that
+binding.
 """
 
 import json
@@ -18,6 +21,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
+from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
 from events_report_stages import stage_lines  # noqa: F401  (re-exported)
 from events_report_window import (  # noqa: F401  (re-exported)
@@ -113,47 +117,8 @@ def report(conn, week=None, save_snapshot=False):
         "Repeat deliveries and stated prices are the pilot signals.",
         "Headline (events this week, previous week, change):",
     ]
-    metrics = {}
-    headlines = [
-        ("repeat-3 contracts", "contract_repeat_3"),
-        ("stated prices", "price_stated"),
-        ("paid pilots", "paid_pilot_started"),
-        ("checker runs", "checker_run_completed"),
-        ("signups", "signup_completed"),
-        ("first contracts", "contract_saved"),
-        ("inferred contract drafts", "contract_draft_inferred"),
-        ("template suggestions", "checker_template_suggested"),
-        ("sample datasets", "sample_dataset_created"),
-    ]
-    headline_types = {typ for _label, typ in headlines}
-    # One pass over each period. Price and paid headlines count distinct
-    # pilots or actors; the rest count events. Keys carry the source, or
-    # None for the all-sources headline.
-    headline_counts = {}
-    for period, rows in (("current", current), ("prior", prior)):
-        for e in rows:
-            typ = e["event_type"]
-            if typ not in headline_types or not eligible(e, (typ,)):
-                continue
-            for source in (None, e["source"]):
-                key = (period, source, typ)
-                if typ in ("price_stated", "paid_pilot_started"):
-                    headline_counts.setdefault(key, set()).add(
-                        ("pilot", e["pilot_id"]) if e["pilot_id"] else actor(e)
-                    )
-                else:
-                    headline_counts[key] = headline_counts.get(key, 0) + 1
-
-    def headline_count(period, source, typ):
-        value = headline_counts.get((period, source, typ), 0)
-        return len(value - {None}) if isinstance(value, set) else value
-
-    for label, typ in headlines:
-        a = headline_count("current", None, typ)
-        b = headline_count("prior", None, typ)
-        lines.append(f"{label}: {a} | {b} | {a - b:+d}")
-        for source in SOURCES:
-            metrics[source, label] = headline_count("current", source, typ)
+    headline_section, metrics = headline_lines(current, prior, actor, eligible)
+    lines.extend(headline_section)
     pilots = [dict(r) for r in conn.execute("SELECT * FROM pilot_records ORDER BY id")]
 
     stage_section, stage_metrics = stage_lines(conn, pilots, start, end, load)
