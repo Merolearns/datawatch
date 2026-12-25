@@ -8,8 +8,9 @@ existing callers are unchanged; routes stay in
 support_routes.py. The secret-redaction patterns and the UTC
 clock helper moved with the slice because draft parking
 redacts before storage; support_routes re-exports those too.
-purge_expired_drafts stays in support_routes.py because it
-opens the support schema connection. Draft display and
+purge_expired_drafts moved to support_draft_purge.py in
+track SQ, binding the support schema connection from
+support_schema; support_routes re-exports it. Draft display and
 listing helpers moved to support_draft_display.py in
 track HI and are re-exported here. Draft parking storage
 moved to support_draft_parking.py in track JB and is
