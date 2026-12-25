@@ -62,6 +62,15 @@ from ack_matcher_count_cap import (  # noqa: E402,F401
 from ack_matcher_excess import _tally_excess  # noqa: E402,F401
 
 
+# Track SC: the matcher credit step lives in
+# ack_matcher_credit; bound here identically. The factory's
+# matches closure resolves it through this module at call
+# time, so patch _record_match_credit here to intercept
+# crediting for factory matchers, or in ack_matcher_credit
+# for direct leaf callers.
+from ack_matcher_credit import _record_match_credit  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

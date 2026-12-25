@@ -12,6 +12,14 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "acknowledgement credit steps "
+            "(counting an accepted warning "
+            "against the delivery cap and "
+            "remembering it for the fair "
+            "sharing pass) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the "
             "recurring schedule field steps "
             "(the delivery deadline, the UTC "
             "offset, the expected interval, "

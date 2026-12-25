@@ -28,6 +28,17 @@ the leaf name does not. The delegate passes the two
 closure variables the tally used (the matcher and the
 aggregate excess key map) as explicit arguments; the
 tally statements themselves are unchanged in the leaf.
+
+Track SC: the credit tail of the matches closure lives in
+ack_matcher_credit as _record_match_credit; the closure
+calls it through the ack_matcher module object at call
+time, the same seam shape as the two delegates above, so
+patching ack_matcher._record_match_credit intercepts
+crediting and patching the leaf name does not. The tail's
+closure variables (the matcher, the deviation and credited
+key maps, both delivery caps, and the _excess delegate)
+are passed as explicit arguments; the statements
+themselves are unchanged in the leaf.
 """
 
 from decimal import Decimal
@@ -181,22 +192,16 @@ def warning_acknowledgement_matcher(
                     also=also,
                 )
             key = (column, rule, group, group_by, row)
-            delivered_abs = _decimal_or_none(deviation)
-            if delivered_abs is not None:
-                deviation_by_key.setdefault(key, []).append(
-                    (entry["id"], abs(delivered_abs))
-                )
-            if aggregate_full:
-                return _excess(entry, "aggregate_cap", key)
-            matches.acknowledged_total += 1
-            if (
-                aggregate_cap is not None
-                or aggregate_deviation_cap is not None
-            ):
-                credited_keys.setdefault(entry["id"], []).append(
-                    key
-                )
-            return True
+            # Patch seam: the credit step resolves through
+            # the ack_matcher module object at call time, so
+            # patching ack_matcher._record_match_credit
+            # intercepts crediting; patching the leaf name
+            # in ack_matcher_credit does not.
+            return _ack_matcher_module._record_match_credit(
+                matches, entry, key, deviation, aggregate_full,
+                aggregate_cap, aggregate_deviation_cap,
+                deviation_by_key, credited_keys, _excess,
+            )
         return False
 
     _finalize_state = FinalizeState(
