@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement credit "
+            "reallocation steps (moving "
+            "accepted warning credit between "
+            "acknowledgements when the "
+            "aggregate cap is settled) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret sighting grace steps (the "
             "first-observed date and the grace "

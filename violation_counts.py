@@ -13,10 +13,20 @@ wrapper that passes this module's current ViolationCounts to the
 leaf at call time, so patching ViolationCounts or MAX_VIOLATIONS
 here governs the rebuild exactly as before, and the wrapper keeps
 this module as its __module__ and pickle home.
+
+Track RX split: the reallocate_acknowledged body moved to the
+violation_counts_reallocate leaf module. The class method below is
+a thin delegate that passes the instance to the leaf at call time
+and calls the leaf through its module object, so patching the leaf
+function intercepts the method, and the method keeps this module
+as its __module__ and pickle home. The leaf reads no module-level
+state (in particular not MAX_VIOLATIONS), so the cap patching
+behavior described above is unchanged.
 """
 
 from collections import Counter
 
+import violation_counts_reallocate as _violation_counts_reallocate_leaf
 import violation_metadata as _violation_metadata_leaf
 from contract_validation import shorten
 from cross_rules import SEVERITIES
@@ -118,61 +128,15 @@ class ViolationCounts:
     def reallocate_acknowledged(self, demoted, promoted):
         """Move aggregate-cap credit between acknowledgements.
 
-        The matcher streams in validation order, so the aggregate
-        cap first credits whoever validates first. Finalize
-        reassigns credit fairly (reviewed volume reserved,
-        headroom shared by growth); this moves the exact counts,
-        groups, row lists, and retained flags to match. Keys are
-        (column, rule, group, group_by, row).
+        Thin delegate over the violation_counts_reallocate leaf
+        module (track RX): it passes this instance at call time and
+        calls the leaf through its module object, so patching the
+        leaf function intercepts this method. The behavior contract
+        lives in the leaf function's docstring.
         """
-        def move(key, was_acknowledged):
-            column, rule, group, group_by, row = key
-            old = (column, rule, "warning", was_acknowledged,
-                   group, group_by)
-            new = (column, rule, "warning", not was_acknowledged,
-                   group, group_by)
-            self.groups[old] -= 1
-            if self.groups[old] <= 0:
-                del self.groups[old]
-            self.groups[new] += 1
-            if was_acknowledged:
-                self.acknowledged_warnings -= 1
-                self.warnings += 1
-                self.column_acknowledged[column] -= 1
-                self.column_warnings[column] += 1
-                if row is not None:
-                    self.acknowledged_row_counts[row] -= 1
-                    self.warning_row_counts[row] += 1
-                bucket = self._retained_acknowledged
-            else:
-                self.warnings -= 1
-                self.acknowledged_warnings += 1
-                self.column_warnings[column] -= 1
-                self.column_acknowledged[column] += 1
-                if row is not None:
-                    self.warning_row_counts[row] -= 1
-                    self.acknowledged_row_counts[row] += 1
-                bucket = self._retained_warnings
-            for violation in bucket:
-                if (
-                    violation.get("column") == column
-                    and violation.get("rule") == rule
-                    and violation.get("group") == group
-                    and violation.get("group_by") == group_by
-                    and violation.get("row") == row
-                    and bool(violation.get("acknowledged"))
-                    == was_acknowledged
-                ):
-                    if was_acknowledged:
-                        violation.pop("acknowledged", None)
-                    else:
-                        violation["acknowledged"] = True
-                    break
-
-        for key in demoted:
-            move(key, True)
-        for key in promoted:
-            move(key, False)
+        return _violation_counts_reallocate_leaf.reallocate_acknowledged(
+            self, demoted, promoted
+        )
 
     @property
     def retained(self):
