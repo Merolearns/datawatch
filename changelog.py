@@ -12,6 +12,13 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "recurring schedule field steps "
+            "(the delivery deadline, the UTC "
+            "offset, the expected interval, "
+            "and the row count change fields) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
+            "Internal maintenance: the "
             "acknowledgement credit "
             "reallocation steps (moving "
             "accepted warning credit between "

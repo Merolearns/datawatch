@@ -11,10 +11,15 @@ wrapper that passes this module's current limiter and error-page
 helper to the leaf body at call time, so patching
 recurring_settings.fetch_now_limiter still governs manual
 fetches; patch recurring_fetch for the body itself.
-"""
 
-import math
-import re
+Track RZ: the schedule and alert-threshold field parsing
+(freshness deadline, UTC offset, expected interval, row-count
+change) moved to recurring_schedule_fields, which also owns
+_TIME_RE now; this module re-exports _TIME_RE by identity and
+calls the leaf through its module object, so patching
+recurring_schedule_fields.apply_schedule_fields governs the
+view; patch recurring_schedule_fields for the parsing itself.
+"""
 
 from flask import current_app, g, redirect, request, session, url_for
 
@@ -22,11 +27,11 @@ import mailer
 import monitor
 import netguard
 import recurring_fetch
+import recurring_schedule_fields
 import store
 from recurring_fetch import _source_header  # noqa: F401  (re-exported)
 from recurring_helpers import KeyRateLimiter, _db, _login_required, _owned_dataset
-
-_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+from recurring_schedule_fields import _TIME_RE  # noqa: F401  (re-exported)
 
 
 
@@ -116,56 +121,10 @@ def recurring_settings(dataset_id):
             settings["source_header_value"] = None
             settings["source_header_host"] = None
 
-    freshness_time = (form.get("freshness_time") or "").strip()
-    if freshness_time and not _TIME_RE.match(freshness_time):
-        return _dataset_page_with_error(
-            dataset_id, "Delivery deadline must be HH:MM (24-hour)."
-        )
-    settings["freshness_time"] = freshness_time or None
-
-    offset_raw = (form.get("freshness_utc_offset_minutes") or "").strip()
-    settings["freshness_utc_offset_minutes"] = None
-    if offset_raw:
-        try:
-            offset = int(offset_raw)
-        except ValueError:
-            offset = None
-        if offset is None or not -720 <= offset <= 840:
-            return _dataset_page_with_error(
-                dataset_id, "UTC offset must be whole minutes from -720 to 840."
-            )
-        settings["freshness_utc_offset_minutes"] = offset
-
-    interval_raw = (
-        form.get("expected_interval_days") or ""
-    ).strip()
-    settings["expected_interval_days"] = None
-    if interval_raw:
-        try:
-            interval_days = int(interval_raw)
-        except ValueError:
-            interval_days = 0
-        if not 1 <= interval_days <= store.MAX_EXPECTED_INTERVAL_DAYS:
-            return _dataset_page_with_error(
-                dataset_id,
-                "Expected interval must be whole days from 1 "
-                f"to {store.MAX_EXPECTED_INTERVAL_DAYS}, or "
-                "blank.",
-            )
-        settings["expected_interval_days"] = interval_days
-
-    pct_raw = (form.get("row_count_change_pct") or "").strip()
-    settings["row_count_change_pct"] = None
-    if pct_raw:
-        try:
-            pct = float(pct_raw)
-        except ValueError:
-            pct = math.nan
-        if not 0 <= pct <= 1000:
-            return _dataset_page_with_error(
-                dataset_id, "Row count change must be a number from 0 to 1000."
-            )
-        settings["row_count_change_pct"] = pct
+    schedule_error = recurring_schedule_fields.apply_schedule_fields(
+        form, settings)
+    if schedule_error is not None:
+        return _dataset_page_with_error(dataset_id, schedule_error)
 
     # Email alerts are value-locked: they can only turn on with a real
     # mail transport and a verified owner address. A disabled checkbox

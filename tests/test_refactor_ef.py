@@ -210,6 +210,7 @@ APP_MODULES = [
     "signing_transitions.py",
     "group_rename_transitions.py",
     "recurring_settings.py",
+    "recurring_schedule_fields.py",
     "recurring_fetch.py",
     "group_rename_suggestions.py",
     "group_rename_review.py",
