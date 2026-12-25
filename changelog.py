@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the pattern "
+            "safety first-set analysis steps "
+            "(the character sets a pattern "
+            "branch can start with, used to "
+            "spot ambiguous repeats) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret overdue alert message "
             "steps (the wording, the deadline "
