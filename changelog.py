@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the webhook "
+            "queue worker steps (taking queued "
+            "alerts off the delivery queue and "
+            "sending them, with failures kept "
+            "from stopping the rest) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the previous "
             "secret overdue alert message "
             "steps (the wording, the deadline "
