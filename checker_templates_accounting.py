@@ -1,10 +1,12 @@
 """Accounting vendor templates for the free checker (track MV).
 
 The Xero manual journal and QuickBooks Online customers and
-vendors template definitions: their extra row checks and registry
-entries. checker_templates re-exports every name here so existing
-callers are unchanged. checker_templates_accounting is canonical
-for patching these names.
+vendors registry entries. Their extra row checks live in
+checker_templates_accounting_checks (track SB); the thin wrappers
+below delegate to that leaf through its module object, so the
+check functions keep this module as their home and patching the
+leaf governs the wrappers. Every name is re-exported here so
+existing callers are unchanged.
 """
 
 from checker_templates_backoffice import (  # noqa: F401
@@ -14,109 +16,18 @@ from checker_templates_backoffice import (  # noqa: F401
     _violation,
 )
 
+import checker_templates_accounting_checks as _accounting_checks
+
 
 def _xero_checks(rows, out=None):
-    out = [] if out is None else out
-    checks = 0
-    journals = []  # [first row, signed total]
-    for i, row in enumerate(rows, 1):
-        narration = row.get("Narration", "").strip()
-        date = row.get("Date", "").strip()
-        if narration or date or not journals:
-            journals.append([i, 0.0])
-            checks += 2
-            if not narration:
-                out.append(
-                    _violation(
-                        i,
-                        "Narration",
-                        "xero_journal_head",
-                        "The first row of a journal needs a Narration",
-                        "",
-                    )
-                )
-            if not date:
-                out.append(
-                    _violation(
-                        i,
-                        "Date",
-                        "xero_journal_head",
-                        "The first row of a journal needs a Date",
-                        "",
-                    )
-                )
-            elif not any(
-                _parses(date, fmt) for fmt in ("%b %d %Y", "%m/%d/%Y")
-            ):
-                out.append(
-                    _violation(
-                        i,
-                        "Date",
-                        "xero_date",
-                        "Date must be mmm dd yyyy or mm/dd/yyyy",
-                        date,
-                    )
-                )
-        journals[-1][1] += _num(row.get("Amount", "").strip()) or 0.0
-        for name_col, option_col in (
-            ("TrackingName1", "TrackingOption1"),
-            ("TrackingName2", "TrackingOption2"),
-        ):
-            if bool(row.get(name_col, "").strip()) != bool(
-                row.get(option_col, "").strip()
-            ):
-                checks += 1
-                out.append(
-                    _violation(
-                        i,
-                        name_col,
-                        "xero_tracking_pair",
-                        f"{name_col} and {option_col} must be filled together",
-                        row.get(name_col, ""),
-                    )
-                )
-    for first, total in journals:
-        checks += 1
-        if abs(total) > 0.005:
-            out.append(
-                _violation(
-                    first,
-                    "Amount",
-                    "xero_balance",
-                    "Journal is unbalanced: signed Amount lines sum to "
-                    f"{total:.2f}, debits positive and credits negative",
-                    f"{total:.2f}",
-                )
-            )
-    return out, checks
+    return _accounting_checks._xero_checks(rows, out)
 
 
 def _qbo_name_check(column):
+    leaf_checks = _accounting_checks._qbo_name_check(column)
+
     def checks(rows, out=None):
-        out = [] if out is None else out
-        for i, row in enumerate(rows, 1):
-            name = row.get(column, "").strip()
-            if ":" in name or '"' in name:
-                out.append(
-                    _violation(
-                        i,
-                        column,
-                        "quickbooks_name_chars",
-                        f"{column} names cannot contain a colon or quotation mark",
-                        name,
-                    )
-                )
-            if len(name) > 100:
-                out.append(
-                    _violation(
-                        i,
-                        column,
-                        "quickbooks_name_length",
-                        f"{column} names are limited to 100 characters",
-                        name[:80],
-                    )
-                )
-        return out, len(rows) * 2
+        return leaf_checks(rows, out)
 
     return checks
 

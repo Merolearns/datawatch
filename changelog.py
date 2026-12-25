@@ -12,6 +12,14 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "accounting template row check "
+            "steps (the Xero journal head, "
+            "balance, and tracking pair "
+            "checks, and the QuickBooks name "
+            "checks) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the "
             "recurring schedule field steps "
             "(the delivery deadline, the UTC "
             "offset, the expected interval, "
