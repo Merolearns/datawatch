@@ -18,6 +18,12 @@ ENTRIES = [
             "is recorded) moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the weekly "
+            "report headline steps (the week "
+            "over week counts led by repeat "
+            "deliveries and stated prices) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the alert "
             "email claim steps (the one send "
             "attempt per alert and the verified "

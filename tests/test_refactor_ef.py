@@ -194,6 +194,7 @@ APP_MODULES = [
     "row_validation.py",
     "signing_crypto.py",
     "events_report.py",
+    "events_report_headlines.py",
     "events_report_archive.py",
     "events_report_pilots.py",
     "events_report_stages.py",
