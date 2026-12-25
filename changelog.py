@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the alert "
+            "email claim steps (the one send "
+            "attempt per alert and the verified "
+            "address lookup) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the QR "
             "code function pattern and data "
             "placement steps moved into their "

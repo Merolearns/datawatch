@@ -5,7 +5,9 @@ webhook_email_tags re-exports every name here so existing
 callers (store included) are unchanged. This module is
 canonical for patching the constants and functions below;
 rebinding webhook_email_tags.<name> or store.<name> does not
-affect calls inside this module.
+affect calls inside this module. Alert email claims moved to
+email_alert_claims.py (track RT) and are re-exported below;
+patch email_alert_claims for the claim bodies.
 """
 
 from datetime import timedelta
@@ -20,6 +22,15 @@ _connect = dbconn.connect
 _audit = _audit_module._audit
 _add_column_if_missing = dbconn.add_column_if_missing
 _token_key = _secret_tokens_module._token_key
+
+# Alert email claims live in email_alert_claims.py (track RT);
+# re-exported here so webhook_email_tags and store callers are
+# unchanged. Patch email_alert_claims for the claim bodies.
+from email_alert_claims import (  # noqa: F401
+    claim_alert_email,
+    get_alert_email_target,
+    release_alert_email,
+)
 
 
 # --- Email plumbing: optional address, verification, reset (track D) ---
@@ -196,46 +207,3 @@ def mark_email_verified(db_path, user_id, email) -> bool:
         if cur.rowcount:
             _audit(conn, "account_email_verified", "Account email verified", user_id)
         return cur.rowcount > 0
-
-
-def claim_alert_email(db_path, alert_id) -> bool:
-    """Claim the one email attempt for an alert. Exactly one caller
-    wins, so re-dispatch can never send a duplicate; a failed send is
-    best effort and is not retried, matching webhook delivery."""
-    if not alert_id:
-        return False
-    with _connect(db_path) as conn:
-        cur = conn.execute(
-            "UPDATE alerts SET email_claimed_at = ?"
-            " WHERE id = ? AND email_claimed_at IS NULL",
-            (_utc_now(), alert_id),
-        )
-        return cur.rowcount > 0
-
-
-def release_alert_email(db_path, alert_id) -> None:
-    """Undo a claim when the send never got queued, so a later dispatch
-    can retry instead of the alert losing its one attempt to a full
-    queue."""
-    if not alert_id:
-        return
-    with _connect(db_path) as conn:
-        conn.execute(
-            "UPDATE alerts SET email_claimed_at = NULL WHERE id = ?",
-            (alert_id,),
-        )
-
-
-def get_alert_email_target(db_path, dataset_id):
-    """The verified owner address for email alerts, or None unless the
-    dataset opted in and the owner verified an address."""
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT u.email FROM datasets d"
-            " JOIN users u ON u.id = d.user_id"
-            " JOIN dataset_settings s ON s.dataset_id = d.id"
-            " WHERE d.id = ? AND s.email_alerts = 1"
-            " AND u.email IS NOT NULL AND u.email_verified_at IS NOT NULL",
-            (dataset_id,),
-        ).fetchone()
-        return row["email"] if row else None
