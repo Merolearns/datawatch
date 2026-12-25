@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the group "
+            "rename transition completion "
+            "steps (dropping the old name "
+            "when a rename span ends) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the "
             "acknowledgement credit steps "
             "(counting an accepted warning "
