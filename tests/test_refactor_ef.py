@@ -76,6 +76,7 @@ APP_MODULES = [
     "webhook_hourly_backfill.py",
     "webhook_breaker.py",
     "webhook_breaker_outcome.py",
+    "webhook_breaker_outcome_record.py",
     "webhook_breaker_mirror.py",
     "webhook_breaker_probe.py",
     "webhook_queue.py",
