@@ -154,7 +154,7 @@ APP_MODULES = [
     "ack_matcher_credit.py",
     "ack_lifecycle.py", "ack_review.py", "ack_review_deadline.py", "ack_queues.py",
     "ack_archive.py",
-    "ack_provisional.py", "ack_provisional_confirm.py", "ack_provisional_expiry.py",
+    "ack_provisional.py", "ack_provisional_confirm.py", "ack_provisional_expiry.py", "ack_provisional_alerts.py",
     "ack_backfill.py",
     "ack_backfill_record.py",
     "users_settings.py", "ack_create.py",

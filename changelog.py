@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the provisional "
+            "acknowledgement alert steps (the "
+            "auto-confirm alerts after the review "
+            "window and the reminders before it "
+            "closes) moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the support "
             "draft carry rescue steps (parking "
             "unsaved form text before a restore "
