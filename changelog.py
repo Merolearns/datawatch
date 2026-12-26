@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the latest "
+            "warning group steps (grouping the "
+            "newest run's warnings for the "
+            "acknowledge forms and marking the "
+            "ones an active acknowledgement "
+            "already covers) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the scheduled "
             "check starting steps (starting the "
             "background loop, running the checks "

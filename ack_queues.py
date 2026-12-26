@@ -1,14 +1,14 @@
 """Warning acknowledgement queues (track IR).
 
 Extracted verbatim from ack_review.py: the review queue,
-near-ceiling list, upcoming expiries, and latest warning
-groups. ack_review re-exports every name here so existing
-callers are unchanged; patch them in this module, the
-canonical home. Leaf module: imports ack_core, ack_matcher,
+near-ceiling list, and upcoming expiries. The latest warning
+groups moved to ack_latest_groups (track TJ) and are
+re-exported below. ack_review re-exports every name here so
+existing callers are unchanged; patch them in this module, the
+canonical home. Leaf module: imports ack_core, ack_latest_groups,
 timeutil, and the standard library only.
 """
 
-import json
 from datetime import timedelta
 
 import timeutil
@@ -19,9 +19,6 @@ _is_sample_contract_json = _ack_core_module._is_sample_contract_json
 ack_is_legacy = _ack_core_module.ack_is_legacy
 ack_near_ceiling = _ack_core_module.ack_near_ceiling
 ack_review_paused = _ack_core_module.ack_review_paused
-
-import ack_matcher as _ack_matcher_module
-_ack_status = _ack_matcher_module._ack_status
 
 
 def ack_review_queue(db_path, user_id, now=None):
@@ -137,81 +134,5 @@ def upcoming_ack_expiries(db_path, user_id, now=None, days=7):
         ).fetchall()
     return {row["dataset_id"]: row["n"] for row in rows}
 
-
-def latest_warning_groups(db_path, dataset_id, limit=50):
-    """Warning groups on the latest run, for acknowledge forms.
-
-    Grouped by column, rule, exact value, group identity, and
-    acknowledged mark from the retained violation list. When the
-    run's list was truncated
-    the groups may be partial; the run row says so and the page
-    discloses it. Returns (run_id, groups, truncated)."""
-    with _connect(db_path) as conn:
-        latest = conn.execute(
-            "SELECT id, violation_metadata_json FROM runs"
-            " WHERE dataset_id = ? ORDER BY created_at DESC, id DESC"
-            " LIMIT 1",
-            (dataset_id,),
-        ).fetchone()
-        if latest is None:
-            return None, [], False
-        rows = conn.execute(
-            """
-            SELECT column_name AS column, rule, value, acknowledged,
-                   group_value, group_by, rule_fingerprint,
-                   COUNT(*) AS count
-            FROM violations
-            WHERE run_id = ? AND severity = 'warning'
-            GROUP BY column_name, rule, value, acknowledged,
-                     group_value, group_by, rule_fingerprint
-            ORDER BY acknowledged, count DESC, column_name, rule, value
-            LIMIT ?
-            """,
-            (latest["id"], limit),
-        ).fetchall()
-    truncated = False
-    if latest["violation_metadata_json"]:
-        truncated = bool(
-            json.loads(latest["violation_metadata_json"]).get(
-                "violations_truncated"
-            )
-        )
-    groups = []
-    for row in rows:
-        group = dict(row)
-        group["acknowledged"] = bool(group["acknowledged"])
-        group["run_id"] = latest["id"]
-        groups.append(group)
-    # The violation flag is a run-time snapshot: a warning
-    # acknowledged after that run still offered an Acknowledge
-    # button, and resubmitting only earned an overlap error.
-    # Mark groups an active acknowledgement already covers.
-    now_iso = timeutil.utc_now().isoformat()
-    with _connect(db_path) as conn:
-        dataset = conn.execute(
-            "SELECT current_contract_version_id FROM datasets"
-            " WHERE id = ?", (dataset_id,)).fetchone()
-        acks = conn.execute(
-            "SELECT * FROM warning_acknowledgements"
-            " WHERE dataset_id = ?", (dataset_id,)).fetchall()
-    version = (dataset["current_contract_version_id"]
-               if dataset else None)
-    active = [ack for ack in acks
-              if _ack_status(ack, version, now_iso) == "active"]
-    for group in groups:
-        if group["acknowledged"]:
-            continue
-        for ack in active:
-            if (ack["column_name"] or "") != (group["column"] or ""):
-                continue
-            if ack["rule"] != group["rule"]:
-                continue
-            if ack["value"] is not None and \
-                    ack["value"] != group["value"]:
-                continue
-            if ack["group_value"] is not None and \
-                    ack["group_value"] != group["group_value"]:
-                continue
-            group["acknowledged"] = True
-            break
-    return latest["id"], groups, truncated
+import ack_latest_groups as _ack_latest_groups_module
+latest_warning_groups = _ack_latest_groups_module.latest_warning_groups
