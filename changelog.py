@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the per-group "
+            "row count steps (checking how many "
+            "rows each group carries against "
+            "the expected minimum and maximum) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the JSON "
             "reading steps (taking one object "
             "at a time from a JSON list or a "

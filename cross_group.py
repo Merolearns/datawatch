@@ -7,6 +7,8 @@ and whole-file aggregate rules share live in
 cross_group_helpers.py (track JM) and are re-exported here.
 Group failure reporting and expected-group presence live in
 cross_group_failures.py (track KZ) and are re-exported here.
+The group_count_band branch lives in
+cross_group_count_band.py (track TG) and is re-exported here.
 cross_aggregate re-exports every name here so existing callers
 are unchanged. This leaf never imports cross_aggregate,
 cross_rules, or engine; patch grouped and helper names here,
@@ -16,6 +18,7 @@ resident calls in this module.
 
 from decimal import Decimal
 
+from cross_group_count_band import _evaluate_group_count_band  # noqa: F401
 from cross_group_failures import (  # noqa: F401
     _expected_group_failures,
     _report_group_failures,
@@ -106,34 +109,11 @@ def _evaluate_group_rule(rule, rows, columns, headers, violations, severity):
         return 1, skipped, filtered
     failures = []
     if kind == "group_count_band":
-        low, high = rule.get("min_rows"), rule.get("max_rows")
-        for group in sorted(groups):
-            count = len(groups[group])
-            if low is not None and count < low:
-                failures.append((
-                    f"{group_by} {group!r} has {count} "
-                    f"{'row' if count == 1 else 'rows'}, below the "
-                    f"expected minimum of {low} rows per group",
-                    str(count),
-                    group_by,
-                    group,
-                ))
-            elif high is not None and count > high:
-                failures.append((
-                    f"{group_by} {group!r} has {count} rows, above "
-                    f"the expected maximum of {high} rows per group",
-                    str(count),
-                    group_by,
-                    group,
-                ))
-        presence, presence_checks = _expected_group_failures(
-            rule, set(groups), filtered, len(rows), ungroupable
+        checks = _evaluate_group_count_band(
+            rule, groups, filtered, len(rows), ungroupable,
+            violations, severity,
         )
-        failures += presence
-        _report_group_failures(
-                failures, violations, kind, severity, group_by
-            )
-        return len(groups) + presence_checks, skipped, filtered
+        return checks, skipped, filtered
 
     column = rule["column"]
     expected_column = rule.get("expected_column")
