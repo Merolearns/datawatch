@@ -164,6 +164,7 @@ APP_MODULES = [
     "ack_matcher_admission.py",
     "ack_matcher_attributes.py",
     "ack_matcher_grouping.py",
+    "ack_matcher_guards.py",
     "ack_matcher_exports.py",
     "ack_lifecycle_exports.py",
     "ack_matcher_excess.py",

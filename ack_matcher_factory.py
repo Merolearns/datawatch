@@ -77,6 +77,19 @@ as an explicit argument, so this code tree's global set
 is unchanged by the move; in particular the legacy
 backfill block still loads Decimal, abs, and
 _decimal_or_none here.
+
+Track UK: the ceiling and deviation guard decision of
+the matches closure lives in ack_matcher_guards as
+_guard_refusal; the closure resolves it through the
+ack_matcher module object at call time, the same seam
+shape as the delegates above, so patching
+ack_matcher._guard_refusal intercepts the decision and
+patching the leaf name does not. The decision's module
+global, _deviation_fired, is passed from the call site
+as an explicit argument, so this code tree's global set
+is unchanged by the move; in particular the legacy
+backfill block still loads Decimal, abs, and
+_decimal_or_none here.
 """
 
 from decimal import Decimal
@@ -208,29 +221,24 @@ def warning_acknowledgement_matcher(
                         if delivered_now is not None
                         else Decimal(0)
                     )
-            ceiling = entry["ceiling"]
-            ceiling_fired = (
-                ceiling is not None
-                and entry["matched"] > ceiling
-            )
-            deviation_fired = _deviation_fired(
-                entry, group, deviation, expected
-            )
-            aggregate_full = (
-                aggregate_cap is not None
-                and matches.acknowledged_total >= aggregate_cap
-            )
-            if ceiling_fired or deviation_fired:
-                also = []
-                if ceiling_fired and deviation_fired:
-                    also.append("deviation")
-                if aggregate_full:
-                    also.append("aggregate_cap")
-                return _excess(
-                    entry,
-                    "ceiling" if ceiling_fired else "deviation",
-                    also=also,
+            # Patch seam: the guard decision resolves
+            # through the ack_matcher module object at
+            # call time, so patching
+            # ack_matcher._guard_refusal intercepts the
+            # decision; patching the leaf name in
+            # ack_matcher_guards does not. The deviation
+            # guard is passed explicitly so this code
+            # tree keeps loading _deviation_fired here
+            # exactly as before.
+            guard_fired, refusal, aggregate_full = (
+                _ack_matcher_module._guard_refusal(
+                    entry, group, deviation, expected,
+                    aggregate_cap, matches, _excess,
+                    _deviation_fired,
                 )
+            )
+            if guard_fired:
+                return refusal
             key = (column, rule, group, group_by, row)
             # Patch seam: the credit step resolves through
             # the ack_matcher module object at call time, so

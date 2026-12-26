@@ -11,6 +11,17 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement ceiling and "
+            "deviation guard steps (checking "
+            "each admitted candidate against "
+            "its ceiling and its deviation "
+            "bound, tallying the refusal with "
+            "every guard that fired, and "
+            "reporting whether the shared cap "
+            "is full) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the email "
             "token creating, peeking, "
             "consuming, and clearing steps, "

@@ -98,6 +98,15 @@ from ack_matcher_attributes import _init_matcher_attributes  # noqa: E402,F401
 from ack_matcher_grouping import _group_ack_entries  # noqa: E402,F401
 
 
+# Track UK: the matcher guard refusal lives in
+# ack_matcher_guards; bound here identically. The
+# factory's matches closure resolves it through this
+# module at call time, so patch _guard_refusal here to
+# intercept the guard decision for factory matchers, or
+# in ack_matcher_guards for direct leaf callers.
+from ack_matcher_guards import _guard_refusal  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,
