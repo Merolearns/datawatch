@@ -12,6 +12,13 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the dataset "
+            "tag adding and removing steps "
+            "(saving the tags typed on the "
+            "dataset page and taking one tag "
+            "off again) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the dataset "
             "creation refusal steps (telling "
             "the submitter when a repeated form "
             "already created a dataset, when "

@@ -214,6 +214,7 @@ APP_MODULES = [
     "webhook_job_exec.py",
     "webhook_payload.py",
     "dataset_detail_routes.py",
+    "dataset_tag_routes.py",
     "dataset_run_routes.py",
     "dataset_crud.py",
     "dataset_last_csv.py",
