@@ -131,6 +131,7 @@ APP_MODULES = [
     "account_export_user_sections.py",
     "account_delete.py", "export_caps.py",
     "support_admin_notes.py",
+    "support_admin_note_corrects.py",
     "mcp_server.py", "mcp_tools.py", "mcp_rpc.py", "mcp_read_tools.py",
     "support_inbox.py",
     "onboarding_sample.py",

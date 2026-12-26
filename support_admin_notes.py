@@ -9,11 +9,16 @@ Shared support helpers stay in support_routes.py,
 support_inbox_core.py, and support_admin_drafts.py and are
 imported from there; support_inbox re-exports the moved names
 identically so every existing caller is unchanged. Patch
-support_admin_notes for the moved views.
+support_admin_notes for the moved views. The correction-link
+retarget body moved to support_admin_note_corrects.py
+(track UD); this module keeps a thin _admin_required wrapper
+under the original name, because pre-existing pins hold the
+registered view's module home here. Patch
+support_admin_note_corrects for the retarget body.
 """
 
 from flask import (
-    abort,
+    abort,  # noqa: F401  (read by support_admin_note_corrects via this module)
     render_template,
     request,
     session,
@@ -21,11 +26,12 @@ from flask import (
 )
 
 import store
+import support_admin_note_corrects as _note_corrects
 from support_admin_drafts import _admin_back
 from support_inbox_core import (
-    _record_event,
+    _record_event,  # noqa: F401  (read by the UD leaf via this module)
     _stale_warning,
-    _thread_version,
+    _thread_version,  # noqa: F401  (read by the UD leaf via this module)
 )
 from support_routes import (
     MAX_BODY,
@@ -129,82 +135,13 @@ def admin_support_note_corrects(message_id, note_id):
     corrects. The target must be another note on the same
     thread, and the link must not form a cycle. Every change
     is audited with the old and new target ids, no body.
+
+    Thin wrapper (track UD): the body lives in
+    support_admin_note_corrects.py and resolves its
+    collaborators through this module at call time. The
+    wrapper keeps the registered view's module home on this
+    module, as pre-existing pins require. Patch
+    support_admin_note_corrects for the retarget body.
     """
-    raw = request.form.get("corrects_note_id", "").strip()
-    target = None
-    if raw:
-        try:
-            target = int(raw)
-        except ValueError:
-            return _admin_back(bad_link=1)
-    with _connect(_db()) as conn:
-        # Immediate transaction: the cycle walk and the
-        # update cannot race another operator retargeting
-        # the same chain into a circle.
-        conn.execute("BEGIN IMMEDIATE")
-        seen_version = request.form.get("thread_version", "")
-        if seen_version and seen_version != _thread_version(
-                conn, message_id):
-            conn.rollback()
-            return _admin_back(bad_link=1)
-        note = conn.execute(
-            "SELECT corrects_note_id FROM support_notes"
-            " WHERE id=? AND message_id=?",
-            (note_id, message_id),
-        ).fetchone()
-        if note is None:
-            abort(404)
-        if target is not None:
-            if target == note_id:
-                return _admin_back(bad_link=1)
-            # Walk the target chain: reaching this note would
-            # close a cycle and break the chain view.
-            seen = set()
-            cur = target
-            while cur is not None and cur not in seen:
-                if cur == note_id:
-                    return _admin_back(bad_link=1)
-                seen.add(cur)
-                row = conn.execute(
-                    "SELECT corrects_note_id FROM support_notes"
-                    " WHERE id=? AND message_id=?",
-                    (cur, message_id),
-                ).fetchone()
-                if row is None:
-                    return _admin_back(bad_link=1)
-                cur = row["corrects_note_id"]
-        if note["corrects_note_id"] == target:
-            return _admin_back(done="note_link")
-        conn.execute(
-            "UPDATE support_notes SET corrects_note_id=?"
-            " WHERE id=? AND message_id=?",
-            (target, note_id, message_id),
-        )
-        reason = redact_secrets(" ".join(
-            request.form.get("reason", "").split())[:200])
-        operator = store.get_user_by_id(
-            _db(), session.get("user_id"))
-        detail = "note #%d now corrects %s" % (
-            note_id,
-            "note #%d" % target if target is not None
-            else "no earlier note")
-        detail += ": " + (reason if reason
-                           else "no reason given")
-        _record_event(
-            conn, message_id, "note_link",
-            operator["username"] if operator else None,
-            detail=detail)
-        store._audit(
-            conn, "support_note_correction_changed",
-            "Internal support note correction link changed",
-            actor_user_id=session.get("user_id"),
-            message_id=message_id, note_id=note_id,
-            old_corrects_note_id=note["corrects_note_id"],
-            new_corrects_note_id=target,
-            # Audit metadata carries ids and booleans only;
-            # the reason text lives in the admin history
-            # event above, never in the audit log.
-            reason_given=bool(reason),
-        )
-        conn.commit()
-    return _admin_back(done="note_link")
+    return _note_corrects.admin_support_note_corrects(
+        message_id, note_id)

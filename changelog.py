@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the support "
+            "note correction link steps "
+            "(changing which earlier note a "
+            "correction points to, with the "
+            "cycle check and the audit entry) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the user "
             "account steps (username "
             "normalization, account creation, "
