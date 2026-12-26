@@ -18,6 +18,12 @@ builder_new_origin in track ST; patch
 builder_new_origin for the origin body, and patching
 builder_new_routes.resolve_contract_origin governs
 dataset_new (it resolves its own imported binding).
+The create-state refusal block (mismatch, gone, and
+expired create-once states) moved to builder_new_refusal
+in track UL; dataset_new delegates to it through the
+module object, and the leaf resolves its collaborators
+back through this module object, so the patch seams
+above govern the refusal render unchanged.
 """
 
 from flask import (
@@ -29,6 +35,7 @@ from flask import (
 )
 
 import builder_new_get
+import builder_new_refusal
 import checker  # noqa: F401  (retained namespace; identity pinned, used by builder_new_origin)
 import datasets  # noqa: F401  (re-exported; identity pinned, used by builder_new_get)
 import engine
@@ -140,59 +147,15 @@ def dataset_new():
             status=400,
         )
     if create_state in ("mismatch", "gone", "expired"):
-        # Edited retry or deleted original: nothing was
-        # created or changed. Show the edited values back
-        # with a fresh token so creating a separate
-        # dataset is an explicit submit, never automatic.
-        if create_state == "mismatch":
-            original = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-            error = (
-                "This form was already submitted and "
-                f"created \u201c{original['name']}\u201d. "
-                "The changes in this retry were not saved. "
-                "Open that dataset from your dashboard, or "
-                "submit this form again to create a "
-                "separate dataset with the values below."
-            )
-        elif create_state == "expired":
-            error = (
-                "This form was already submitted more "
-                "than seven days ago, so it cannot be "
-                "reused. Nothing was created. Check your "
-                "dashboard for the dataset it created, or "
-                "submit this form again to create a "
-                "separate dataset with the values below."
-            )
-        else:
-            error = (
-                "This form created a dataset earlier, but "
-                "that dataset has since been deleted, so "
-                "nothing was restored. Submit this form "
-                "again to create a new dataset with the "
-                "values below, or leave this page to "
-                "cancel."
-            )
-        error_link = None
-        if create_state == "mismatch":
-            original = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-            if original is not None:
-                error_link = (
-                    url_for("dataset_detail",
-                            dataset_id=dataset_id),
-                    f"Open \u201c{original['name']}\u201d",
-                )
-        return _render_dataset_new(
-            error=error,
-            error_link=error_link,
-            prefill=_builder_prefill(request.form),
-            prefill_rules=_builder_rule_prefill(request.form),
-            prefill_lists=_builder_list_prefill(request.form),
+        return builder_new_refusal.render_create_state_refusal(
+            create_state,
+            dataset_id,
+            request.form,
             dataset_name=dataset_name,
             contract_origin=contract_origin,
             template_slug=template_slug,
             template_variant=template_variant,
             example_slug=example_slug,
-            status=409,
         )
     session["builder_saved_draft"] = (
         "datawatch-builder-draft:"

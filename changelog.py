@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the dataset "
+            "creation refusal steps (telling "
+            "the submitter when a repeated form "
+            "already created a dataset, when "
+            "that dataset was deleted since, "
+            "or when the form is too old to "
+            "reuse, with nothing created or "
+            "changed) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement ceiling and "
             "deviation guard steps (checking "
