@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement deviation refill "
+            "steps (filling freed warning credit "
+            "from the warnings still waiting, "
+            "in queue order, after warnings over "
+            "the deviation limit are set aside) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the signing "
             "purge ownership claim steps (the "
             "run record claim that refuses "
