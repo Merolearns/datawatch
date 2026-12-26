@@ -18,6 +18,13 @@ ENTRIES = [
             "and renewal bindings moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "acknowledgement snapshot history "
+            "opening steps (the first history "
+            "row written for older "
+            "acknowledgements whose snapshot "
+            "came first) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the contract "
             "shape limits (the column counts, "
             "name lengths, and severity choices "
