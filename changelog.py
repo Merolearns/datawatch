@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the previous "
+            "secret override steps (the override "
+            "status wording and the long-running "
+            "escalation line) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the new "
             "dataset starting point steps (the "
             "template, example, inferred, or "

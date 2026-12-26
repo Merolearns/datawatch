@@ -12,7 +12,9 @@ _previous_secret_lines here, not through
 admin_ops_note_sections. The sighting grace lines (no
 rotation date recorded) moved to admin_ops_note_sighting
 (track RW) and are re-exported here; patch
-_previous_sighting_lines there.
+_previous_sighting_lines there. The override lines moved to
+admin_ops_note_override (track SW) and are re-exported here;
+patch _previous_override_lines there.
 """
 
 import datetime
@@ -20,8 +22,10 @@ import datetime
 from flask import current_app
 
 import store
-import timeutil
 
+from admin_ops_note_override import (  # noqa: F401  (re-exported; patch admin_ops_note_override)
+    _previous_override_lines,
+)
 from admin_ops_note_sighting import (  # noqa: F401  (re-exported; patch admin_ops_note_sighting)
     _previous_sighting_lines,
 )
@@ -95,71 +99,20 @@ def _previous_secret_lines():
             "Current and previous values differ: yes")
         override_until = current_app.config.get(
             "SECRET_KEY_PREVIOUS_OVERRIDE_UNTIL", "")
-        override_on = \
-            store.previous_override_effective(
-                current_app.config.get(
-                    "SECRET_KEY_PREVIOUS_OVERRIDE"),
-                override_until)
-        lines.append(
-            "Previous secret override: "
-            + ("ON, active exception, remove with "
-               "the previous secret"
-               + (f"; expires {override_until}"
-                  if override_until else
-                  "; no expiry recorded, set "
-                  "DATAWATCH_SECRET_PREVIOUS_"
-                  "OVERRIDE_UNTIL")
-               if override_on
-               else "EXPIRED on " + override_until
-               + ", refusal and live cutoff apply"
-               if current_app.config.get(
-                   "SECRET_KEY_PREVIOUS_OVERRIDE")
-               and override_until
-               else "off"))
-        expiry_date = store.parse_previous_since(
-            override_until)
-        far_expiry = expiry_date is not None and (
-            expiry_date.date()
-            - timeutil.utc_now().date()).days \
-            > store.PREVIOUS_OVERRIDE_ESCALATION_DAYS
-        if override_on and (not override_until
-                            or far_expiry):
-            # Override with no expiry, or one so far
-            # out it may as well be none (track BR):
-            # past thirty days from the earliest basis
-            # date the wording escalates, since nothing
-            # else will end this exception soon.
-            first_seen = \
-                store.record_previous_secret_sighting(
-                    current_app.config["DB_PATH"],
-                    current_app.config["SECRET_KEY_PREVIOUS"],
-                    current_app.config.get(
-                        "SECRET_KEY_PREVIOUS_ID",
-                        store.DEFAULT_PREVIOUS_KEY_ID))
-            basis_ages = [
-                basis for basis in (
-                    age,
-                    store.previous_secret_age_days(
-                        first_seen))
-                if basis is not None]
-            if basis_ages and max(basis_ages) > \
-                    store.PREVIOUS_OVERRIDE_ESCALATION_DAYS:
-                lines.append(
-                    "Status: OVERRIDE LONG-RUNNING, "
-                    "the previous secret has been "
-                    f"configured {max(basis_ages)} days "
-                    "with an override that has "
-                    + ("no expiry"
-                       if not override_until else
-                       f"an expiry far out "
-                       f"({override_until})")
-                    + ", so nothing will end this "
-                    "exception soon on its own. Remove "
-                    "the "
-                    "previous secret and the override, "
-                    "or set "
-                    "DATAWATCH_SECRET_PREVIOUS_"
-                    "OVERRIDE_UNTIL to a near date.")
+        # The override status line and the
+        # long-running escalation line live in
+        # admin_ops_note_override (track SW).
+        lines.extend(_previous_override_lines(
+            db_path=current_app.config["DB_PATH"],
+            secret=current_app.config[
+                "SECRET_KEY_PREVIOUS"],
+            key_id=current_app.config.get(
+                "SECRET_KEY_PREVIOUS_ID",
+                store.DEFAULT_PREVIOUS_KEY_ID),
+            age=age,
+            override=current_app.config.get(
+                "SECRET_KEY_PREVIOUS_OVERRIDE"),
+            override_until=override_until))
         lines.append(
             "Previous secret verifying now: "
             + ("yes" if store
