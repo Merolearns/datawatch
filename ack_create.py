@@ -3,22 +3,25 @@
 Extracted verbatim from acks.py: creating warning
 acknowledgements, with the cross-rule attribution helpers
 creation needs. Listing and revoking moved to
-ack_list_revoke.py (track HT) and the creation section
-helpers to ack_create_sections.py (track IZ); both are
-re-exported here. acks re-exports every name here so
-existing callers are unchanged; patch creation names in
-this module, section helpers in ack_create_sections, and
-list/revoke in ack_list_revoke, the canonical homes.
+ack_list_revoke.py (track HT), the creation section
+helpers to ack_create_sections.py (track IZ), and the
+creation body itself to ack_create_perform.py (track
+TP); all are re-exported here. acks re-exports every
+name here so existing callers are unchanged; patch the
+creation body in ack_create_perform, section helpers in
+ack_create_sections, and list/revoke in ack_list_revoke,
+the canonical homes. The helper bindings below are
+re-export surface only: patching a helper name on this
+module replaces only that binding and does not govern
+the creation body, which binds the helpers from their
+canonical homes inside ack_create_perform.
 Leaf module: imports ack_attribution, ack_core,
-ack_create_sections, audit, timeutil, and the standard
-library only.
+ack_create_perform,
+ack_create_sections, audit, and the standard library
+only.
 """
 
-import json
-from datetime import timedelta
-
 import audit as _audit_module
-import timeutil
 
 _audit = _audit_module._audit
 
@@ -75,131 +78,14 @@ _ack_overlap_error = (
 )
 
 
-def create_warning_acknowledgement(
-    db_path, dataset_id, user_id, column_name, rule, value=None,
-    note=None, scope="until_contract_change", run_id=None, now=None,
-    group=None, rule_fingerprint=None, materiality_percent=None,
-):
-    """Acknowledge one warning group. value None acknowledges every
-    value for the column and rule; a string acknowledges only that
-    exact value. For grouped rules, group names one group whose
-    warnings under the rule are covered (column_name is then the
-    group-by column); group None covers the whole rule. Returns
-    (ack_id, None) or (None, plain_error)."""
-    note, materiality, error = _validate_ack_request(
-        column_name, rule, value, group, note, scope,
-        materiality_percent,
-    )
-    if error is not None:
-        return None, error
-    now_dt = now or timeutil.utc_now()
-    now_iso = now_dt.isoformat()
-    # next_delivery also gets a 30-day backstop: if no delivery
-    # arrives, the acknowledgement lapses instead of applying
-    # unexpectedly months later.
-    expires_at = (
-        (now_dt + timedelta(days=30)).isoformat()
-        if scope in ("days_30", "next_delivery")
-        else None
-    )
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = _owned_dataset(conn, dataset_id, user_id)
-        if row is None:
-            return None, "Dataset not found."
-        contract = json.loads(row["contract_json"])
-        rule_fingerprint, error = _bind_ack_rule(
-            contract, column_name, rule, value, group,
-            rule_fingerprint,
-        )
-        if error is not None:
-            return None, error
-        latest_id, observed_count, ceiling, error = (
-            _observed_ack_volume(
-                conn, dataset_id, run_id, column_name, rule,
-                value, group, rule_fingerprint,
-            )
-        )
-        if error is not None:
-            return None, error
-        (
-            observed_deviation, deviation_bound,
-            deviation_bounds_by_group,
-        ) = _ack_deviation_bounds(
-            conn, latest_id, column_name, rule, group,
-            rule_fingerprint,
-        )
-        error = _ack_overlap_error(
-            conn, dataset_id,
-            row["current_contract_version_id"], now_iso,
-            column_name, rule, value, group, rule_fingerprint,
-        )
-        if error is not None:
-            return None, error
-        ack_id = conn.execute(
-            "INSERT INTO warning_acknowledgements"
-            " (dataset_id, contract_version_id, column_name, rule,"
-            "  value, note, scope, expires_at, created_by_user_id,"
-            "  created_at, observed_count, ceiling, group_value,"
-            "  rule_fingerprint, observed_deviation, deviation_bound,"
-            "  deviation_bounds_by_group, materiality_percent)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-            " ?, ?)",
-            (
-                dataset_id,
-                row["current_contract_version_id"],
-                column_name,
-                rule,
-                value,
-                note,
-                scope,
-                expires_at,
-                user_id,
-                now_iso,
-                observed_count,
-                ceiling,
-                group,
-                rule_fingerprint,
-                (
-                    _decimal_text(observed_deviation)
-                    if observed_deviation is not None else None
-                ),
-                (
-                    _decimal_text(deviation_bound)
-                    if deviation_bound is not None else None
-                ),
-                (
-                    _deviation_bounds_by_group_text(
-                        deviation_bounds_by_group
-                    )
-                    if deviation_bounds_by_group else None
-                ),
-                (
-                    _decimal_text(materiality)
-                    if materiality is not None else None
-                ),
-            ),
-        ).lastrowid
-        _audit(
-            conn,
-            "warning_acknowledged",
-            "Warning group acknowledged",
-            user_id,
-            row["workspace_id"],
-            dataset_id,
-            acknowledgement_id=ack_id,
-            scope=scope,
-            value_specific=value is not None,
-            group_specific=group is not None,
-            has_note=note is not None,
-            observed_count=observed_count,
-            ceiling=ceiling,
-            deviation_bounded=deviation_bound is not None,
-            materiality_set=materiality is not None,
-        )
-        return ack_id, None
-
-
+# Track TP: the creation body lives in
+# ack_create_perform.py; re-exported here so every
+# existing caller is unchanged. Patch it in
+# ack_create_perform, the canonical module.
+import ack_create_perform as _ack_create_perform_module
+create_warning_acknowledgement = (
+    _ack_create_perform_module.create_warning_acknowledgement
+)
 
 
 # Track HT: list/revoke live in ack_list_revoke.py;
