@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the character "
+            "class and quantifier reading steps "
+            "(the bracketed character sets and "
+            "the repetition counts in pattern "
+            "safety checks) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "acknowledgement snapshot history "
             "recorder, provisional reader, "
