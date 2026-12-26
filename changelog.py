@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "shape limits (the column counts, "
+            "name lengths, and severity choices "
+            "a contract may use), the lookup "
+            "that finds the severity for each "
+            "column rule, and the helper that "
+            "shortens long values shown in "
+            "messages moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the latest "
             "warning group steps (grouping the "
             "newest run's warnings for the "

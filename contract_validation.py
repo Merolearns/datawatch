@@ -4,11 +4,15 @@ Extracted verbatim from engine.py: contract shape limits, column
 rule severity, contract validation, and the semantic equality check
 behind the no-op save guard. engine re-exports every name here so
 existing callers are unchanged. contract_validation is canonical
-for patching the moved names; MAX_VIOLATIONS and
+for patching validate_contract; MAX_VIOLATIONS and
 WARNING_SCORE_WEIGHT stayed in engine with the scoring code.
 Track PE moved the semantic comparison pair itself into
 contract_semantics.py; both names are re-exported below, and
 contract_semantics is canonical for patching them.
+Track TL moved the shape limit constants, the column rule
+severity lookup, and the value shortener into contract_shape.py;
+all are re-exported below, and contract_shape is canonical for
+patching them at their definition.
 """
 
 import math
@@ -29,54 +33,25 @@ from contract_semantics import (  # noqa: F401
     contracts_semantically_equal,
 )
 
-TYPES = frozenset(("string", "integer", "number", "boolean", "date", "email"))
-MAX_COLUMNS = 100
-MAX_NAME = 120
-MAX_COLUMN_NAME = 100
-MAX_ALLOWED = 100
-MAX_ALLOWED_TEXT = 100_000
-# Header aliases: alternate names a client may send for one contract
-# column (Email Address becomes email). Matching is exact and
-# case-sensitive, like contract column names themselves; headers are
-# stripped of surrounding whitespace at parse time on every path.
-MAX_ALIASES = 5
-MAX_ALIAS_TEXT = 10_000
-MAX_LIMIT = 100
-MAX_FILENAME = 255
-# Contract-declared date order for slash dates. Undeclared slash dates
-# are accepted only when one part is over 12, so the order is provable;
-# an ambiguous value such as 03/04/2026 is flagged, never guessed.
-DATE_FORMATS = frozenset(("iso", "mdy", "dmy"))
-# Per-rule severity overrides live under a column's "severity_rules"
-# map, omitted when empty so existing contracts keep their exact
-# shape. Keys name the rule kinds a column check can break; "missing"
-# is the missing-column check (violation rule "missing_column").
-# Alias conflicts are structural and always errors, so they have no
-# override. Cross-field rules carry their own "severity", stored
-# only when warning.
-SEVERITY_RULES = (
-    "required", "type", "range", "pattern", "allowed", "unique", "missing",
+# Track TL split: shape limits and column helpers live in
+# contract_shape.py; re-exported here so every existing caller
+# is unchanged.
+from contract_shape import (  # noqa: F401
+    DATE_FORMATS,
+    MAX_ALIASES,
+    MAX_ALIAS_TEXT,
+    MAX_ALLOWED,
+    MAX_ALLOWED_TEXT,
+    MAX_COLUMN_NAME,
+    MAX_COLUMNS,
+    MAX_FILENAME,
+    MAX_LIMIT,
+    MAX_NAME,
+    SEVERITY_RULES,
+    TYPES,
+    column_rule_severity,
+    shorten,
 )
-
-
-
-def column_rule_severity(column, rule):
-    """Effective severity of one column rule: the per-rule override
-    when set, else the column severity, else error."""
-    overrides = column.get("severity_rules")
-    if isinstance(overrides, dict):
-        override = overrides.get(rule)
-        if override in SEVERITIES:
-            return override
-    severity = column.get("severity")
-    return severity if severity in SEVERITIES else "error"
-
-
-def shorten(value, limit=1000):
-    marker = " [truncated]"
-    if value is not None and len(value) > limit:
-        return value[:limit - len(marker)] + marker
-    return value
 
 
 def validate_contract(contract, *, name=None, check_patterns=False):
