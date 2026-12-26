@@ -186,6 +186,7 @@ APP_MODULES = [
     "expected_groups.py",
     "expected_group_validation.py",
     "schedules_alerts.py",
+    "alerts_inbox.py",
     "webhook_delivery.py",
     "webhook_worker.py",
     "webhook_test_send.py",

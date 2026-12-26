@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the alerts "
+            "inbox steps (creating an alert, "
+            "listing alerts, the unread count, "
+            "and marking one as seen) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the signing "
             "purge record reading steps (the "
             "last run time and count, the "
