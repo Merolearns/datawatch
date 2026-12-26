@@ -17,6 +17,12 @@ ENTRIES = [
             "and marking one as seen) moved "
             "into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the password "
+            "reset steps (asking for a reset "
+            "link and setting a new password "
+            "from it) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the signing "
             "purge record reading steps (the "
             "last run time and count, the "
