@@ -3,7 +3,8 @@
 Extracted verbatim from store.py; store re-exports every name here
 so existing callers are unchanged. Constants and pure helpers live
 in ack_core.py (track FI), allocation/refill in
-ack_allocation.py (track FJ), and the matcher in
+ack_allocation.py (track FJ, bound through
+ack_allocation_exports.py, track TS), and the matcher in
 ack_matcher.py (track FL), lifecycle/backfill in
 ack_lifecycle.py (track FN), and create/list/revoke in
 ack_create.py (track FP), and ceiling/deviation/claim in
@@ -13,7 +14,7 @@ notice, and materiality in ack_alerts.py (track FT, bound
 through ack_alert_exports.py, track TQ), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
-ack_allocation, ack_matcher, ack_lifecycle, ack_create,
+ack_allocation_exports, ack_matcher, ack_lifecycle, ack_create,
 ack_ceiling_exports, ack_alert_exports, ack_schema, and the
 standard library only.
 """
@@ -72,21 +73,28 @@ ack_review_paused = _ack_core_module.ack_review_paused
 ack_aggregate_deviation_cap_for = _ack_core_module.ack_aggregate_deviation_cap_for
 _ACK_RULE_TO_SEVERITY_KIND = _ack_core_module._ACK_RULE_TO_SEVERITY_KIND
 
-# Track FJ: allocation and refill live in ack_allocation.py;
-# re-exported here so every existing caller is unchanged.
-# Patch them in ack_allocation, the canonical module.
-import ack_allocation as _ack_allocation_module
-set_ack_aggregate_cap = _ack_allocation_module.set_ack_aggregate_cap
-ack_refill_slot_times = _ack_allocation_module.ack_refill_slot_times
-ack_refill_queue = _ack_allocation_module.ack_refill_queue
+# Track FJ: allocation and refill live in ack_allocation.py.
+# Track TS: the binding group lives in
+# ack_allocation_exports.py; re-exported here so every
+# existing caller is unchanged. Patch the bodies in
+# ack_allocation, ack_refill, and ack_matched_counts, the
+# canonical modules.
+import ack_allocation_exports as _ack_allocation_exports_module
+set_ack_aggregate_cap = (
+    _ack_allocation_exports_module.set_ack_aggregate_cap
+)
+ack_refill_slot_times = (
+    _ack_allocation_exports_module.ack_refill_slot_times
+)
+ack_refill_queue = _ack_allocation_exports_module.ack_refill_queue
 expire_orphan_refill_slots = (
-    _ack_allocation_module.expire_orphan_refill_slots
+    _ack_allocation_exports_module.expire_orphan_refill_slots
 )
 record_ack_matched_counts = (
-    _ack_allocation_module.record_ack_matched_counts
+    _ack_allocation_exports_module.record_ack_matched_counts
 )
 set_ack_aggregate_deviation_cap = (
-    _ack_allocation_module.set_ack_aggregate_deviation_cap
+    _ack_allocation_exports_module.set_ack_aggregate_deviation_cap
 )
 
 # Track FL: the matcher lives in ack_matcher.py; re-exported

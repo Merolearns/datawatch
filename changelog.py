@@ -18,6 +18,14 @@ ENTRIES = [
             "fresh) moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the "
+            "acknowledgement aggregate cap, "
+            "aggregate deviation cap, refill "
+            "slot times, refill queue ordering, "
+            "orphan refill slot expiry, and "
+            "matched count bindings moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement creation moved "
             "into its own focused module, "
