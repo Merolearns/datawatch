@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "warning acknowledgement schema "
+            "setup binding moved into its "
+            "own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: the "
             "create token signing, issuing, "
             "and checking steps (the signed "
             "one-time tokens that guard new "
