@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement status, active "
+            "check, active list, and matcher "
+            "bindings moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the signing "
             "purge ownership claim steps (the "
             "run record claim that refuses "

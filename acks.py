@@ -5,7 +5,8 @@ so existing callers are unchanged. Constants and pure helpers live
 in ack_core.py (track FI), allocation/refill in
 ack_allocation.py (track FJ, bound through
 ack_allocation_exports.py, track TS), and the matcher in
-ack_matcher.py (track FL), lifecycle/backfill in
+ack_matcher.py (track FL, bound through
+ack_matcher_exports.py, track TT), lifecycle/backfill in
 ack_lifecycle.py (track FN), and create/list/revoke in
 ack_create.py (track FP), and ceiling/deviation/claim in
 ack_ceiling.py (track FR, bound through
@@ -14,9 +15,9 @@ notice, and materiality in ack_alerts.py (track FT, bound
 through ack_alert_exports.py, track TQ), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
-ack_allocation_exports, ack_matcher, ack_lifecycle, ack_create,
-ack_ceiling_exports, ack_alert_exports, ack_schema, and the
-standard library only.
+ack_allocation_exports, ack_matcher_exports, ack_lifecycle,
+ack_create, ack_ceiling_exports, ack_alert_exports,
+ack_schema, and the standard library only.
 """
 
 
@@ -97,17 +98,20 @@ set_ack_aggregate_deviation_cap = (
     _ack_allocation_exports_module.set_ack_aggregate_deviation_cap
 )
 
-# Track FL: the matcher lives in ack_matcher.py; re-exported
-# here so every existing caller is unchanged. Patch them in
-# ack_matcher, the canonical module.
-import ack_matcher as _ack_matcher_module
-_ack_status = _ack_matcher_module._ack_status
-_ack_is_active = _ack_matcher_module._ack_is_active
+# Track FL: the matcher lives in ack_matcher.py.
+# Track TT: the binding group lives in
+# ack_matcher_exports.py; re-exported here so every
+# existing caller is unchanged. Patch the bodies in
+# ack_active and ack_matcher_factory, the canonical
+# modules, reached through ack_matcher.
+import ack_matcher_exports as _ack_matcher_exports_module
+_ack_status = _ack_matcher_exports_module._ack_status
+_ack_is_active = _ack_matcher_exports_module._ack_is_active
 active_warning_acknowledgements = (
-    _ack_matcher_module.active_warning_acknowledgements
+    _ack_matcher_exports_module.active_warning_acknowledgements
 )
 warning_acknowledgement_matcher = (
-    _ack_matcher_module.warning_acknowledgement_matcher
+    _ack_matcher_exports_module.warning_acknowledgement_matcher
 )
 
 # Track FN: lifecycle and backfill live in ack_lifecycle.py;
