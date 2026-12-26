@@ -12,6 +12,15 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the warning "
+            "acknowledgement legacy backfill "
+            "steps (recording the largest "
+            "deviation each older "
+            "acknowledgement matched, per "
+            "group, so its limits can be "
+            "filled in for the next delivery) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
+            "Internal maintenance: the warning "
             "acknowledgement ceiling and "
             "deviation guard steps (checking "
             "each admitted candidate against "

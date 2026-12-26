@@ -107,6 +107,18 @@ from ack_matcher_grouping import _group_ack_entries  # noqa: E402,F401
 from ack_matcher_guards import _guard_refusal  # noqa: E402,F401
 
 
+# Track UM: the matcher legacy backfill lives in
+# ack_matcher_backfill; bound here identically. The
+# factory's matches closure resolves it through this
+# module at call time, so patch
+# _backfill_legacy_deviation here to intercept the
+# backfill for factory matchers, or in
+# ack_matcher_backfill for direct leaf callers.
+from ack_matcher_backfill import (  # noqa: E402,F401
+    _backfill_legacy_deviation,
+)
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

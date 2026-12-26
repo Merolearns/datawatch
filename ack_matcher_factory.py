@@ -90,6 +90,19 @@ as an explicit argument, so this code tree's global set
 is unchanged by the move; in particular the legacy
 backfill block still loads Decimal, abs, and
 _decimal_or_none here.
+
+Track UM: the legacy backfill block of the matches
+closure lives in ack_matcher_backfill as
+_backfill_legacy_deviation; the closure resolves it
+through the ack_matcher module object at call time, the
+same seam shape as the delegates above, so patching
+ack_matcher._backfill_legacy_deviation intercepts the
+backfill and patching the leaf name does not. The
+block's three module-level names, _decimal_or_none,
+Decimal, and abs, are passed from the call site as
+explicit arguments, so this code tree's global set is
+unchanged by the move; the factory still loads Decimal,
+abs, and _decimal_or_none here exactly as before.
 """
 
 from decimal import Decimal
@@ -203,24 +216,20 @@ def warning_acknowledgement_matcher(
                 entry, rule_fingerprint, value
             ):
                 continue
-            if entry["legacy"]:
-                delivered_now = _decimal_or_none(deviation)
-                key_group = group
-                current = entry["backfill_deviations"].get(
-                    key_group
-                )
-                if current is None or (
-                    delivered_now is not None
-                    and (
-                        current is None
-                        or abs(delivered_now) > abs(current)
-                    )
-                ):
-                    entry["backfill_deviations"][key_group] = (
-                        delivered_now
-                        if delivered_now is not None
-                        else Decimal(0)
-                    )
+            # Patch seam: the legacy backfill resolves
+            # through the ack_matcher module object at
+            # call time, so patching
+            # ack_matcher._backfill_legacy_deviation
+            # intercepts the backfill; patching the leaf
+            # name in ack_matcher_backfill does not. The
+            # decimal parser, the Decimal class, and the
+            # abs builtin are passed explicitly so this
+            # code tree keeps loading _decimal_or_none,
+            # Decimal, and abs here exactly as before.
+            _ack_matcher_module._backfill_legacy_deviation(
+                entry, group, deviation, _decimal_or_none,
+                Decimal, abs,
+            )
             # Patch seam: the guard decision resolves
             # through the ack_matcher module object at
             # call time, so patching
