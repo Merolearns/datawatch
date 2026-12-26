@@ -4,8 +4,13 @@ The Salesforce contacts, Salesforce leads, and Mailchimp audience
 template definitions: their extra row checks and registry entries.
 checker_templates re-exports every name here so existing callers
 are unchanged. checker_templates_crm is canonical for patching
-these names.
+these names. The Mailchimp check body lives in
+checker_templates_mailchimp (track TM); the wrapper below keeps
+this module's name as the registry entry's module home, and the
+leaf docstring states the patching rules exactly.
 """
+
+import checker_templates_mailchimp
 
 from checker_templates_backoffice import (  # noqa: F401
     _col,
@@ -35,33 +40,7 @@ def _full_name_check(full, first, last, rule):
 
 
 def _mailchimp_checks(rows, out=None):
-    out = [] if out is None else out
-    for i, row in enumerate(rows, 1):
-        email = row.get("Email Address", "").strip().casefold()
-        local = email.split("@", 1)[0]
-        if local in ("postmaster", "noreply", "no-reply", "abuse"):
-            out.append(
-                _violation(
-                    i,
-                    "Email Address",
-                    "mailchimp_role_address",
-                    "Mailchimp removes role-based addresses from imports",
-                    row.get("Email Address", ""),
-                )
-            )
-        for col in ("First Name", "Last Name"):
-            value = row.get(col, "")
-            if len(value.encode("utf-8")) > 255:
-                out.append(
-                    _violation(
-                        i,
-                        col,
-                        "mailchimp_text_length",
-                        f"{col} is over 255 bytes and Mailchimp clips it",
-                        value[:80],
-                    )
-                )
-    return out, len(rows) * 3
+    return checker_templates_mailchimp._mailchimp_checks(rows, out)
 
 
 CRM_TEMPLATES = {
