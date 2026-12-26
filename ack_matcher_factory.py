@@ -51,6 +51,19 @@ matched count) loads no module globals, so this code
 tree's global set is unchanged by the move; in
 particular the legacy backfill block below still loads
 Decimal, abs, and _decimal_or_none here.
+
+Track UG: the attribute initialization tail of the
+factory lives in ack_matcher_attributes as
+_init_matcher_attributes; the factory resolves it
+through the ack_matcher module object at call time, the
+same seam shape as the delegates above, so patching
+ack_matcher._init_matcher_attributes intercepts
+initialization and patching the leaf name does not. The
+tail's one module global, _decimal_text, is passed from
+the call site as an explicit argument, so this code
+tree's global set is unchanged by the move; in
+particular the legacy backfill block still loads
+Decimal, abs, and _decimal_or_none here.
 """
 
 from decimal import Decimal
@@ -234,23 +247,17 @@ def warning_acknowledgement_matcher(
             _finalize_state
         )
 
-    matches.finalize = finalize
-    matches.refill_credited = []
-    matches._finalized = False
-    matches.excess = 0
-    matches.excess_by_ack = {}
-    matches.aggregate_excess = 0
-    matches.deviation_excess = 0
-    matches.aggregate_deviation_excess = 0
-    matches.provisional_excess = 0
-    matches.aggregate_cap = aggregate_cap
-    matches.aggregate_deviation_cap = (
-        _decimal_text(aggregate_deviation_cap)
-        if aggregate_deviation_cap is not None else None
+    # Patch seam: the attribute initialization resolves
+    # through the ack_matcher module object at call time,
+    # so patching ack_matcher._init_matcher_attributes
+    # intercepts initialization; patching the leaf name in
+    # ack_matcher_attributes does not. The decimal text
+    # helper is passed explicitly so this code tree keeps
+    # loading _decimal_text here exactly as before.
+    return _ack_matcher_module._init_matcher_attributes(
+        matches, finalize, ack_info, aggregate_cap,
+        aggregate_deviation_cap, _decimal_text,
     )
-    matches.acknowledged_total = 0
-    matches.ack_info = ack_info
-    return matches
 
 # Load-bearing: this import must stay after the function
 # definition above. ack_matcher imports this leaf at module
