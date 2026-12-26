@@ -7,10 +7,12 @@ canonical for patching the constants and functions below;
 rebinding webhook_email_tags.<name> or store.<name> does not
 affect calls inside this module. Alert email claims moved to
 email_alert_claims.py (track RT) and are re-exported below;
-patch email_alert_claims for the claim bodies.
+patch email_alert_claims for the claim bodies. The token
+lifecycle (the two EMAIL_TOKEN constants and the create, peek,
+consume, and invalidate functions) moved to
+email_token_lifecycle.py (track UH) and is re-exported below;
+patch email_token_lifecycle for those bodies and constants.
 """
-
-from datetime import timedelta
 
 import audit as _audit_module
 import dbconn
@@ -21,6 +23,9 @@ _utc_now = timeutil.utc_now_iso
 _connect = dbconn.connect
 _audit = _audit_module._audit
 _add_column_if_missing = dbconn.add_column_if_missing
+# Retained surface binding only: the token lifecycle reads its
+# own _token_key in email_token_lifecycle (track UH), so patching
+# this name does not govern token hashing.
 _token_key = _secret_tokens_module._token_key
 
 # Alert email claims live in email_alert_claims.py (track RT);
@@ -32,6 +37,19 @@ from email_alert_claims import (  # noqa: F401
     release_alert_email,
 )
 
+# Token lifecycle lives in email_token_lifecycle.py (track UH);
+# re-exported here so webhook_email_tags and store callers are
+# unchanged. Patch email_token_lifecycle for the token bodies
+# and constants.
+from email_token_lifecycle import (  # noqa: F401
+    EMAIL_TOKEN_MAX_PER_HOUR,
+    EMAIL_TOKEN_TTL_SECONDS,
+    consume_email_token,
+    create_email_token,
+    invalidate_email_tokens,
+    peek_email_token,
+)
+
 
 # --- Email plumbing: optional address, verification, reset (track D) ---
 #
@@ -40,9 +58,6 @@ from email_alert_claims import (  # noqa: F401
 # value-locked: only password reset by email, email alerts, and any
 # future email-in require it; nothing else is gated. Sending itself
 # lives in mailer.py and stays off until a real transport is configured.
-
-EMAIL_TOKEN_TTL_SECONDS = 30 * 60
-EMAIL_TOKEN_MAX_PER_HOUR = 5
 
 
 def _init_email(conn):
@@ -109,91 +124,6 @@ def set_user_email(db_path, user_id, email) -> None:
             user_id,
             email_set=bool(email),
         )
-
-
-def create_email_token(db_path, user_id, purpose, email, raw_token, now=None) -> bool:
-    """Store a hashed single-use token. Returns False when the per-user,
-    per-purpose hourly cap is hit, so token mail cannot be used to spam
-    an inbox. Issuing a token invalidates earlier unused ones for the
-    same purpose, so only the newest link works."""
-    now = now or timeutil.utc_now()
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "DELETE FROM email_tokens WHERE expires_at <= ?"
-            " OR (used_at IS NOT NULL AND used_at <= ?)",
-            (
-                (now - timedelta(days=1)).isoformat(),
-                (now - timedelta(days=1)).isoformat(),
-            ),
-        )
-        recent = conn.execute(
-            "SELECT COUNT(*) FROM email_tokens WHERE user_id = ?"
-            " AND purpose = ? AND created_at > ?",
-            (user_id, purpose, (now - timedelta(hours=1)).isoformat()),
-        ).fetchone()[0]
-        if recent >= EMAIL_TOKEN_MAX_PER_HOUR:
-            return False
-        conn.execute(
-            "UPDATE email_tokens SET used_at = ? WHERE user_id = ?"
-            " AND purpose = ? AND used_at IS NULL",
-            (now.isoformat(), user_id, purpose),
-        )
-        conn.execute(
-            "INSERT INTO email_tokens (user_id, purpose, email, token_hash,"
-            " created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                user_id,
-                purpose,
-                email,
-                _token_key(raw_token),
-                now.isoformat(),
-                (now + timedelta(seconds=EMAIL_TOKEN_TTL_SECONDS)).isoformat(),
-            ),
-        )
-        return True
-
-
-def peek_email_token(db_path, raw_token, purpose, now=None):
-    """The live token row for display, without consuming it. Link
-    scanners that prefetch GET requests must not burn the token; only
-    the confirming POST consumes it."""
-    now = now or timeutil.utc_now()
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT id, user_id, purpose, email, expires_at FROM email_tokens"
-            " WHERE token_hash = ? AND purpose = ? AND used_at IS NULL"
-            " AND expires_at > ?",
-            (_token_key(raw_token), purpose, now.isoformat()),
-        ).fetchone()
-        return dict(row) if row else None
-
-
-def consume_email_token(db_path, raw_token, purpose, now=None):
-    """Atomically mark the token used and return its row, or None when
-    it is unknown, expired, already used, or for another purpose."""
-    now = now or timeutil.utc_now()
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "UPDATE email_tokens SET used_at = ? WHERE token_hash = ?"
-            " AND purpose = ? AND used_at IS NULL AND expires_at > ?"
-            " RETURNING id, user_id, purpose, email",
-            (now.isoformat(), _token_key(raw_token), purpose, now.isoformat()),
-        ).fetchone()
-        return dict(row) if row else None
-
-
-def invalidate_email_tokens(db_path, user_id, purpose=None) -> None:
-    with _connect(db_path) as conn:
-        if purpose:
-            conn.execute(
-                "DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?",
-                (user_id, purpose),
-            )
-        else:
-            conn.execute(
-                "DELETE FROM email_tokens WHERE user_id = ?", (user_id,)
-            )
 
 
 def mark_email_verified(db_path, user_id, email) -> bool:

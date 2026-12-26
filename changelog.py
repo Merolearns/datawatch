@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the email "
+            "token creating, peeking, "
+            "consuming, and clearing steps, "
+            "with the token lifetime and the "
+            "hourly token cap, moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the contract "
             "version writing steps (numbering "
             "the new version, storing it, and "
