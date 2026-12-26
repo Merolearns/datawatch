@@ -119,6 +119,15 @@ from ack_matcher_backfill import (  # noqa: E402,F401
 )
 
 
+# Track UO: the matcher finalize setup lives in
+# ack_matcher_finalize_setup; bound here identically.
+# The factory resolves it through this module at call
+# time, so patch _make_finalize here to intercept setup
+# for factory matchers, or in
+# ack_matcher_finalize_setup for direct leaf callers.
+from ack_matcher_finalize_setup import _make_finalize  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement matcher finalize "
+            "setup steps (building the "
+            "per-delivery state the finalize "
+            "pass reads, and the finalize "
+            "hookup that runs that pass) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the dataset "
             "creation refusal steps (telling "
             "the submitter when a repeated form "

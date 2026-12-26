@@ -103,6 +103,21 @@ Decimal, and abs, are passed from the call site as
 explicit arguments, so this code tree's global set is
 unchanged by the move; the factory still loads Decimal,
 abs, and _decimal_or_none here exactly as before.
+
+Track UO: the finalize setup of the factory (the
+FinalizeState construction plus the nested finalize
+wrapper) lives in ack_matcher_finalize_setup as
+_make_finalize; the factory resolves it through the
+ack_matcher module object at call time, the same seam
+shape as the delegates above, so patching
+ack_matcher._make_finalize intercepts setup and
+patching the leaf name does not. The wrapper still
+resolves finalize_matcher through the ack_matcher
+module object at call time; the module object and the
+FinalizeState class are passed from the call site as
+explicit arguments, so this code tree's global set is
+unchanged by the move and the factory still loads
+FinalizeState here exactly as before.
 """
 
 from decimal import Decimal
@@ -261,21 +276,22 @@ def warning_acknowledgement_matcher(
             )
         return False
 
-    _finalize_state = FinalizeState(
+    # Patch seam: the finalize setup resolves through the
+    # ack_matcher module object at call time, so patching
+    # ack_matcher._make_finalize intercepts setup;
+    # patching the leaf name in
+    # ack_matcher_finalize_setup does not. The state
+    # class and the module object itself are passed
+    # explicitly so this code tree keeps loading
+    # FinalizeState and _ack_matcher_module here exactly
+    # as before.
+    finalize = _ack_matcher_module._make_finalize(
         matches, ack_info, credited_keys,
         aggregate_excess_keys, deviation_by_key,
         aggregate_cap, aggregate_deviation_cap,
-        slot_queue_times,
+        slot_queue_times, FinalizeState,
+        _ack_matcher_module,
     )
-
-    def finalize():
-        # Patch seam: this wrapper resolves finalize_matcher
-        # through the ack_matcher module object at call time,
-        # so patching ack_matcher.finalize_matcher intercepts
-        # finalize; patching the leaf name does not.
-        return _ack_matcher_module.finalize_matcher(
-            _finalize_state
-        )
 
     # Patch seam: the attribute initialization resolves
     # through the ack_matcher module object at call time,
