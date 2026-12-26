@@ -2,13 +2,21 @@
 
 Leaf module extracted from store.py; store re-exports every name here
 so existing callers are unchanged. Patch this module for internal
-calls.
+calls. The user account functions (normalize_identity, create_user,
+get_user, get_user_by_id, update_password_hash, change_password,
+get_personal_workspace) live in users_accounts (track UC) and are
+re-exported below; patch users_accounts for those bodies. Patching one
+of those names here replaces only this re-export binding. The account
+bodies read their collaborators through the users_accounts bindings,
+so patching _connect, _utc_now, _audit, or _personal_workspace_id here
+no longer governs them (it did while they were resident). Of those
+bindings, _connect and _utc_now still govern the functions that remain
+in this module; _audit and _personal_workspace_id are kept here only
+as the same objects users_accounts binds, with no remaining use in
+this module.
 """
 
 import json
-import secrets
-import sqlite3
-import unicodedata
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -24,60 +32,16 @@ _personal_workspace_id = _datasets_module._personal_workspace_id
 _account_run_count = _datasets_module._account_run_count
 _source_bytes = _datasets_module._source_bytes
 
+import users_accounts as _users_accounts_module
 
-def normalize_identity(value: str) -> str:
-    """Canonical form for a username used as an identity key (gate #20).
+normalize_identity = _users_accounts_module.normalize_identity
+create_user = _users_accounts_module.create_user
+get_user = _users_accounts_module.get_user
+get_user_by_id = _users_accounts_module.get_user_by_id
+update_password_hash = _users_accounts_module.update_password_hash
+change_password = _users_accounts_module.change_password
+get_personal_workspace = _users_accounts_module.get_personal_workspace
 
-    NFKC folds compatibility variants (fullwidth, ligatures, modifier
-    capitals such as 'ᴮᴵᴳᴮᴵᴿᴰ') to their plain form; casefold folds case.
-    Stored usernames are always in this form, so the UNIQUE constraint on
-    users.username enforces uniqueness on the normalized form. Idempotent:
-    normalizing an already-normalized value is a no-op.
-    """
-    return unicodedata.normalize("NFKC", (value or "").strip()).casefold()
-
-def create_user(db_path, username, password_hash, email=None) -> int:
-    """Gate #20: the username is stored in normalized form (NFKC + casefold),
-    so a confusable variant of an existing username collides here and is
-    rejected as taken instead of becoming a second account. Email is
-    optional and stored unverified; one address maps to one account so a
-    password-reset request can never be ambiguous."""
-    username = normalize_identity(username)
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if email and conn.execute(
-            "SELECT 1 FROM users WHERE email = ?", (email,)
-        ).fetchone():
-            raise ValueError("email already in use")
-        try:
-            cur = conn.execute(
-                "INSERT INTO users (username, password_hash, created_at, session_epoch, email)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (username, password_hash, _utc_now(), secrets.token_hex(32), email),
-            )
-        except sqlite3.IntegrityError:
-            raise ValueError("username taken")
-        _personal_workspace_id(conn, cur.lastrowid)
-        return cur.lastrowid
-
-def get_user(db_path, username):
-    username = normalize_identity(username)
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at, timezone"
-            " FROM users WHERE username = ?",
-            (username,),
-        ).fetchone()
-        return dict(row) if row else None
-
-def get_user_by_id(db_path, user_id):
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT id, username, password_hash, created_at, session_version, session_epoch, measurement_source, is_admin, email, email_verified_at, timezone"
-            " FROM users WHERE id = ?",
-            (user_id,),
-        ).fetchone()
-        return dict(row) if row else None
 
 def set_retention(db_path, dataset_id, user_id, max_runs=None, days=None) -> bool:
     """Store at most one of max_runs / days (both None keeps every run)."""
@@ -91,36 +55,6 @@ def set_retention(db_path, dataset_id, user_id, max_runs=None, days=None) -> boo
         )
         return cur.rowcount > 0
 
-def update_password_hash(db_path, user_id, new_hash) -> None:
-    """Replace the stored hash without touching sessions. Used for
-    transparent rehash-on-login when the PBKDF2 iteration count has
-    been raised since the hash was made."""
-    with _connect(db_path) as conn:
-        conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ?",
-            (new_hash, user_id),
-        )
-
-def change_password(db_path, user_id, new_hash) -> int:
-    """Store the new hash and bump session_version so every other session
-    is rejected. Returns the new session_version."""
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "UPDATE users SET password_hash = ?, session_version = session_version + 1"
-            " WHERE id = ? RETURNING session_version",
-            (new_hash, user_id),
-        ).fetchone()
-        _audit(conn, "account_password_changed", "Password changed", user_id)
-        return row[0]
-
-def get_personal_workspace(db_path, user_id):
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT id, name, created_at FROM workspaces WHERE owner_user_id = ?"
-            " ORDER BY id LIMIT 1",
-            (user_id,),
-        ).fetchone()
-        return dict(row) if row else None
 
 import dataset_settings as _dataset_settings_module
 

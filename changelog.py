@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the user "
+            "account steps (username "
+            "normalization, account creation, "
+            "account lookup by name and by id, "
+            "password hash update, password "
+            "change, and personal workspace "
+            "lookup) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the "
             "warning acknowledgement schema "
             "setup binding moved into its "
