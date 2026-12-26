@@ -8,14 +8,13 @@ dashboard_routes and app re-export the moved names
 identically. Contract import parsing lives in
 contract_import_parse.py (track OF) and is re-exported
 below; patch that module for the parsing helpers.
+The export view body lives in contract_export_route.py
+(track TF); the wrapper below keeps the registered view's
+module home here, and patching contract_export_route governs
+the export body.
 """
 
-import json
-import re
-
 from flask import (
-    Response,
-    abort,
     current_app,
     redirect,
     request,
@@ -24,7 +23,7 @@ from flask import (
 )
 
 import builder_routes
-import checker
+import contract_export_route
 import dashboard_home_routes
 import route_helpers
 import store
@@ -44,48 +43,10 @@ from contract_import_parse import (  # noqa: F401  (re-exported)
 
 
 def dataset_contract_export(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    contract = {
-        "name": dataset["name"],
-        "columns": [
-            {
-                key: column.get(key)
-                for key in _CONTRACT_COLUMN_KEYS
-                if _keep_contract_key(column, key)
-            }
-            for column in dataset["contract"].get("columns", [])
-            if isinstance(column, dict)
-        ],
-    }
-    lists = checker.sanitize_expected_lists(
-        dataset["contract"].get("expected_lists")
-    )
-    if dataset["contract"].get("cross_rules"):
-        contract["cross_rules"] = checker.sanitize_cross_rules(
-            dataset["contract"]["cross_rules"],
-            {column["name"] for column in contract["columns"]},
-            set(lists),
-        )
-    if lists:
-        contract["expected_lists"] = lists
-    payload = {
-        "format": CONTRACT_EXPORT_FORMAT,
-        "version": 1,
-        "name": dataset["name"],
-        "contract": contract,
-    }
-    filename = re.sub(r"[^A-Za-z0-9._-]+", "-", dataset["name"]).strip("-")
-    resp = Response(
-        json.dumps(payload, indent=2) + "\n",
-        mimetype="application/json",
-    )
-    resp.headers["Content-Disposition"] = (
-        f'attachment; filename="{filename or "contract"}-contract.json"'
-    )
-    resp.headers["Cache-Control"] = "no-store"
-    return resp
+    # Thin wrapper: the body lives in contract_export_route
+    # (track TF); this name keeps the registered view's
+    # module home on contract_io_routes.
+    return contract_export_route.dataset_contract_export(dataset_id)
 
 def dataset_contract_import():
     # Pasted JSON is handed back on every refusal or
