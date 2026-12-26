@@ -19,6 +19,13 @@ ENTRIES = [
             "already covers) moved into their "
             "own focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the mail "
+            "circuit breaker reset steps (the "
+            "operator reset that clears a "
+            "tripped mail pause and writes "
+            "its audit note) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the scheduled "
             "check starting steps (starting the "
             "background loop, running the checks "

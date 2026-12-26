@@ -9,17 +9,21 @@ are re-exported here. Probe admission lives in
 mail_circuit_probe.py (track IU) and is re-exported
 here. Outcome recording lives in
 mail_circuit_outcome.py (track KR) and is
-re-exported here. mailer re-exports every name here
+re-exported here. The operator reset lives in
+mail_circuit_reset.py (track TK) and is re-exported
+here; the leaf resolves circuit_state and
+_circuit_conn through this module object at call
+time. mailer re-exports every name here
 so existing callers are unchanged. mail_circuit is
 canonical for patching _circuit_conn and the
 CIRCUIT_* constants for the resident state and
 reset code; patch mail_circuit_probe for
-probe-admission behavior and mail_circuit_outcome
-for outcome-recording behavior.
+probe-admission behavior, mail_circuit_outcome
+for outcome-recording behavior, and
+mail_circuit_reset for the reset body.
 """
 
 import datetime
-import json
 import logging
 import sqlite3
 import time
@@ -45,6 +49,9 @@ from mail_circuit_probe import (  # noqa: F401  (re-exported)
     _circuit_state_persisted,
     _claim_probe_persisted,
     _release_probe,
+)
+from mail_circuit_reset import (  # noqa: F401  (re-exported)
+    reset_circuit,
 )
 
 logger = logging.getLogger("mailer")
@@ -121,96 +128,3 @@ def circuit_state():
                  seconds=probe_remaining)).isoformat()
             if probe else None),
     }
-
-
-def reset_circuit(actor_user_id=None):
-    """Operator reset of the mail breaker (track CL).
-
-    Clears the persisted breaker and the in-process
-    mirror so sending can resume once the provider
-    problem is fixed, instead of waiting out the pause.
-    The daily cap still stops volume, so a reset cannot
-    run up a bill: failed attempts reserve cap allowance
-    before the network call and are never refunded.
-    Only an open breaker resets; a closed breaker's
-    failure count decays on its own. Audited with the
-    actor, whether the breaker was open, and the prior
-    failure count and resume time, never any address
-    or secret. Returns True when the breaker had been
-    open.
-    """
-    state = circuit_state()
-    # A running probe counts as open for reset: the
-    # operator decision wins, and the late probe
-    # outcome then belongs to a dead generation.
-    was_open = state["open"] or state.get("probe")
-    persisted = None
-    try:
-        conn = _circuit_conn()
-        if conn is not None:
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                if was_open:
-                    # Only an open breaker resets. Clearing
-                    # a closed breaker's failure count on
-                    # demand would let repeated resets at
-                    # four failures defeat the pause; the
-                    # count decays on its own within the
-                    # hour.
-                    conn.execute(
-                        "DELETE FROM mail_circuit "
-                        "WHERE id = 1")
-                # Same audit_log shape store.py writes;
-                # the mailer owns its guard tables in the
-                # app database, so the audit row lands in
-                # the same transaction as the reset.
-                conn.execute(
-                    "CREATE TABLE IF NOT EXISTS audit_log ("
-                    "id INTEGER PRIMARY KEY, "
-                    "actor_user_id INTEGER, "
-                    "workspace_id INTEGER, "
-                    "dataset_id INTEGER, "
-                    "event_type TEXT NOT NULL, "
-                    "summary TEXT NOT NULL, "
-                    "metadata_json TEXT NOT NULL, "
-                    "created_at TEXT NOT NULL)")
-                conn.execute(
-                    "INSERT INTO audit_log (actor_user_id, "
-                    "workspace_id, dataset_id, event_type, "
-                    "summary, metadata_json, created_at) "
-                    "VALUES (?, NULL, NULL, "
-                    "'mail_circuit_reset', "
-                    "'Operator reset the mail circuit "
-                    "breaker', ?, ?)",
-                    (actor_user_id,
-                     json.dumps(
-                         {"was_open": was_open,
-                          "failures_before":
-                              state["failures"],
-                          "resume_before": state["resume"]},
-                         sort_keys=True),
-                     timeutil.utc_now().isoformat()))
-                conn.commit()
-                persisted = True
-            finally:
-                conn.close()
-    except (sqlite3.Error, TypeError, ValueError) as exc:  # json.dumps inside try
-        persisted = False
-        logger.warning(
-            "event=mail_circuit_reset_failed error_type=%s",
-            type(exc).__name__)
-    if was_open and persisted is not False:
-        # Clear the mirror only after the reset and its
-        # audit row commit, or when no database is
-        # configured and the mirror is the only state.
-        # If the transaction failed, the persisted
-        # breaker is authoritative and still blocks.
-        with _guard_lock:
-            _guard["consecutive_failures"] = 0
-            _guard["open_until"] = 0.0
-            _guard["last_failure_at"] = 0.0
-            _guard["probe_until"] = 0.0
-    logger.info(
-        "event=mail_circuit_reset was_open=%s persisted=%s",
-        was_open, persisted)
-    return was_open
