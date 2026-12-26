@@ -12,6 +12,13 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "create token signing, issuing, "
+            "and checking steps (the signed "
+            "one-time tokens that guard new "
+            "dataset creation) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: the "
             "provisional acknowledgement "
             "adjust steps (replacing the "
             "recorded limits with explicit "

@@ -5,22 +5,24 @@ constants, signed create tokens, claim fingerprints, and
 invalid token throttling. Pending contracts live in
 create_token_pending (track MD) and claim storage lives in
 create_token_claims (track OT); both are re-exported here.
+Signing, issuance, and verification live in
+create_token_signing (track UA) and are re-exported here.
 secret_tokens re-exports every name here so existing
 callers are unchanged. Leaf module: imports dbconn,
 timeutil, and the standard library only. create_tokens is
 canonical for patching the functions resident here; the
-claim functions are patched on create_token_claims.
+claim functions are patched on create_token_claims and
+the signing functions on create_token_signing.
 """
 
 import hashlib
-import hmac
-import secrets
 import time
 
 import create_token_claims
 import create_token_fingerprints
 import create_token_keys
 import create_token_pending
+import create_token_signing
 import dbconn
 import timeutil
 
@@ -60,96 +62,17 @@ _record_create_token = (
     create_token_claims._record_create_token)
 
 
-CREATE_TOKEN_MAX_AGE = 7 * 24 * 3600
+CREATE_TOKEN_MAX_AGE = (
+    create_token_signing.CREATE_TOKEN_MAX_AGE)
 INVALID_CREATE_TOKEN_LIMIT = 10
 INVALID_CREATE_TOKEN_WINDOW = 900
 
-def _create_token_sig(secret, user_id, epoch, issued, raw,
-                      key_id=None):
-    # Epoch-bound tokens (track BI) use a v2 domain so a token
-    # issued before a password change, which bumps the account
-    # session version folded into the epoch, no longer
-    # validates as an unclaimed create capability. Tokens
-    # issued without an epoch keep the original signature so
-    # direct store callers and tests are unchanged. Key-id
-    # tokens (track BJ) use a v3 domain carrying the key id,
-    # so the id in the token cannot be swapped to point
-    # verification at a different configured secret.
-    if key_id:
-        message = (
-            f"v3:{key_id}:{user_id}:{epoch}:{issued}:{raw}")
-    elif epoch:
-        message = f"v2:{user_id}:{epoch}:{issued}:{raw}"
-    else:
-        message = f"{user_id}:{issued}:{raw}"
-    return hmac.new(
-        secret.encode(), message.encode(), hashlib.sha256,
-    ).hexdigest()[:32]
-
-
-def issue_create_token(secret, user_id, epoch="", key_id=None):
-    """Server-issued one-time create token, signed for this
-    user, so a token planted in a draft or form by someone
-    else can never bind a later submission (token fixation).
-    192 bits of randomness; separate from the CSRF token.
-    Shared by the builder, contract import, and clone forms.
-    The signed issuance time bounds an unclaimed token to
-    seven days, so a stale cached form is not a live create
-    capability forever. The trailing key id names the secret
-    generation that signed it, so verification after a
-    rotation knows which configured secret to check.
-    """
-    issued = int(time.time())
-    raw = secrets.token_urlsafe(24)
-    kid = _valid_key_id(key_id, DEFAULT_KEY_ID)
-    sig = _create_token_sig(
-        secret, user_id, epoch, issued, raw, key_id=kid)
-    return f"{issued}.{raw}.{sig}.{kid}"
-
-
-def valid_create_token(secret, user_id, token, epoch="",
-                       previous_secret="", key_id=None,
-                       previous_key_id=None, now=None):
-    """The token itself when its signature checks out for this
-    user and it was issued within seven days, else ""
-    (treated as no token: creates normally with no duplicate
-    protection, never binds). A key-id token verifies only
-    against the configured secret carrying that id (current
-    or previous during a rotation window); a pre-key-id
-    three-part token verifies against either configured
-    secret with its original signature, until the legacy
-    token sunset (track BN), after which it never verifies."""
-    parts = (token or "").split(".")
-    if len(parts) not in (3, 4):
-        return ""
-    issued, raw, sig = parts[:3]
-    if not raw or not sig or not issued.isdigit():
-        return ""
-    if not 0 <= int(time.time()) - int(issued) \
-            <= CREATE_TOKEN_MAX_AGE:
-        return ""
-    ring = _secret_ring(
-        secret, previous_secret, key_id, previous_key_id)
-    if len(parts) == 4:
-        token_kid = parts[3]
-        candidates = [
-            (kid, value) for kid, value in ring
-            if kid == token_kid]
-        for kid, value in candidates:
-            want = _create_token_sig(
-                value, user_id, epoch, issued, raw,
-                key_id=kid)
-            if hmac.compare_digest(sig, want):
-                return token
-        return ""
-    if not legacy_token_accepted(now):
-        return ""
-    for _kid, value in ring:
-        want = _create_token_sig(
-            value, user_id, epoch, issued, raw)
-        if hmac.compare_digest(sig, want):
-            return token
-    return ""
+_create_token_sig = (
+    create_token_signing._create_token_sig)
+issue_create_token = (
+    create_token_signing.issue_create_token)
+valid_create_token = (
+    create_token_signing.valid_create_token)
 
 
 def create_token_claimed(db_path, user_id, token):
