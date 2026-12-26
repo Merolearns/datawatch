@@ -89,6 +89,15 @@ from ack_matcher_admission import _admit_entry  # noqa: E402,F401
 from ack_matcher_attributes import _init_matcher_attributes  # noqa: E402,F401
 
 
+# Track UI: the matcher entry grouping lives in
+# ack_matcher_grouping; bound here identically. The
+# factory resolves it through this module at call time,
+# so patch _group_ack_entries here to intercept grouping
+# for factory matchers, or in ack_matcher_grouping for
+# direct leaf callers.
+from ack_matcher_grouping import _group_ack_entries  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

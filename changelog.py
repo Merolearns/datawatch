@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement entry grouping steps "
+            "(sorting the acknowledgements into "
+            "the plain entries by column and "
+            "rule, the per-group entries, and "
+            "the acknowledgement info map the "
+            "matcher reads) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the contract "
             "version writing steps (numbering "
             "the new version, storing it, and "

@@ -64,6 +64,19 @@ the call site as an explicit argument, so this code
 tree's global set is unchanged by the move; in
 particular the legacy backfill block still loads
 Decimal, abs, and _decimal_or_none here.
+
+Track UI: the entry grouping at the head of the factory
+lives in ack_matcher_grouping as _group_ack_entries; the
+factory resolves it through the ack_matcher module
+object at call time, the same seam shape as the
+delegates above, so patching
+ack_matcher._group_ack_entries intercepts grouping and
+patching the leaf name does not. The grouping's one
+module global, _ack_entry, is passed from the call site
+as an explicit argument, so this code tree's global set
+is unchanged by the move; in particular the legacy
+backfill block still loads Decimal, abs, and
+_decimal_or_none here.
 """
 
 from decimal import Decimal
@@ -128,18 +141,18 @@ def warning_acknowledgement_matcher(
     and record what they matched on ack_info, so the caller
     can backfill the standard guards for the next delivery.
     """
-    groups = {}
-    group_entries = {}
-    ack_info = {}
-    for ack in acknowledgements:
-        entry = _ack_entry(ack)
-        if entry["group"] is not None:
-            group_entries.setdefault(
-                (entry["group_by"], ack["rule"], entry["group"]), []
-            ).append(entry)
-        else:
-            groups.setdefault((entry["column"], ack["rule"]), []).append(entry)
-        ack_info[ack["id"]] = entry
+    # Patch seam: the entry grouping resolves through the
+    # ack_matcher module object at call time, so patching
+    # ack_matcher._group_ack_entries intercepts grouping;
+    # patching the leaf name in ack_matcher_grouping does
+    # not. The entry builder is passed explicitly so this
+    # code tree keeps loading _ack_entry here exactly as
+    # before.
+    groups, group_entries, ack_info = (
+        _ack_matcher_module._group_ack_entries(
+            acknowledgements, _ack_entry
+        )
+    )
 
     credited_keys = {}
     aggregate_excess_keys = {}
