@@ -71,6 +71,15 @@ from ack_matcher_excess import _tally_excess  # noqa: E402,F401
 from ack_matcher_credit import _record_match_credit  # noqa: E402,F401
 
 
+# Track UE: the candidate admission gate lives in
+# ack_matcher_admission; bound here identically. The
+# factory's matches closure resolves it through this
+# module at call time, so patch _admit_entry here to
+# intercept admission for factory matchers, or in
+# ack_matcher_admission for direct leaf callers.
+from ack_matcher_admission import _admit_entry  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

@@ -18,6 +18,13 @@ ENTRIES = [
             "cycle check and the audit entry) "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the "
+            "acknowledgement candidate "
+            "admission steps (the rule "
+            "fingerprint check, the value "
+            "check, and the matched count) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the user "
             "account steps (username "
             "normalization, account creation, "
