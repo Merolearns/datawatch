@@ -22,6 +22,13 @@ ENTRIES = [
             "is full) moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the free "
+            "checker run steps (checking an "
+            "uploaded file against a template "
+            "or a contract built from the file "
+            "itself, and scoring the result) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the email "
             "token creating, peeking, "
             "consuming, and clearing steps, "
