@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the JSON "
+            "reading steps (taking one object "
+            "at a time from a JSON list or a "
+            "line-by-line JSON file) moved "
+            "into their own focused module, "
+            "with behavior unchanged.",
             "Internal maintenance: the alerts "
             "inbox steps (creating an alert, "
             "listing alerts, the unread count, "

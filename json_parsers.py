@@ -8,7 +8,8 @@ in tests, not parsers. Flat value conversion (the duplicate-key
 object hook, the constant hook, and cell text) lives in
 json_cell_values (track OR); re-exported here. Content sniffing
 (the text decode and the kind detection) lives in json_sniff
-(track QN); re-exported here.
+(track QN); re-exported here. The incremental element iterator
+lives in json_object_stream (track TD); re-exported here.
 """
 
 import json
@@ -28,6 +29,7 @@ from json_key_precheck import (  # noqa: F401
     _json_key_precheck,
 )
 from json_sniff import _json_text, sniff_json_kind  # noqa: F401
+from json_object_stream import iter_json_objects  # noqa: F401
 
 
 JSON_CONTENT_TYPES = frozenset(
@@ -80,83 +82,13 @@ def parse_json_bytes(
     )
     deadline = time.monotonic() + JSON_PARSE_DEADLINE
 
-    def objects():
-        if kind == "ndjson":
-            scanned = 0
-            for line in text.splitlines():
-                scanned += 1
-                if scanned > max_scanned:
-                    raise ValueError(
-                        f"NDJSON can have up to {max_scanned:,} scanned "
-                        "lines, including blank lines."
-                    )
-                if not line.strip():
-                    continue
-                try:
-                    value = decoder.decode(line)
-                except ValueError as exc:
-                    if isinstance(exc, json.JSONDecodeError):
-                        raise ValueError(
-                            f"Line {scanned} is not valid JSON: {exc.msg}."
-                        ) from None
-                    if "digits" in str(exc):
-                        raise ValueError(
-                            f"Line {scanned} holds a number too large "
-                            "to check."
-                        ) from None
-                    raise
-                except RecursionError:
-                    raise ValueError(
-                        f"Line {scanned} is nested too deeply to check."
-                    ) from None
-                yield value
-            return
-        # JSON array, decoded one element at a time.
-        idx = text.index("[") + 1
-        end = len(text)
-        scanned = 0
-        while True:
-            while idx < end and text[idx] in " \t\r\n":
-                idx += 1
-            if idx < end and text[idx] == "]":
-                idx += 1
-                break
-            if scanned:
-                if idx >= end or text[idx] != ",":
-                    raise ValueError("That file is not a valid JSON array.")
-                idx += 1
-                while idx < end and text[idx] in " \t\r\n":
-                    idx += 1
-            scanned += 1
-            if scanned > max_scanned:
-                raise ValueError(
-                    f"JSON can have up to {max_scanned:,} scanned rows."
-                )
-            try:
-                value, idx = decoder.raw_decode(text, idx)
-            except ValueError as exc:
-                if isinstance(exc, json.JSONDecodeError):
-                    raise ValueError(
-                        f"That file is not valid JSON: {exc.msg}."
-                    ) from None
-                if "digits" in str(exc):
-                    raise ValueError(
-                        "That JSON file holds a number too large to check."
-                    ) from None
-                raise
-            except RecursionError:
-                raise ValueError(
-                    "That JSON file is nested too deeply to check."
-                ) from None
-            yield value
-        if text[idx:].strip():
-            raise ValueError("Unexpected content after the JSON array.")
-
     header = []
     seen = set()
     rows = []
     chars = 0
-    for row_no, obj in enumerate(objects(), 1):
+    for row_no, obj in enumerate(
+        iter_json_objects(kind, text, decoder, max_scanned), 1
+    ):
         if row_no % 512 == 0 and time.monotonic() > deadline:
             raise ValueError(
                 f"That {label} file took too long to read. Split it "
