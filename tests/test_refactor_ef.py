@@ -258,6 +258,7 @@ APP_MODULES = [
     "webhook_signing_step_up.py",
     "redos_escapes.py",
     "redos_parser.py",
+    "redos_parser_classquant.py",
     "redos_errors.py",
     "redos_firstsets.py",
     "print_qr_codewords.py",
