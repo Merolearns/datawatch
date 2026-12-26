@@ -44,6 +44,7 @@ APP_MODULES = [
     "trust_reset_routes.py",
     "ingest_account.py",
     "ingest_read.py",
+    "jobqueue_claim.py",
     "ingest_admission.py",
     "account_page_routes.py",
     "admin_ops_actions.py",

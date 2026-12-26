@@ -17,6 +17,12 @@ ENTRIES = [
             "line-by-line JSON file) moved "
             "into their own focused module, "
             "with behavior unchanged.",
+            "Internal maintenance: the job "
+            "queue claiming steps (picking the "
+            "next due job fairly and picking "
+            "one job by its number) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the alerts "
             "inbox steps (creating an alert, "
             "listing alerts, the unread count, "
