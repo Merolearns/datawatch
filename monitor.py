@@ -11,6 +11,7 @@ import time  # noqa: F401  (monitor.time patch seam)
 import alerts as _alerts_module  # noqa: F401  (monitor._alerts_module seam)
 import email_alert_dispatch as _email_alert_dispatch_module
 import monitor_alert_wrappers as _monitor_alert_wrappers_module
+import monitor_scheduler_wrappers as _monitor_scheduler_wrappers_module
 import rename_transition_alerts as _rename_transition_alerts_module
 import scheduler as _scheduler_module
 import engine  # noqa: F401  (monitor.engine re-export seam)
@@ -174,6 +175,12 @@ dispatch_email_alert = _email_alert_dispatch_module.dispatch_email_alert
 # wrappers keep the original signatures and pass monitor's current
 # functions, so patching monitor.evaluate_freshness still reaches
 # the scheduler exactly as before the split.
+# Track TI monitor split: the three public scheduler wrappers
+# themselves now live in the monitor_scheduler_wrappers leaf;
+# re-exported here so every existing caller is unchanged. The leaf
+# resolves monitor's current functions through the monitor module
+# object at call time, so every patch seam named in the EY note
+# still reaches the scheduler exactly as before.
 _add_minutes = _scheduler_module._add_minutes
 _retention_cleanup = _scheduler_module._retention_cleanup
 purge_support_drafts = _scheduler_module.purge_support_drafts
@@ -185,33 +192,7 @@ purge_ops_reauth_failures = (
     _scheduler_module.purge_ops_reauth_failures)
 purge_previous_secret_sightings = (
     _scheduler_module.purge_previous_secret_sightings)
-def evaluate_previous_secret_alert(db_path, now=None, **kwargs):
-    return _scheduler_module.evaluate_previous_secret_alert(
-        db_path, now=now, _slack_text=_slack_text,
-        _deliver_webhook=_deliver_webhook, **kwargs)
-
-
-def run_due_checks(db_path, now=None, only_dataset_id=None):
-    return _scheduler_module.run_due_checks(
-        db_path, now=now, only_dataset_id=only_dataset_id,
-        execute_run=execute_run, fetch_slot=fetch_slot,
-        fetched_file=fetched_file)
-
-
-def start_scheduler(db_path, interval_seconds=60):
-    # Lambdas resolve monitor globals on every tick, so patching
-    # monitor.evaluate_freshness or monitor.run_due_checks after
-    # the thread starts still reaches the loop, as before.
-    return _scheduler_module.start_scheduler(
-        db_path, interval_seconds=interval_seconds,
-        evaluate_freshness=lambda *a, **k: evaluate_freshness(
-            *a, **k),
-        evaluate_acknowledgement_alerts=lambda *a, **k: (
-            evaluate_acknowledgement_alerts(*a, **k)),
-        evaluate_group_rename_transitions=lambda *a, **k: (
-            evaluate_group_rename_transitions(*a, **k)),
-        drain_job_queue=lambda *a, **k: drain_job_queue(
-            *a, **k),
-        run_due_checks=lambda *a, **k: run_due_checks(*a, **k),
-        evaluate_previous_secret_alert=lambda *a, **k:
-            evaluate_previous_secret_alert(*a, **k))
+evaluate_previous_secret_alert = (
+    _monitor_scheduler_wrappers_module.evaluate_previous_secret_alert)
+run_due_checks = _monitor_scheduler_wrappers_module.run_due_checks
+start_scheduler = _monitor_scheduler_wrappers_module.start_scheduler

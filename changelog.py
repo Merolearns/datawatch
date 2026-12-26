@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the scheduled "
+            "check starting steps (starting the "
+            "background loop, running the checks "
+            "that are due, and the overdue "
+            "signing secret alert) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the contract "
             "export download steps (building the "
             "shared contract file and its "
