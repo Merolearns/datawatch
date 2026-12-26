@@ -10,7 +10,19 @@ unchanged. Patch targets for these views live here, in
 dataset_detail_routes, not in builder_routes. The two
 run-execution views (dataset_run and dataset_run_now) moved
 to dataset_run_routes.py in track OH and are re-exported
-below; their patch target is that module.
+below; their patch target is that module. The two tag views
+(dataset_tags_add and dataset_tags_remove) moved to
+dataset_tag_routes.py in track UN; a pre-existing pin holds
+the registered views' module home here, so this module
+keeps thin wrappers under the original names that delegate
+to the leaf through the dataset_tag_routes module object,
+and the leaf resolves its collaborators through this
+module's namespace at call time, so patch targets for the
+tag views' collaborators stay here while the bodies live
+in dataset_tag_routes. An exception inside a tag body
+shows the wrapper frame here above the leaf frame, and
+patching the leaf reaches already-registered views while
+patching the wrapper names here does not.
 """
 
 from flask import (
@@ -32,6 +44,8 @@ import dataset_run_routes
 
 dataset_run = dataset_run_routes.dataset_run
 dataset_run_now = dataset_run_routes.dataset_run_now
+
+import dataset_tag_routes
 
 
 def dataset_detail(dataset_id):
@@ -90,25 +104,10 @@ def dataset_detail(dataset_id):
     )
 
 def dataset_tags_add(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    raw = request.form.get("tags", "")
-    _tags, error = store.add_dataset_tags(
-        current_app.config["DB_PATH"], dataset_id, session["user_id"], raw.split(",")
-    )
-    if error:
-        return _render_dataset(dataset, error), 400
-    return redirect(url_for("dataset_detail", dataset_id=dataset_id) + "#tags")
+    return dataset_tag_routes.dataset_tags_add(dataset_id)
 
 def dataset_tags_remove(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    store.remove_dataset_tag(
-        current_app.config["DB_PATH"], dataset_id, session["user_id"], request.form.get("tag", "")
-    )
-    return redirect(url_for("dataset_detail", dataset_id=dataset_id) + "#tags")
+    return dataset_tag_routes.dataset_tags_remove(dataset_id)
 
 VALID_INTERVALS = (15, 60, 360, 1440)
 
