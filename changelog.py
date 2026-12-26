@@ -12,6 +12,11 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "acknowledgement alert, guard "
+            "notice, and materiality bindings "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
+            "Internal maintenance: the "
             "acknowledgement ceiling raise, "
             "deviation bound raise, "
             "next-delivery claim and consume, "

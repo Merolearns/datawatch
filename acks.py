@@ -9,12 +9,13 @@ ack_lifecycle.py (track FN), and create/list/revoke in
 ack_create.py (track FP), and ceiling/deviation/claim in
 ack_ceiling.py (track FR, bound through
 ack_ceiling_exports.py, track TN), alert candidates, guard
-notice, and materiality in ack_alerts.py (track FT), and
+notice, and materiality in ack_alerts.py (track FT, bound
+through ack_alert_exports.py, track TQ), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
 ack_allocation, ack_matcher, ack_lifecycle, ack_create,
-ack_ceiling_exports, ack_alerts, ack_schema, and the standard
-library only.
+ack_ceiling_exports, ack_alert_exports, ack_schema, and the
+standard library only.
 """
 
 
@@ -202,19 +203,20 @@ _init_warning_acknowledgements = (
 
 
 # Track FT: alert candidates, guard notice, and materiality
-# live in ack_alerts.py; re-exported here so every existing
-# caller is unchanged. Patch them in ack_alerts, the
-# canonical module.
-import ack_alerts as _ack_alerts_module
-_ACK_ALERT_MARKERS = _ack_alerts_module._ACK_ALERT_MARKERS
+# live in ack_alerts.py. Track TQ: the binding group lives
+# in ack_alert_exports.py; re-exported here so every
+# existing caller is unchanged. Patch them in ack_alerts,
+# the canonical module.
+import ack_alert_exports as _ack_alert_exports_module
+_ACK_ALERT_MARKERS = _ack_alert_exports_module._ACK_ALERT_MARKERS
 acknowledgement_alert_candidates = (
-    _ack_alerts_module.acknowledgement_alert_candidates
+    _ack_alert_exports_module.acknowledgement_alert_candidates
 )
 mark_acknowledgement_alerted = (
-    _ack_alerts_module.mark_acknowledgement_alerted
+    _ack_alert_exports_module.mark_acknowledgement_alerted
 )
-guard_notice_pending = _ack_alerts_module.guard_notice_pending
-dismiss_guard_notice = _ack_alerts_module.dismiss_guard_notice
+guard_notice_pending = _ack_alert_exports_module.guard_notice_pending
+dismiss_guard_notice = _ack_alert_exports_module.dismiss_guard_notice
 set_acknowledgement_materiality = (
-    _ack_alerts_module.set_acknowledgement_materiality
+    _ack_alert_exports_module.set_acknowledgement_materiality
 )
