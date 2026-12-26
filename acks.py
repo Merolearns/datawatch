@@ -9,7 +9,8 @@ ack_matcher.py (track FL, bound through
 ack_matcher_exports.py, track TT), lifecycle/backfill in
 ack_lifecycle.py (track FN, bound through
 ack_lifecycle_exports.py, track TV), and create/list/revoke in
-ack_create.py (track FP), and ceiling/deviation/claim in
+ack_create.py (track FP, bound through
+ack_create_exports.py, track TX), and ceiling/deviation/claim in
 ack_ceiling.py (track FR, bound through
 ack_ceiling_exports.py, track TN), alert candidates, guard
 notice, and materiality in ack_alerts.py (track FT, bound
@@ -17,7 +18,7 @@ through ack_alert_exports.py, track TQ), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
 ack_allocation_exports, ack_matcher_exports,
-ack_lifecycle_exports, ack_create, ack_ceiling_exports,
+ack_lifecycle_exports, ack_create_exports, ack_ceiling_exports,
 ack_alert_exports, ack_schema, and the standard library only.
 """
 
@@ -170,24 +171,28 @@ latest_warning_groups = (
     _ack_lifecycle_exports_module.latest_warning_groups
 )
 
-# Track FP: create/list/revoke live in ack_create.py;
-# re-exported here so every existing caller is unchanged.
-# Patch them in ack_create, the canonical module.
-import ack_create as _ack_create_module
+# Track FP: create/list/revoke live in ack_create.py.
+# Track TX: the binding group lives in
+# ack_create_exports.py; re-exported here so every
+# existing caller is unchanged. Patch the bodies in
+# ack_attribution, ack_create_perform, and
+# ack_list_revoke, the canonical modules, reached
+# through ack_create.
+import ack_create_exports as _ack_create_exports_module
 _cross_rule_attributed_columns = (
-    _ack_create_module._cross_rule_attributed_columns
+    _ack_create_exports_module._cross_rule_attributed_columns
 )
 _warning_group_is_acknowledgeable = (
-    _ack_create_module._warning_group_is_acknowledgeable
+    _ack_create_exports_module._warning_group_is_acknowledgeable
 )
 create_warning_acknowledgement = (
-    _ack_create_module.create_warning_acknowledgement
+    _ack_create_exports_module.create_warning_acknowledgement
 )
 list_warning_acknowledgements = (
-    _ack_create_module.list_warning_acknowledgements
+    _ack_create_exports_module.list_warning_acknowledgements
 )
 revoke_warning_acknowledgement = (
-    _ack_create_module.revoke_warning_acknowledgement
+    _ack_create_exports_module.revoke_warning_acknowledgement
 )
 
 # Track TN: the ceiling/deviation/claim/renewal binding

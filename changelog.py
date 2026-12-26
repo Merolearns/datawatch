@@ -19,6 +19,15 @@ ENTRIES = [
             "the same action) moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the "
+            "cross-rule attributed columns "
+            "helper, warning group "
+            "acknowledgeable check, "
+            "acknowledgement creation, "
+            "acknowledgement list, and "
+            "acknowledgement revoke bindings "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the character "
             "class and quantifier reading steps "
             "(the bracketed character sets and "
