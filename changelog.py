@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement ceiling raise, "
+            "deviation bound raise, "
+            "next-delivery claim and consume, "
+            "and renewal bindings moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the contract "
             "shape limits (the column counts, "
             "name lengths, and severity choices "

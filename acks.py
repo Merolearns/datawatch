@@ -7,12 +7,13 @@ ack_allocation.py (track FJ), and the matcher in
 ack_matcher.py (track FL), lifecycle/backfill in
 ack_lifecycle.py (track FN), and create/list/revoke in
 ack_create.py (track FP), and ceiling/deviation/claim in
-ack_ceiling.py (track FR), alert candidates, guard
+ack_ceiling.py (track FR, bound through
+ack_ceiling_exports.py, track TN), alert candidates, guard
 notice, and materiality in ack_alerts.py (track FT), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
 ack_allocation, ack_matcher, ack_lifecycle, ack_create,
-ack_ceiling, ack_alerts, ack_schema, and the standard
+ack_ceiling_exports, ack_alerts, ack_schema, and the standard
 library only.
 """
 
@@ -166,23 +167,27 @@ revoke_warning_acknowledgement = (
     _ack_create_module.revoke_warning_acknowledgement
 )
 
-# Track FR: ceiling/deviation/claim live in ack_ceiling.py;
-# re-exported here so every existing caller is unchanged.
-# Patch them in ack_ceiling, the canonical module.
-import ack_ceiling as _ack_ceiling_module
+# Track TN: the ceiling/deviation/claim/renewal binding
+# group lives in ack_ceiling_exports.py; re-exported here so
+# every existing caller is unchanged. Patch the bodies in
+# ack_ceiling, ack_next_delivery, and ack_renewal, the
+# canonical modules.
+import ack_ceiling_exports as _ack_ceiling_exports_module
 raise_acknowledgement_ceiling = (
-    _ack_ceiling_module.raise_acknowledgement_ceiling
+    _ack_ceiling_exports_module.raise_acknowledgement_ceiling
 )
 raise_acknowledgement_deviation_bound = (
-    _ack_ceiling_module.raise_acknowledgement_deviation_bound
+    _ack_ceiling_exports_module.raise_acknowledgement_deviation_bound
 )
 claim_next_delivery_acknowledgements = (
-    _ack_ceiling_module.claim_next_delivery_acknowledgements
+    _ack_ceiling_exports_module.claim_next_delivery_acknowledgements
 )
 consume_next_delivery_acknowledgements = (
-    _ack_ceiling_module.consume_next_delivery_acknowledgements
+    _ack_ceiling_exports_module.consume_next_delivery_acknowledgements
 )
-renew_acknowledgement = _ack_ceiling_module.renew_acknowledgement
+renew_acknowledgement = (
+    _ack_ceiling_exports_module.renew_acknowledgement
+)
 
 
 # Track JZ: acknowledgement schema lives in ack_schema.py;

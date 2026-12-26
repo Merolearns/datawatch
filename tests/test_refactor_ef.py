@@ -171,6 +171,7 @@ APP_MODULES = [
     "ack_attribution.py",
     "ack_list_revoke.py",
     "ack_ceiling.py", "ack_next_delivery.py", "ack_renewal.py",
+    "ack_ceiling_exports.py",
     "store_init.py", "store_init_core.py", "store_init_usernames.py", "trust_migration.py",
     "recurring_schema.py",
     "recurring_partials.py",
