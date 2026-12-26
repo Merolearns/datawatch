@@ -80,6 +80,15 @@ from ack_matcher_credit import _record_match_credit  # noqa: E402,F401
 from ack_matcher_admission import _admit_entry  # noqa: E402,F401
 
 
+# Track UG: the matcher attribute initialization lives in
+# ack_matcher_attributes; bound here identically. The
+# factory resolves it through this module at call time, so
+# patch _init_matcher_attributes here to intercept
+# initialization for factory matchers, or in
+# ack_matcher_attributes for direct leaf callers.
+from ack_matcher_attributes import _init_matcher_attributes  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,

@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement matcher starting "
+            "state steps (the finalize hookup, "
+            "the excess tallies, both caps, the "
+            "acknowledged total, and the "
+            "acknowledgement info map attached "
+            "to each new matcher) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the support "
             "note correction link steps "
             "(changing which earlier note a "
