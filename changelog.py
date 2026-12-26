@@ -17,6 +17,12 @@ ENTRIES = [
             "or dismissing a suggested rename) "
             "moved into their own focused "
             "module, with behavior unchanged.",
+            "Internal maintenance: the support "
+            "table setup steps (the message, "
+            "reply, note, event, and draft "
+            "tables) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the last "
             "file storage steps (keeping the "
             "most recent uploaded file on a "

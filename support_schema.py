@@ -10,12 +10,18 @@ This module never imports support_routes. The beta acceptance
 tables live in support_schema_beta (track RP); _connect calls
 init_beta_tables through that module object at the exact
 original position, so patch support_schema_beta for them.
+The five support table creations live in
+support_schema_tables (track SY); _connect calls
+init_support_tables through that module object at the exact
+original position, so patch support_schema_tables for them.
 """
 
 import dbconn
 
 import support_schema_beta
+import support_schema_tables
 from support_schema_beta import init_beta_tables  # noqa: F401
+from support_schema_tables import init_support_tables  # noqa: F401
 
 
 _canonical_connect = dbconn.connect
@@ -23,89 +29,7 @@ _canonical_connect = dbconn.connect
 
 def _connect(db_path):
     conn = _canonical_connect(db_path, synchronous="FULL")
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS support_messages (
-            id INTEGER PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            subject TEXT NOT NULL,
-            body TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            handled_at TEXT,
-            closed_at TEXT
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS support_replies (
-            id INTEGER PRIMARY KEY,
-            message_id INTEGER NOT NULL,
-            author TEXT NOT NULL,
-            body TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            final INTEGER NOT NULL DEFAULT 0,
-            was_final INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    # Internal operator notes: admin surfaces only, never shown
-    # to the user and never part of the account export.
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS support_notes (
-            id INTEGER PRIMARY KEY,
-            message_id INTEGER NOT NULL,
-            author TEXT,
-            body TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            corrects_note_id INTEGER
-        )
-        """
-    )
-    # Close and reopen history (track BH): the final flag is
-    # cleared on reopen so a second final can close again, and
-    # this table keeps the record of each close and reopen.
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS support_events (
-            id INTEGER PRIMARY KEY,
-            message_id INTEGER NOT NULL,
-            event TEXT NOT NULL,
-            actor TEXT,
-            detail TEXT,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
-    # Unsent operator text parked from the stale-thread
-    # warning (track BK): server-side, so going back to
-    # re-read never loses the words. Track BL keeps several
-    # versions per operator, thread, and kind, so two tabs
-    # parking different text no longer overwrite each other.
-    # Redacted before storage like every support write; never
-    # shown to the user or exported. AUTOINCREMENT so a
-    # deleted version id is never reused by a later draft
-    # that a stale form could then clear by mistake.
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS support_drafts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            operator_user_id INTEGER NOT NULL,
-            message_id INTEGER NOT NULL,
-            kind TEXT NOT NULL,
-            body TEXT NOT NULL,
-            final INTEGER NOT NULL DEFAULT 0,
-            corrects_note_id INTEGER,
-            created_at TEXT NOT NULL,
-            discarded_at TEXT,
-            source TEXT CHECK (source IS NULL OR source IN
-                ('main', 'discarded', 'older', 'preserve',
-                 'other', 'also-discarded', 'also-older',
-                 'also-preserve', 'also-other'))
-        )
-        """
-    )
+    support_schema_tables.init_support_tables(conn)
     draft_cols = [r[1] for r in conn.execute(
         "PRAGMA table_info(support_drafts)")]
     if "id" not in draft_cols:
