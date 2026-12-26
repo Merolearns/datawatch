@@ -21,6 +21,11 @@ ENTRIES = [
             "messages moved into their own "
             "focused module, with behavior "
             "unchanged.",
+            "Internal maintenance: the Mailchimp "
+            "audience row check steps (the role "
+            "address check and the long name "
+            "check) moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the latest "
             "warning group steps (grouping the "
             "newest run's warnings for the "

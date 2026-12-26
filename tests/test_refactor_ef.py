@@ -35,6 +35,7 @@ APP_MODULES = [
     "checker_templates_accounting.py",
     "checker_templates_accounting_checks.py",
     "checker_templates_crm.py",
+    "checker_templates_mailchimp.py",
     "checker_templates_core.py",
     "checker_templates_journal.py",
     "checker_templates_shopify.py",
