@@ -8,12 +8,19 @@ read is this module, not signing_purge or signing.
 Leaf dependencies only: dbconn and
 signing_purge_meta. The overlap counts read moved
 to signing_overlap_counts (track QW) and is
-re-exported here by identity.
+re-exported here by identity. The purge-run
+bookkeeping read moved to signing_purge_meta_read
+(track TA) and is re-exported here; the status
+read calls it through that module object.
 """
 
 import dbconn
+import signing_purge_meta_read
 from signing_overlap_counts import (  # noqa: F401
     signing_overlap_counts,
+)
+from signing_purge_meta_read import (  # noqa: F401
+    _read_purge_meta,
 )
 from signing_purge_meta import (
     SIGNING_PURGE_INTERRUPTED_SECONDS,
@@ -73,49 +80,19 @@ def signing_overlap_purge_status(db_path, now=None):
             (moment.isoformat(), moment.isoformat(),
              moment.isoformat()),
         ).fetchone()
-        last_run_at = None
-        last_count = None
-        run_started_at = None
-        run_batches = 0
-        run_purged = 0
-        run_retries = 0
-        run_progress_at = None
-        last_interrupted_at = None
-        last_interrupted_purged = None
-        if conn.execute(
-            "SELECT 1 FROM sqlite_master"
-            " WHERE type = 'table'"
-            " AND name = 'signing_overlap_purge_meta'"
-        ).fetchone():
-            meta = conn.execute(
-                "SELECT *"
-                " FROM signing_overlap_purge_meta"
-                " WHERE id = 1").fetchone()
-            if meta is not None:
-                meta = dict(meta)
-                # An empty stamp is the placeholder
-                # a first in-flight run inserts
-                # before any run has completed
-                # (track DL), never a real time.
-                last_run_at = meta.get(
-                    "last_run_at") or None
-                last_count = meta.get("last_count")
-                if last_run_at is None:
-                    last_count = None
-                run_started_at = meta.get(
-                    "run_started_at") or None
-                run_batches = meta.get(
-                    "run_batches") or 0
-                run_purged = meta.get(
-                    "run_purged") or 0
-                run_retries = meta.get(
-                    "run_retries") or 0
-                run_progress_at = meta.get(
-                    "run_progress_at") or None
-                last_interrupted_at = meta.get(
-                    "last_interrupted_at") or None
-                last_interrupted_purged = meta.get(
-                    "last_interrupted_purged")
+        meta = signing_purge_meta_read._read_purge_meta(
+            conn)
+        last_run_at = meta["last_run_at"]
+        last_count = meta["last_count"]
+        run_started_at = meta["run_started_at"]
+        run_batches = meta["run_batches"]
+        run_purged = meta["run_purged"]
+        run_retries = meta["run_retries"]
+        run_progress_at = meta["run_progress_at"]
+        last_interrupted_at = meta[
+            "last_interrupted_at"]
+        last_interrupted_purged = meta[
+            "last_interrupted_purged"]
     expired = row["expired"] or 0
 
     def _age(value):

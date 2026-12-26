@@ -214,6 +214,7 @@ APP_MODULES = [
     "guard_metadata.py",
     "signing_purge.py",
     "signing_purge_meta.py",
+    "signing_purge_meta_read.py",
     "signing_purge_status.py",
     "signing_overlap_counts.py",
     "signing_read.py",

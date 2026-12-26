@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the signing "
+            "purge record reading steps (the "
+            "last run time and count, the "
+            "in-progress run counters, and the "
+            "last interrupted run) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the group "
             "rename accept steps (accepting, "
             "accepting both names for a time, "
