@@ -164,7 +164,7 @@ APP_MODULES = [
     "ack_provisional.py", "ack_provisional_confirm.py", "ack_provisional_expiry.py", "ack_provisional_alerts.py",
     "ack_backfill.py",
     "ack_backfill_record.py",
-    "users_settings.py", "ack_create.py",
+    "users_settings.py", "ack_create.py", "ack_create_perform.py",
     "dataset_settings.py",
     "ack_create_sections.py", "ack_create_validate.py",
     "ack_deviation_bounds.py",
