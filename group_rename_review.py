@@ -11,10 +11,11 @@ group_rename_dismiss, group_rename_transition_span,
 group_rename_apply, and the
 standard library only; never imports group_rename or store.
 Suggestion lookup moved to group_rename_lookup (track SH) and
-is re-exported below.
+is re-exported below. Writing the new contract version moved
+to group_rename_version_write (track UF) and is re-exported
+below.
 """
 
-import json
 from datetime import timedelta
 
 import acks as _acks_module
@@ -75,6 +76,16 @@ import group_rename_lookup as _lookup_module
 find_rename_suggestion = _lookup_module.find_rename_suggestion
 
 
+# Track UF: writing the new contract version (numbering,
+# contract_versions insert, dataset pointer update) lives in
+# group_rename_version_write; group_rename_review re-exports
+# the name so existing callers are unchanged. Patch target for
+# write_contract_version is group_rename_version_write.
+import group_rename_version_write as _version_write_module
+
+write_contract_version = _version_write_module.write_contract_version
+
+
 def accept_group_rename(
     db_path, dataset_id, user_id, *, list_name, rule_index,
     expected, arrived, run_id=None, contract_version_id=None,
@@ -124,34 +135,9 @@ def accept_group_rename(
             engine.validate_contract(contract, name=row["name"])
         except ValueError as exc:
             return None, str(exc)
-        prev_no = conn.execute(
-            "SELECT MAX(version_no) FROM contract_versions"
-            " WHERE dataset_id = ?",
-            (dataset_id,),
-        ).fetchone()[0] or 0
-        new_no = prev_no + 1
-        contract_json = json.dumps(contract)
-        version_id = conn.execute(
-            "INSERT INTO contract_versions (dataset_id, version_no,"
-            " contract_json, created_by_user_id, change_summary,"
-            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                dataset_id,
-                new_no,
-                contract_json,
-                user_id,
-                (
-                    "Expected group rename transition started"
-                    if transition
-                    else "Expected group rename accepted"
-                ),
-                _utc_now(),
-            ),
-        ).lastrowid
-        conn.execute(
-            "UPDATE datasets SET contract_json = ?,"
-            " current_contract_version_id = ? WHERE id = ?",
-            (contract_json, version_id, dataset_id),
+        prev_no, new_no, version_id = write_contract_version(
+            conn, dataset_id, user_id, contract,
+            transition=transition,
         )
         if transition:
             expires_at = (

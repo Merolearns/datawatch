@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "version writing steps (numbering "
+            "the new version, storing it, and "
+            "pointing the dataset at it) for "
+            "accepted group renames moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the support "
             "note correction link steps "
             "(changing which earlier note a "
