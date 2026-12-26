@@ -7,7 +7,8 @@ ack_allocation.py (track FJ, bound through
 ack_allocation_exports.py, track TS), and the matcher in
 ack_matcher.py (track FL, bound through
 ack_matcher_exports.py, track TT), lifecycle/backfill in
-ack_lifecycle.py (track FN), and create/list/revoke in
+ack_lifecycle.py (track FN, bound through
+ack_lifecycle_exports.py, track TV), and create/list/revoke in
 ack_create.py (track FP), and ceiling/deviation/claim in
 ack_ceiling.py (track FR, bound through
 ack_ceiling_exports.py, track TN), alert candidates, guard
@@ -15,9 +16,9 @@ notice, and materiality in ack_alerts.py (track FT, bound
 through ack_alert_exports.py, track TQ), and
 the schema in ack_schema.py (track JZ), re-exported below;
 patch them there. Leaf module: imports ack_core,
-ack_allocation_exports, ack_matcher_exports, ack_lifecycle,
-ack_create, ack_ceiling_exports, ack_alert_exports,
-ack_schema, and the standard library only.
+ack_allocation_exports, ack_matcher_exports,
+ack_lifecycle_exports, ack_create, ack_ceiling_exports,
+ack_alert_exports, ack_schema, and the standard library only.
 """
 
 
@@ -114,51 +115,60 @@ warning_acknowledgement_matcher = (
     _ack_matcher_exports_module.warning_acknowledgement_matcher
 )
 
-# Track FN: lifecycle and backfill live in ack_lifecycle.py;
-# re-exported here so every existing caller is unchanged.
-# Patch them in ack_lifecycle, the canonical module.
-import ack_lifecycle as _ack_lifecycle_module
+# Track FN: lifecycle and backfill live in ack_lifecycle.py.
+# Track TV: the binding group lives in
+# ack_lifecycle_exports.py; re-exported here so every
+# existing caller is unchanged. Patch the bodies in their
+# canonical modules, reached through ack_lifecycle.
+import ack_lifecycle_exports as _ack_lifecycle_exports_module
 _record_snapshot_history = (
-    _ack_lifecycle_module._record_snapshot_history
+    _ack_lifecycle_exports_module._record_snapshot_history
 )
-_provisional_ack = _ack_lifecycle_module._provisional_ack
+_provisional_ack = _ack_lifecycle_exports_module._provisional_ack
 backfill_legacy_acknowledgements = (
-    _ack_lifecycle_module.backfill_legacy_acknowledgements
+    _ack_lifecycle_exports_module.backfill_legacy_acknowledgements
 )
 confirm_backfill_acknowledgement = (
-    _ack_lifecycle_module.confirm_backfill_acknowledgement
+    _ack_lifecycle_exports_module.confirm_backfill_acknowledgement
 )
 adjust_backfill_acknowledgement = (
-    _ack_lifecycle_module.adjust_backfill_acknowledgement
+    _ack_lifecycle_exports_module.adjust_backfill_acknowledgement
 )
 rollback_backfill_acknowledgement = (
-    _ack_lifecycle_module.rollback_backfill_acknowledgement
+    _ack_lifecycle_exports_module.rollback_backfill_acknowledgement
 )
 provisional_backfills_expiring = (
-    _ack_lifecycle_module.provisional_backfills_expiring
+    _ack_lifecycle_exports_module.provisional_backfills_expiring
 )
 confirm_expired_provisional_backfills = (
-    _ack_lifecycle_module.confirm_expired_provisional_backfills
+    _ack_lifecycle_exports_module
+    .confirm_expired_provisional_backfills
 )
 set_ack_review_deadline = (
-    _ack_lifecycle_module.set_ack_review_deadline
+    _ack_lifecycle_exports_module.set_ack_review_deadline
 )
 mark_ack_review_alerted = (
-    _ack_lifecycle_module.mark_ack_review_alerted
+    _ack_lifecycle_exports_module.mark_ack_review_alerted
 )
 snooze_ack_review_deadline = (
-    _ack_lifecycle_module.snooze_ack_review_deadline
+    _ack_lifecycle_exports_module.snooze_ack_review_deadline
 )
 clear_ack_review_deadline = (
-    _ack_lifecycle_module.clear_ack_review_deadline
+    _ack_lifecycle_exports_module.clear_ack_review_deadline
 )
-set_dataset_archived = _ack_lifecycle_module.set_dataset_archived
-ack_review_queue = _ack_lifecycle_module.ack_review_queue
+set_dataset_archived = (
+    _ack_lifecycle_exports_module.set_dataset_archived
+)
+ack_review_queue = _ack_lifecycle_exports_module.ack_review_queue
 near_ceiling_acknowledgements = (
-    _ack_lifecycle_module.near_ceiling_acknowledgements
+    _ack_lifecycle_exports_module.near_ceiling_acknowledgements
 )
-upcoming_ack_expiries = _ack_lifecycle_module.upcoming_ack_expiries
-latest_warning_groups = _ack_lifecycle_module.latest_warning_groups
+upcoming_ack_expiries = (
+    _ack_lifecycle_exports_module.upcoming_ack_expiries
+)
+latest_warning_groups = (
+    _ack_lifecycle_exports_module.latest_warning_groups
+)
 
 # Track FP: create/list/revoke live in ack_create.py;
 # re-exported here so every existing caller is unchanged.

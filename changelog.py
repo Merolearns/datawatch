@@ -12,6 +12,22 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the "
+            "acknowledgement snapshot history "
+            "recorder, provisional reader, "
+            "legacy backfill, backfill confirm, "
+            "backfill adjust, backfill rollback, "
+            "expiring provisional backfills "
+            "list, expired provisional backfill "
+            "confirm, review deadline setter, "
+            "review alert marker, review "
+            "deadline snooze, review deadline "
+            "clear, dataset archive setter, "
+            "review queue, near-ceiling list, "
+            "upcoming expiries list, and latest "
+            "warning groups bindings moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: the "
             "acknowledgement status, active "
             "check, active list, and matcher "
             "bindings moved into their own "

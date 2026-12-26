@@ -159,6 +159,7 @@ APP_MODULES = [
     "ack_matcher_deviation_refill.py",
     "ack_matcher_factory.py",
     "ack_matcher_exports.py",
+    "ack_lifecycle_exports.py",
     "ack_matcher_excess.py",
     "ack_matcher_credit.py",
     "ack_lifecycle.py", "ack_review.py", "ack_review_deadline.py", "ack_queues.py", "ack_latest_groups.py",
