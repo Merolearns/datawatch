@@ -18,6 +18,12 @@ ENTRIES = [
             "last interrupted run) moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the support "
+            "draft restore steps (picking an "
+            "older draft version and making it "
+            "the newest) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the group "
             "rename accept steps (accepting, "
             "accepting both names for a time, "

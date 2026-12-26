@@ -7,7 +7,12 @@ change: same URLs, methods, and pilot.* endpoint names,
 registered by support_inbox.register_admin() with bare
 endpoint names. support_inbox re-exports every moved name
 identically; patch this module, not support_inbox, for the
-moved views and their helpers.
+moved views and their helpers. The restore view body moved
+to support_admin_draft_restore (track SZ); this module
+keeps a thin _admin_required wrapper under the original
+name, and that leaf binds _admin_back from here, so the
+leaf import below stays under the _admin_back definition.
+Patch support_admin_draft_restore for the restore body.
 """
 
 from flask import redirect, request, session, url_for
@@ -19,17 +24,13 @@ from support_inbox_core import (
     _snapshot_arg,
 )
 from support_routes import (
-    DRAFT_VERSION_CAP,
     MAX_BODY,
     _admin_required,
-    _cap_discarded,
     _connect,
     _db,
     _discard_draft,
     _flash_restore_focus,
     _form_draft_id,
-    _next_draft_stamp,
-    _now,
     _park_both_kinds,
     _save_draft,
     _undiscard_draft,
@@ -51,6 +52,12 @@ def _admin_back(done=None, **extra):
         args["done"] = done
     args.update(extra)
     return redirect(url_for("pilot.admin_support", **args))
+
+# The restore view body lives in support_admin_draft_restore
+# (track SZ); that leaf binds _admin_back from this module at
+# its bottom, so this import stays below the _admin_back
+# definition. Do not move it into the import block above.
+import support_admin_draft_restore
 
 @_admin_required
 def admin_support_stale_back(message_id):
@@ -146,75 +153,11 @@ def admin_support_draft_undiscard(message_id):
 def admin_support_draft_restore(message_id):
     """Restore an older draft version (track BL).
 
-    Picking a version makes it the newest, so it is the one
-    restored into the form; the version it replaced stays
-    listed as an older version, nothing is overwritten.
+    The body lives in support_admin_draft_restore (track
+    SZ); this wrapper keeps the registered view's module
+    here, where the route pins hold it, and carries the
+    admin check. Patch support_admin_draft_restore for the
+    restore behavior.
     """
-    kind = request.form.get("kind", "reply")
-    if kind not in ("reply", "note"):
-        kind = "reply"
-    draft_id = _form_draft_id()
-    displaced = None
-    already = None
-    evicted = 0
-    extra_parked = 0
-    if draft_id is not None:
-        with _connect(_db()) as conn:
-            live = conn.execute(
-                "SELECT id, body FROM support_drafts"
-                " WHERE id=? AND operator_user_id=?"
-                " AND message_id=? AND kind=?"
-                " AND discarded_at IS NULL",
-                (draft_id, session.get("user_id"),
-                 message_id, kind)).fetchone()
-            if live is None:
-                return _admin_back(done="draft_undo_gone")
-            (displaced, already, evicted,
-             extra_parked) = _park_both_kinds(
-                conn, session.get("user_id"), message_id, kind)
-            # Parking may have evicted the target itself when
-            # the cap was full; the version the operator
-            # picked still wins and becomes the newest.
-            conn.execute(
-                "UPDATE support_drafts"
-                " SET discarded_at=NULL, created_at=?"
-                " WHERE id=? AND operator_user_id=?"
-                " AND message_id=? AND kind=?",
-                (_next_draft_stamp(
-                    conn, session.get("user_id"),
-                    message_id, kind),
-                 draft_id, session.get("user_id"),
-                 message_id, kind),
-            )
-            # Reviving an evicted target can leave cap+1 live
-            # versions; drop the oldest other version into
-            # the undoable discarded state so the cap holds.
-            cur = conn.execute(
-                "UPDATE support_drafts SET discarded_at=?"
-                " WHERE operator_user_id=? AND message_id=?"
-                " AND kind=? AND discarded_at IS NULL"
-                " AND id != ?"
-                " AND id NOT IN (SELECT id FROM support_drafts"
-                "  WHERE operator_user_id=? AND message_id=?"
-                "  AND kind=? AND discarded_at IS NULL"
-                "  AND id != ?"
-                "  ORDER BY created_at DESC, id DESC LIMIT ?)",
-                (_now().isoformat(), session.get("user_id"),
-                 message_id, kind, draft_id,
-                 session.get("user_id"), message_id, kind,
-                 draft_id, DRAFT_VERSION_CAP - 1),
-            )
-            if cur.rowcount:
-                evicted += cur.rowcount
-                _cap_discarded(
-                    conn, session.get("user_id"),
-                    message_id, kind)
-            conn.commit()
-            focus_nonce = _flash_restore_focus(
-                message_id, kind, draft_id, live["body"])
-    return _admin_back(
-        done="draft_restored",
-        focus_nonce=locals().get("focus_nonce"),
-        draft_evicted=1 if evicted else None,
-        draft_displaced=displaced, draft_kept=already,
-        draft_extra=extra_parked or None)
+    return support_admin_draft_restore.admin_support_draft_restore(
+        message_id)

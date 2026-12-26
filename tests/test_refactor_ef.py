@@ -136,6 +136,7 @@ APP_MODULES = [
     "support_inbox_thread_version.py",
     "support_inbox_paging.py",
     "support_admin_drafts.py",
+    "support_admin_draft_restore.py",
     "support_admin_thread.py",
     "support_admin_list.py",
     "support_admin_list_drafts.py",
