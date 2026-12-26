@@ -2,14 +2,17 @@
 
 The NetSuite template definition lives in
 checker_templates_netsuite, the Klaviyo definition lives in
-checker_templates_klaviyo, and the Square and Gusto definitions
-and the shared template helpers (_violation, _col, _num,
-_parses) live in checker_templates_items. Every name is
+checker_templates_klaviyo, and the Square definition and the
+shared template helpers (_violation, _col, _num, _parses)
+live in checker_templates_items; the Gusto row checks live
+in checker_templates_gusto. Every name is
 re-exported here, and BACKOFFICE_TEMPLATES merges their
 registry entries, so existing callers are unchanged.
 checker_templates_netsuite is canonical for patching the
 NetSuite names; checker_templates_items is canonical for the
-helpers and the Square and Gusto names;
+helpers and the Square names; checker_templates_gusto is
+canonical for the Gusto checks, with the patch asymmetry
+stated in that leaf;
 checker_templates_klaviyo is canonical for the Klaviyo names.
 """
 

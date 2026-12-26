@@ -29,6 +29,7 @@ APP_MODULES = [
     "email_alert_dispatch.py",
     "checker_templates_backoffice.py",
     "checker_templates_items.py",
+    "checker_templates_gusto.py",
     "checker_templates_klaviyo.py",
     "checker_templates_netsuite.py",
     "checker_templates_accounting.py",

@@ -1,14 +1,21 @@
-"""Square and Gusto vendor templates for the free checker (track ND).
+"""Square vendor template for the free checker (track ND).
 
-The Square item library and Gusto team member template
-definitions: their extra row checks and registry entries, plus
-the shared template helpers (_violation, _col, _num, _parses)
-that every checker template group uses. checker_templates_backoffice
-re-exports every name here so existing callers are unchanged.
-checker_templates_items is canonical for patching these names.
+The Square item library template definition: its extra row
+checks and registry entry, plus the shared template helpers
+(_violation, _col, _num, _parses) that every checker template
+group uses. The Gusto team member row checks live in
+checker_templates_gusto and are re-exported here; its registry
+entry stays here and binds that function object.
+checker_templates_backoffice re-exports every name here so
+existing callers are unchanged. checker_templates_items is
+canonical for patching the helpers and the Square names;
+checker_templates_gusto is canonical for patching
+_gusto_checks, with the patch asymmetry stated in that leaf.
 """
 
 import datetime
+
+from checker_templates_gusto import _gusto_checks  # noqa: F401  (re-exported)
 
 
 def _violation(row, column, rule, message, value):
@@ -98,39 +105,6 @@ def _square_checks(rows, out=None):
                 )
             items.setdefault(name, signature)
     return out, checks
-
-
-def _gusto_checks(rows, out=None):
-    out = [] if out is None else out
-    seen = {}
-    for i, row in enumerate(rows, 1):
-        date = row.get("Start date", "").strip()
-        if date and not any(
-            _parses(date, fmt) for fmt in ("%m/%d/%Y", "%Y/%m/%d")
-        ):
-            out.append(
-                _violation(
-                    i,
-                    "Start date",
-                    "gusto_start_date",
-                    "Start date must be MM/DD/YYYY or YYYY/MM/DD",
-                    date,
-                )
-            )
-        email = row.get("Email", "").strip().casefold()
-        if email:
-            if email in seen:
-                out.append(
-                    _violation(
-                        i,
-                        "Email",
-                        "gusto_duplicate_email",
-                        "Duplicate email in this file",
-                        email,
-                    )
-                )
-            seen[email] = i
-    return out, len(rows) * 2
 
 
 ITEMS_TEMPLATES = {
