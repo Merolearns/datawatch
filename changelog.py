@@ -18,6 +18,12 @@ ENTRIES = [
             "signing secret alert) moved into "
             "their own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the Gusto "
+            "team member row check steps (the "
+            "start date formats and the "
+            "duplicate email check) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the contract "
             "export download steps (building the "
             "shared contract file and its "
