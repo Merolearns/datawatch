@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the last "
+            "file storage steps (keeping the "
+            "most recent uploaded file on a "
+            "dataset and reading it back) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the new "
             "dataset starting point steps (the "
             "template, example, inferred, or "

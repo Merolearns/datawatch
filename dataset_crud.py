@@ -14,6 +14,8 @@ Run save lives in run_save.py (track OQ); save_run here is
 a thin wrapper that passes this module's current
 _check_run_quota and _utc_now globals into the leaf at
 call time.
+Last-file storage lives in dataset_last_csv.py (track SV)
+and is re-exported here.
 """
 
 import json
@@ -35,6 +37,7 @@ from dataset_read import (  # noqa: F401  (re-exported)
     get_dataset,
     list_datasets,
 )
+from dataset_last_csv import get_last_csv, set_last_csv  # noqa: F401  (re-exported)
 from run_read import get_run, latest_runs, list_runs  # noqa: F401  (re-exported)
 from secret_tokens import (
     _claim_create_token,
@@ -201,22 +204,3 @@ def save_run(
         utc_now=_utc_now,
         connect=_connect,
     )
-
-
-def set_last_csv(db_path, dataset_id, text, filename):
-    with _connect(db_path) as conn:
-        conn.execute(
-            "UPDATE datasets SET last_csv_text = ?, last_filename = ? WHERE id = ?",
-            (text, engine.shorten(filename, engine.MAX_FILENAME), dataset_id),
-        )
-
-
-def get_last_csv(db_path, dataset_id):
-    with _connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT last_csv_text, last_filename FROM datasets WHERE id = ?",
-            (dataset_id,),
-        ).fetchone()
-        if not row or row["last_csv_text"] is None:
-            return None
-        return {"text": row["last_csv_text"], "filename": row["last_filename"]}
