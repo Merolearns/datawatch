@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the signing "
+            "purge ownership claim steps (the "
+            "run record claim that refuses "
+            "while another purge run is still "
+            "fresh) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement creation moved "
             "into its own focused module, "
