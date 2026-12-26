@@ -6,15 +6,21 @@ module. Leaf module: imports ack_core, ack_lifecycle,
 ack_schema_refill_slots, and dbconn only; never imports acks
 or store. The refill slot table setup lives in
 ack_schema_refill_slots.py (track SG), re-exported below.
+The snapshot history genesis backfill lives in
+ack_schema_genesis.py (track TO), re-exported below.
 """
 
 
 import ack_core as _ack_core_module
 import ack_lifecycle as _ack_lifecycle_module
+import ack_schema_genesis as _ack_schema_genesis_module
 import ack_schema_refill_slots as _ack_schema_refill_slots_module
 import dbconn
 
 _add_column_if_missing = dbconn.add_column_if_missing
+_backfill_snapshot_genesis = (
+    _ack_schema_genesis_module._backfill_snapshot_genesis
+)
 _init_ack_refill_slots = (
     _ack_schema_refill_slots_module._init_ack_refill_slots
 )
@@ -187,28 +193,5 @@ def _init_warning_acknowledgements(conn) -> None:
         CREATE INDEX IF NOT EXISTS idx_ack_snapshot_history_ack
             ON ack_snapshot_history (acknowledgement_id, id);
         """)
-    # Genesis: acknowledgements whose snapshot predates the
-    # history table get one opening row stamped with the
-    # snapshot's own set_at, so history does not look
-    # complete while beginning mid-life. Idempotent.
-    for kind, column, event in (
-        ("provisional", "provisional_basis",
-         "provisional_recorded"),
-        ("review", "review_basis", "review_deadline_set"),
-    ):
-        for row in conn.execute(
-            f"SELECT id, {column} AS basis"
-            " FROM warning_acknowledgements"
-            f" WHERE {column} IS NOT NULL"
-            " AND id NOT IN (SELECT acknowledgement_id"
-            "  FROM ack_snapshot_history WHERE kind = ?)",
-            (kind,),
-        ).fetchall():
-            basis = _parse_cadence_basis(row["basis"])
-            if not basis:
-                continue
-            _record_snapshot_history(
-                conn, row["id"], kind, event, basis, None,
-                basis.get("set_at") or _utc_now(),
-            )
+    _ack_schema_genesis_module._backfill_snapshot_genesis(conn)
     _init_ack_refill_slots(conn)

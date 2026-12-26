@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "acknowledgement snapshot history "
+            "opening steps (the first history "
+            "row written for older "
+            "acknowledgements whose snapshot "
+            "came first) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the contract "
             "shape limits (the column counts, "
             "name lengths, and severity choices "
