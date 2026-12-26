@@ -176,6 +176,7 @@ APP_MODULES = [
     "cross_aggregate.py",
     "cross_aggregate_sum.py",
     "cross_group.py",
+    "cross_group_count_band.py",
     "cross_group_unique.py",
     "cross_group_failures.py",
     "cross_group_helpers.py",
