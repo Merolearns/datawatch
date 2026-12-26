@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the password "
+            "reset steps (asking for a reset "
+            "link and setting a new password "
+            "from it) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the signing "
             "purge record reading steps (the "
             "last run time and count, the "
