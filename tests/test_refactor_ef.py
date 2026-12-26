@@ -90,7 +90,7 @@ APP_MODULES = [
     "alerts_freshness.py",
     "ack_alert_lifecycle.py", "ack_alert_dispatch.py",
     "ack_review_deadline_alerts.py",
-    "ack_routes.py", "ack_cap_routes.py", "ack_review_routes.py", "ack_action_routes.py",
+    "ack_routes.py", "ack_cap_routes.py", "ack_group_rename_routes.py", "ack_review_routes.py", "ack_action_routes.py",
     "scheduler.py", "scheduler_purges.py",
     "scheduler_secret_alert.py", "scheduler_secret_alert_message.py", "scheduler_due.py",
     "builder_routes.py", "builder_infer_routes.py", "builder_infer_render.py",

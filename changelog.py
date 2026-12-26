@@ -11,6 +11,12 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the group "
+            "rename accept steps (accepting, "
+            "accepting both names for a time, "
+            "or dismissing a suggested rename) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the last "
             "file storage steps (keeping the "
             "most recent uploaded file on a "
