@@ -19,6 +19,16 @@ ENTRIES = [
             "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: the "
+            "acknowledgement constants and "
+            "pure helper bindings (the scope, "
+            "growth, deviation, cadence, "
+            "materiality, and history limits, "
+            "the sample-contract and "
+            "owned-dataset helpers, and the "
+            "legacy and review-pause checks) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
+            "Internal maintenance: the "
             "provisional acknowledgement "
             "adjust steps (replacing the "
             "recorded limits with explicit "
