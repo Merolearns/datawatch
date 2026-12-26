@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the "
+            "provisional acknowledgement "
+            "adjust steps (replacing the "
+            "recorded limits with explicit "
+            "values and confirming them in "
+            "the same action) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the character "
             "class and quantifier reading steps "
             "(the bracketed character sets and "
