@@ -39,6 +39,18 @@ closure variables (the matcher, the deviation and credited
 key maps, both delivery caps, and the _excess delegate)
 are passed as explicit arguments; the statements
 themselves are unchanged in the leaf.
+
+Track UE: the candidate admission gate of the matches
+closure lives in ack_matcher_admission as _admit_entry;
+the closure resolves it through the ack_matcher module
+object at call time, the same seam shape as the delegates
+above, so patching ack_matcher._admit_entry intercepts
+admission and patching the leaf name does not. The gate
+(the rule fingerprint check, the value check, and the
+matched count) loads no module globals, so this code
+tree's global set is unchanged by the move; in
+particular the legacy backfill block below still loads
+Decimal, abs, and _decimal_or_none here.
 """
 
 from decimal import Decimal
@@ -142,14 +154,16 @@ def warning_acknowledgement_matcher(
         if group is not None:
             candidates += group_entries.get((group_by, rule, group), ())
         for entry in candidates:
-            if (
-                entry["rule_fingerprint"] is not None
-                and entry["rule_fingerprint"] != rule_fingerprint
+            # Patch seam: the admission gate resolves
+            # through the ack_matcher module object at
+            # call time, so patching
+            # ack_matcher._admit_entry intercepts
+            # admission; patching the leaf name in
+            # ack_matcher_admission does not.
+            if not _ack_matcher_module._admit_entry(
+                entry, rule_fingerprint, value
             ):
                 continue
-            if entry["value"] is not None and entry["value"] != value:
-                continue
-            entry["matched"] += 1
             if entry["legacy"]:
                 delivered_now = _decimal_or_none(deviation)
                 key_group = group
