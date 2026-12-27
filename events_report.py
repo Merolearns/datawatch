@@ -24,16 +24,20 @@ and is re-exported here; report builds its actor through those
 bindings. The window loading lives in events_report_load
 (track VB) and is re-exported here; report calls it through
 that binding and passes its load_event binding to the stage
-and pilot sections.
+and pilot sections. The funnel, template leaderboard, and
+checker failure pass lives in events_report_funnel (track
+VD) and is re-exported here; report calls it through that
+binding and prints the failure counts it returns after the
+pilot section.
 """
 
 import json
-from collections import Counter, defaultdict
 from datetime import timedelta
 
 from events_report_actors import load_links, make_actor  # noqa: F401  (re-exported)
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_eligible import eligible  # noqa: F401  (re-exported)
+from events_report_funnel import funnel_lines  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
 from events_report_load import load_event, load_window  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
@@ -45,7 +49,7 @@ from events_report_window import (  # noqa: F401  (re-exported)
     retention_cutoff,
     week_start,
 )
-from events_schema import SOURCES
+from events_schema import SOURCES  # noqa: F401  (re-exported)
 from events_schema import STAGES  # noqa: F401  (re-exported)
 
 
@@ -80,62 +84,9 @@ def report(conn, week=None, save_snapshot=False):
     stage_section, stage_metrics = stage_lines(conn, pilots, start, end, load_event)
     lines.extend(stage_section)
     metrics.update(stage_metrics)
-    # One pass over the current week feeds the funnel, the template
-    # leaderboard, and checker failures.
-    funnel_types = dict(FUNNEL)
-    labels_by_type = defaultdict(list)
-    for label, types in FUNNEL:
-        for typ in types:
-            labels_by_type[typ].append(label)
-    funnel_actors = defaultdict(set)
-    leaderboard = defaultdict(Counter)
-    leaderboard_kinds = [
-        "checker_page_view",
-        "checker_run_completed",
-        "checker_download",
-        "signup_completed",
-    ]
-    failures = Counter()
-    failures_by_source = Counter()
-    for e in current:
-        for label in labels_by_type.get(e["event_type"], ()):
-            if eligible(e, funnel_types[label]):
-                funnel_actors[e["source"], label].add(actor(e))
-        if e["event_type"] in leaderboard_kinds:
-            leaderboard[e["source"], e["props"].get("template_slug") or "unknown"][
-                e["event_type"]
-            ] += 1
-        if e["event_type"] == "checker_run_failed":
-            failure = e["props"].get("failure_class", "other")
-            failures[failure] += 1
-            failures_by_source[e["source"], failure] += 1
-    prior_counts = {}
-    for label, _types in FUNNEL:
-        cells = []
-        for source in SOURCES:
-            n = len(funnel_actors[source, label] - {None})
-            denom = prior_counts.get(source)
-            conversion = f"{n / denom:.1%}" if denom else "n/a"
-            cells.append(f"{n} ({conversion})")
-            metrics[source, "funnel:" + label] = n
-            prior_counts[source] = n
-        lines.append(label + " | " + " | ".join(cells))
-    lines.append(
-        "Template leaderboard: source | slug | page views | runs | download beacons | signups"
-    )
-    for (source, template), counts in sorted(leaderboard.items()):
-        lines.append(
-            f"{source} | {template} | "
-            + " | ".join(str(counts[k]) for k in leaderboard_kinds)
-        )
-        for k in leaderboard_kinds:
-            metrics[source, f"template:{template}:{k}"] = counts[k]
+    funnel_section, failures = funnel_lines(current, actor, eligible, metrics)
+    lines.extend(funnel_section)
     lines.extend(pilot_lines(conn, pilots, end, load_event))
-    for failure in failures:
-        for source in SOURCES:
-            metrics[source, "failure:" + failure] = failures_by_source[
-                source, failure
-            ]
     lines += [
         "Checker failures: " + json.dumps(failures, sort_keys=True),
         "Support questions: not tracked; no source exists.",
