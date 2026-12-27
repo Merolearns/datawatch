@@ -4,9 +4,9 @@ Extracted from events_report.py (track QK). This module is the
 patch target for stage_lines: patch
 events_report_stages.stage_lines, not events_report.stage_lines,
 for leaf-internal resolution; report in events_report calls it
-through its own re-export binding. The row loader stays in
-events_report.report and is passed in, so event decoding stays
-single-sourced there. Stage counts come from pilot stage-change
+through its own re-export binding. The row loader lives in
+events_report_load (track VB) and is passed in, so event
+decoding stays single-sourced there. Stage counts come from pilot stage-change
 history through the week boundaries; the recorded-stage, MRR, and
 paid-amount lines read the current pilot records. Recruited and
 churned pilots never count as active.

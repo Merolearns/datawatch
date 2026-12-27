@@ -21,17 +21,21 @@ UU) and is re-exported here; report passes it to the headline
 section and calls it in the funnel pass through that binding.
 The actor stitching lives in events_report_actors (track UW)
 and is re-exported here; report builds its actor through those
-bindings.
+bindings. The window loading lives in events_report_load
+(track VB) and is re-exported here; report calls it through
+that binding and passes its load_event binding to the stage
+and pilot sections.
 """
 
 import json
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from events_report_actors import load_links, make_actor  # noqa: F401  (re-exported)
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_eligible import eligible  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
+from events_report_load import load_event, load_window  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
 from events_report_snapshot import save_weekly_snapshot  # noqa: F401  (re-exported)
 from events_report_stages import stage_lines  # noqa: F401  (re-exported)
@@ -60,27 +64,7 @@ def report(conn, week=None, save_snapshot=False):
     # in the window plus pilot activity instead of growing with every
     # event ever recorded (the old version scanned all retained events
     # once per pilot, per headline, and per funnel step).
-    def load(row):
-        e = dict(row)
-        e["props"] = json.loads(e["properties_json"])
-        e["day"] = (
-            datetime.fromisoformat(e["occurred_at"]).astimezone(timezone.utc).date()
-        )
-        return e
-
-    window = [
-        load(row)
-        for row in conn.execute(
-            "SELECT * FROM measurement_events"
-            " WHERE occurred_at >= ? AND occurred_at < ?"
-            " ORDER BY occurred_at,id",
-            # Two days of slack: day membership is decided in UTC below,
-            # and a stored offset can shift the string date by a day.
-            ((previous - timedelta(days=2)).isoformat(), end.isoformat()),
-        )
-    ]
-    current = [e for e in window if start <= e["day"] < end]
-    prior = [e for e in window if previous <= e["day"] < start]
+    current, prior = load_window(conn, previous, start, end)
     actor = make_actor(load_links(conn, end))
 
     lines = [
@@ -93,7 +77,7 @@ def report(conn, week=None, save_snapshot=False):
     lines.extend(headline_section)
     pilots = [dict(r) for r in conn.execute("SELECT * FROM pilot_records ORDER BY id")]
 
-    stage_section, stage_metrics = stage_lines(conn, pilots, start, end, load)
+    stage_section, stage_metrics = stage_lines(conn, pilots, start, end, load_event)
     lines.extend(stage_section)
     metrics.update(stage_metrics)
     # One pass over the current week feeds the funnel, the template
@@ -146,7 +130,7 @@ def report(conn, week=None, save_snapshot=False):
         )
         for k in leaderboard_kinds:
             metrics[source, f"template:{template}:{k}"] = counts[k]
-    lines.extend(pilot_lines(conn, pilots, end, load))
+    lines.extend(pilot_lines(conn, pilots, end, load_event))
     for failure in failures:
         for source in SOURCES:
             metrics[source, "failure:" + failure] = failures_by_source[

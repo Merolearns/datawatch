@@ -12,6 +12,16 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the weekly "
+            "report window loading steps "
+            "(reading the stored events for "
+            "the two weeks around the report "
+            "week, decoding each row, and "
+            "splitting them into the current "
+            "and previous weeks by their UTC "
+            "day) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the weekly "
             "report actor stitching steps "
             "(matching anonymous activity to "
             "the account it later signed up "

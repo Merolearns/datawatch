@@ -4,9 +4,9 @@ Extracted from events_report.py (track QG). This module is the
 patch target for pilot_lines: patch
 events_report_pilots.pilot_lines, not events_report.pilot_lines,
 for leaf-internal resolution; report in events_report calls it
-through its own re-export binding. The row loader stays in
-events_report.report and is passed in, so event decoding stays
-single-sourced there. A delivery is a distinct UTC day with a
+through its own re-export binding. The row loader lives in
+events_report_load (track VB) and is passed in, so event
+decoding stays single-sourced there. A delivery is a distinct UTC day with a
 client-originated run (manual, api, or fetch); scheduled
 re-checks never count.
 """
