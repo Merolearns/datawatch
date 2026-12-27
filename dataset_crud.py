@@ -16,18 +16,25 @@ _check_run_quota and _utc_now globals into the leaf at
 call time.
 Last-file storage lives in dataset_last_csv.py (track SV)
 and is re-exported here.
+Dataset creation lives in dataset_create.py (track UT)
+and is re-exported here; that leaf resolves its
+collaborators through this module object at call time,
+so the wired quota helpers and _utc_now below stay the
+governing patch seams for the create bodies. The json,
+engine, events, and secret-token imports below are kept
+for that leaf to read through this module.
 """
 
-import json
+import json  # noqa: F401  (read by dataset_create through this module)
 
 import run_save as _run_save_module
 
 import audit as _audit_module
 import dbconn
-import engine
-import events
+import engine  # noqa: F401  (read by dataset_create through this module)
+import events  # noqa: F401  (read by dataset_create through this module)
 import timeutil
-from acks import _is_sample_contract
+from acks import _is_sample_contract  # noqa: F401  (read by dataset_create)
 from dataset_pattern import (  # noqa: F401  (re-exported)
     is_pattern_blocked,
     set_pattern_blocked,
@@ -37,9 +44,14 @@ from dataset_read import (  # noqa: F401  (re-exported)
     get_dataset,
     list_datasets,
 )
+from dataset_create import (  # noqa: F401  (re-exported)
+    _insert_dataset,
+    create_dataset,
+    create_dataset_once,
+)
 from dataset_last_csv import get_last_csv, set_last_csv  # noqa: F401  (re-exported)
 from run_read import get_run, latest_runs, list_runs  # noqa: F401  (re-exported)
-from secret_tokens import (
+from secret_tokens import (  # noqa: F401  (read by dataset_create through this module)
     _claim_create_token,
     _create_fingerprint_candidates,
     _record_create_token,
@@ -62,117 +74,6 @@ def _unwired_quota_helper(*args, **kwargs):
 _check_dataset_quota = _unwired_quota_helper
 _check_run_quota = _unwired_quota_helper
 _personal_workspace_id = _unwired_quota_helper
-
-
-def _insert_dataset(
-    conn,
-    user_id,
-    name,
-    contract,
-    actor_user_id,
-    event_type,
-    change_summary="Initial version",
-    pattern_blocked=False,
-    **metadata,
-) -> int:
-    engine.validate_contract(contract, name=name)
-    _check_dataset_quota(conn, user_id)
-    workspace_id = _personal_workspace_id(conn, user_id)
-    contract_json = json.dumps(contract)
-    now = _utc_now()
-    dataset_id = conn.execute(
-        "INSERT INTO datasets (user_id, name, contract_json, created_at, workspace_id,"
-        " pattern_blocked) VALUES (?, ?, ?, ?, ?, ?)",
-        (user_id, name, contract_json, now, workspace_id, pattern_blocked),
-    ).lastrowid
-    version_id = conn.execute(
-        "INSERT INTO contract_versions (dataset_id, version_no, contract_json,"
-        " created_by_user_id, change_summary, created_at) VALUES (?, 1, ?, ?, ?, ?)",
-        (dataset_id, contract_json, actor_user_id, change_summary, now),
-    ).lastrowid
-    conn.execute(
-        "UPDATE datasets SET current_contract_version_id = ? WHERE id = ?",
-        (version_id, dataset_id),
-    )
-    is_sample = _is_sample_contract(contract)
-    if is_sample:
-        metadata = {**metadata, "sample": True}
-    _audit(
-        conn,
-        event_type,
-        "Contract version 1 created",
-        actor_user_id,
-        workspace_id,
-        dataset_id,
-        version_no=1,
-        column_count=len(contract.get("columns", [])),
-        **metadata,
-    )
-    if not is_sample:
-        # A sample is onboarding help, not activation. It must not take
-        # the account's first-contract milestone or inflate the funnel.
-        with events.isolated(conn):
-            events.contract_saved(
-                conn, user_id, dataset_id, clone=event_type == "contract_cloned"
-            )
-    return dataset_id
-
-
-def create_dataset(db_path, user_id, name, contract) -> int:
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        return _insert_dataset(
-            conn, user_id, name, contract, user_id, "contract_created"
-        )
-
-
-
-def create_dataset_once(db_path, user_id, name, contract, token,
-                        kind="builder", secret=None, previous_secret="",
-                        key_id=None, previous_key_id=None,
-                        now=None):
-    """Create a dataset at most once per form token.
-
-    Returns (dataset_id, state) where state is "created",
-    "replay", "mismatch", or "gone". A double submit, or a
-    retry after the success response was lost, replays to the
-    dataset the first submit created instead of making a
-    second copy. A retry whose fields were edited since the
-    first save is a mismatch: nothing is created or changed,
-    so the caller can show the edited values back with an
-    explicit choice. If the original dataset was deleted,
-    the state is gone and nothing is recreated automatically.
-    Token claim, dataset creation, and quota consumption share
-    one immediate transaction, so concurrent submits cannot
-    both create; validation and quota failures happen before
-    or roll back with the claim, so they never burn the token.
-    The fingerprint carries the form kind (except the builder,
-    whose original fingerprint shape is kept so in-flight
-    tokens still replay), so a token from one form can never
-    replay as another.
-    """
-    if not token:
-        return create_dataset(db_path, user_id, name, contract), "created"
-    payload = {"name": name, "contract": contract}
-    if kind != "builder":
-        payload = {"kind": kind, **payload}
-    fingerprint, candidates = _create_fingerprint_candidates(
-        secret, previous_secret, kind, user_id, payload,
-        key_id=key_id, previous_key_id=previous_key_id,
-        now=now)
-    with _connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        claimed = _claim_create_token(
-            conn, user_id, token, candidates, kind)
-        if claimed is not None:
-            return claimed
-        dataset_id = _insert_dataset(
-            conn, user_id, name, contract, user_id,
-            "contract_created",
-        )
-        _record_create_token(
-            conn, user_id, token, dataset_id, fingerprint, kind)
-        return dataset_id, "created"
 
 
 def save_run(

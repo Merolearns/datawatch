@@ -11,6 +11,17 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the dataset "
+            "creation steps (the shared insert "
+            "that saves the dataset, its first "
+            "contract version, the audit entry, "
+            "and the sample marking; the plain "
+            "create entry; and the create-once "
+            "entry with its token claim and its "
+            "created, replay, mismatch, and "
+            "gone outcomes) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the weekly "
             "report eligibility steps (deciding "
             "which events count toward a step, "
