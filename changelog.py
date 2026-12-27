@@ -11,6 +11,15 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the weekly "
+            "report decision reading steps "
+            "(looking up the decision "
+            "recorded for the report week "
+            "and adding its line, or the "
+            "plain note that no decision "
+            "was recorded) moved into their "
+            "own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the support "
             "route registration steps (adding "
             "the user support routes, handing "

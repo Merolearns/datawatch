@@ -28,7 +28,9 @@ and pilot sections. The funnel, template leaderboard, and
 checker failure pass lives in events_report_funnel (track
 VD) and is re-exported here; report calls it through that
 binding and prints the failure counts it returns after the
-pilot section.
+pilot section. The decision read lives in
+events_report_decision (track VF) and is re-exported here;
+report calls it through that binding.
 """
 
 import json
@@ -36,6 +38,7 @@ from datetime import timedelta
 
 from events_report_actors import load_links, make_actor  # noqa: F401  (re-exported)
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
+from events_report_decision import decision_line  # noqa: F401  (re-exported)
 from events_report_eligible import eligible  # noqa: F401  (re-exported)
 from events_report_funnel import funnel_lines  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
@@ -93,11 +96,7 @@ def report(conn, week=None, save_snapshot=False):
         "Forwarded means a non-owner session. A logged-out owner counts as non-owner.",
         "Pilot state, hand-fixes, and price answers are current records; delivery history is limited by raw retention.",
     ]
-    decision = conn.execute(
-        "SELECT decision FROM measurement_weekly_decisions WHERE week_start=?",
-        (str(start),),
-    ).fetchone()
-    lines.append("Decision: " + (decision[0] if decision else "No decision recorded."))
+    lines.append(decision_line(conn, start))
     if save_snapshot:
         save_weekly_snapshot(conn, start, metrics, now)
     return "\n".join(lines)

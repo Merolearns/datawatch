@@ -237,6 +237,7 @@ APP_MODULES = [
     "events_report.py",
     "events_report_snapshot.py",
     "events_report_actors.py",
+    "events_report_decision.py",
     "events_report_eligible.py",
     "events_report_funnel.py",
     "events_report_load.py",
