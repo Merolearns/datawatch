@@ -22,16 +22,29 @@ tag views' collaborators stay here while the bodies live
 in dataset_tag_routes. An exception inside a tag body
 shows the wrapper frame here above the leaf frame, and
 patching the leaf reaches already-registered views while
-patching the wrapper names here does not.
+patching the wrapper names here does not. The three action
+views (dataset_schedule, dataset_alert_rules, and
+dataset_add_allowed_value) moved to
+dataset_action_routes.py in track UR under the same
+arrangement: thin wrappers here delegate through the
+dataset_action_routes module object, and the leaf resolves
+its collaborators (including VALID_INTERVALS, which stays
+here) through this module's namespace at call time. The
+wrappers are plain delegating functions with the original
+names, qualnames, and signatures; they carry no
+functools.wraps decoration and no __wrapped__ attribute,
+so the behavior claim for them is scoped to Flask routing
+and direct-call results, with the one sanctioned traceback
+difference stated in the leaf.
 """
 
 from flask import (
     abort,
     current_app,
-    redirect,
+    redirect,  # noqa: F401  (read through this namespace by dataset_action_routes)
     request,
     session,
-    url_for,
+    url_for,  # noqa: F401  (read through this namespace by dataset_action_routes)
 )
 
 import ack_routes
@@ -46,6 +59,8 @@ dataset_run = dataset_run_routes.dataset_run
 dataset_run_now = dataset_run_routes.dataset_run_now
 
 import dataset_tag_routes
+
+import dataset_action_routes
 
 
 def dataset_detail(dataset_id):
@@ -112,96 +127,12 @@ def dataset_tags_remove(dataset_id):
 VALID_INTERVALS = (15, 60, 360, 1440)
 
 def dataset_schedule(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    try:
-        interval = int(request.form.get("interval_minutes", "").strip())
-    except ValueError:
-        interval = None
-    if interval not in VALID_INTERVALS:
-        return _render_dataset(dataset, "Pick a valid interval.")
-    enabled = request.form.get("enabled") == "on"
-    store.upsert_schedule(current_app.config["DB_PATH"], dataset_id, interval, enabled)
-    return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+    return dataset_action_routes.dataset_schedule(dataset_id)
 
 def dataset_alert_rules(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    score_raw = (request.form.get("score_below") or "").strip()
-    errors_raw = (request.form.get("errors_above") or "").strip()
-    warnings_raw = (request.form.get("warnings_above") or "").strip()
-
-    score_below = None
-    if score_raw:
-        try:
-            score_below = float(score_raw)
-        except ValueError:
-            score_below = None
-            return _render_dataset(
-                dataset, "Score threshold must be a number between 0 and 100."
-            )
-        if not 0 <= score_below <= 100:
-            return _render_dataset(
-                dataset, "Score threshold must be a number between 0 and 100."
-            )
-
-    errors_above = None
-    if errors_raw:
-        try:
-            errors_above = int(errors_raw)
-        except ValueError:
-            return _render_dataset(
-                dataset,
-                "Error threshold must be a whole number of 0 or more.",
-            )
-        if errors_above < 0:
-            return _render_dataset(
-                dataset,
-                "Error threshold must be a whole number of 0 or more.",
-            )
-
-    warnings_above = None
-    if warnings_raw:
-        try:
-            warnings_above = int(warnings_raw)
-        except ValueError:
-            return _render_dataset(
-                dataset,
-                "Warning threshold must be a whole number of 0 or more.",
-            )
-        if warnings_above < 0:
-            return _render_dataset(
-                dataset,
-                "Warning threshold must be a whole number of 0 or more.",
-            )
-
-    store.set_alert_rules(
-        current_app.config["DB_PATH"], dataset_id, score_below, errors_above, warnings_above
-    )
-    return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+    return dataset_action_routes.dataset_alert_rules(dataset_id)
 
 def dataset_add_allowed_value(dataset_id):
-    dataset = store.get_dataset(current_app.config["DB_PATH"], dataset_id)
-    if dataset is None or dataset["user_id"] != session["user_id"]:
-        abort(404)
-    try:
-        run_id = int(request.form.get("run_id", ""))
-    except ValueError:
-        run_id = None
-    _version, error = store.add_allowed_value(
-        current_app.config["DB_PATH"],
-        dataset_id,
-        session["user_id"],
-        request.form.get("column", ""),
-        request.form.get("value", ""),
-        run_id=run_id,
-    )
-    if error:
-        return _render_dataset(dataset, error), 400
-    return redirect(
-        url_for("dataset_detail", dataset_id=dataset_id) + "#warning-values"
-    )
+    return dataset_action_routes.dataset_add_allowed_value(dataset_id)
 
 # Registered here, where these routes originally sat, so

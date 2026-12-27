@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the dataset "
+            "schedule, alert rules, and allowed "
+            "warning value form steps (saving "
+            "the check interval, the score and "
+            "count thresholds, and the extra "
+            "accepted value for a warning) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the contract "
             "versions list steps (reading the "
             "stored contract versions for one "
