@@ -11,6 +11,18 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the webhook "
+            "circuit breaker failure steps "
+            "(refusing a failure that arrives "
+            "while the pause is already running "
+            "or from an older probe round, "
+            "reopening for a full pause when a "
+            "half-open probe fails, and counting "
+            "recent failures toward the pause "
+            "threshold, with older failures "
+            "forgotten) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the measurement "
             "bucket steps (grouping counts of "
             "rows, violations, scores, deliveries, "

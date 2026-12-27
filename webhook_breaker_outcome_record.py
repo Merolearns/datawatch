@@ -6,7 +6,16 @@ with failure counting and decay, half-open probe
 generation checks, and reopening after a failed probe.
 webhook_breaker_outcome re-exports the function, so
 every existing caller is unchanged; patch this module
-for the outcome body. The breaker constants, the
+for the outcome body. The failure half of the body
+(already-paused and stale-generation refusals, the
+half-open probe reopen, and decayed failure counting)
+now lives in webhook_breaker_failure (track VI) and is
+bound below; that leaf resolves the constants, the
+mirror state, the guard lock, the logger, and the time
+module through this module at call time, so patching a
+name here governs the failure body exactly as before;
+patch webhook_breaker_failure for the failure body
+itself. The breaker constants, the
 in-process mirror state, and the mirror outcome helpers
 are bound here from webhook_breaker_mirror, their
 canonical home (track PV), as the same objects
@@ -21,8 +30,9 @@ import logging
 import sqlite3
 import time
 
-from webhook_breaker_probe import _circuit_conn, _webhook_probe_until
-from webhook_hourly import _webhook_guard_lock
+from webhook_breaker_probe import (  # noqa: F401
+    _circuit_conn, _webhook_probe_until)
+from webhook_hourly import _webhook_guard_lock  # noqa: F401
 
 logger = logging.getLogger("webhook_guards")
 
@@ -48,6 +58,16 @@ _note_outcome_mirror = (
     _webhook_breaker_mirror_module._note_outcome_mirror)
 _sync_outcome_mirror = (
     _webhook_breaker_mirror_module._sync_outcome_mirror)
+
+
+# Track VI webhook breaker split: the failure half of
+# the outcome body lives in a leaf module; bound here so
+# the call site is unchanged. The leaf resolves the
+# constants, mirror state, guard lock, logger, and time
+# module through this module at call time, so the patch
+# surface above governs it exactly as before.
+from webhook_breaker_failure import (  # noqa: F401
+    _record_webhook_failure)
 
 
 def _note_webhook_outcome(db_path, dataset_id, result,
@@ -93,97 +113,12 @@ def _note_webhook_outcome(db_path, dataset_id, result,
                     conn.commit()
                     return
             else:
-                if row and row[2] > now:
-                    # Already paused: a queued delivery
-                    # failing now must not extend the
-                    # pause or count toward reopening.
-                    # Admission already stops new work;
-                    # the pause ends at the named time.
-                    conn.execute(
-                        "UPDATE webhook_circuit SET "
-                        "last_failure_at = ? "
-                        "WHERE dataset_id = ?",
-                        (now, dataset_id))
-                    conn.commit()
-                    with _webhook_guard_lock:
-                        _webhook_failures.pop(key, None)
+                handled, opened, failures = (
+                    _record_webhook_failure(
+                        conn, db_path, dataset_id, key,
+                        now, row, claim_matches, bypass))
+                if handled:
                     return
-                if row and row[2] > 0 and \
-                        not (bypass or claim_matches):
-                    # Stale failure from an earlier
-                    # generation: a successor probe owns
-                    # the breaker now; do not reopen or
-                    # clear its claim.
-                    conn.commit()
-                    return
-                if row and row[2] > 0:
-                    # Half-open probe failed (track CN):
-                    # the pause had expired and this
-                    # delivery was proving the endpoint.
-                    # Reopen for a full pause instead of
-                    # counting one failure and letting
-                    # the next alert straight through.
-                    conn.execute(
-                        "UPDATE webhook_circuit SET "
-                        "failures = 0, open_until = ?, "
-                        "probe_until = 0, "
-                        "last_failure_at = ? "
-                        "WHERE dataset_id = ?",
-                        (now + WEBHOOK_CIRCUIT_OPEN_SECONDS,
-                         now, dataset_id))
-                    conn.commit()
-                    opened = True
-                    with _webhook_guard_lock:
-                        _webhook_circuit_dbs.add(
-                            str(db_path))
-                        _webhook_failures.pop(key, None)
-                        _webhook_probe_until.pop(key, None)
-                        _webhook_open_until[key] = (
-                            time.monotonic()
-                            + WEBHOOK_CIRCUIT_OPEN_SECONDS)
-                    logger.warning(
-                        "event=webhook_circuit_open "
-                        "dataset_id=%s seconds=%s",
-                        dataset_id,
-                        WEBHOOK_CIRCUIT_OPEN_SECONDS)
-                    return
-                # Decay (track CL): only failures inside
-                # the last hour count as consecutive. A
-                # stored count with no failure time
-                # (pre-decay row) decays the same way.
-                if row and row[1] and now - row[1] <= \
-                        WEBHOOK_CIRCUIT_DECAY_SECONDS:
-                    failures = row[0] + 1
-                else:
-                    failures = 1
-                if failures >= WEBHOOK_CIRCUIT_FAILURES:
-                    conn.execute(
-                        "INSERT INTO webhook_circuit "
-                        "(dataset_id, failures, open_until, "
-                        "last_failure_at) "
-                        "VALUES (?, 0, ?, ?) "
-                        "ON CONFLICT(dataset_id) "
-                        "DO UPDATE SET failures = 0, "
-                        "open_until = excluded.open_until, "
-                        "probe_until = 0, "
-                        "last_failure_at = "
-                        "excluded.last_failure_at",
-                        (dataset_id,
-                         now + WEBHOOK_CIRCUIT_OPEN_SECONDS,
-                         now))
-                    opened = True
-                else:
-                    conn.execute(
-                        "INSERT INTO webhook_circuit "
-                        "(dataset_id, failures, open_until, "
-                        "last_failure_at) "
-                        "VALUES (?, ?, 0, ?) "
-                        "ON CONFLICT(dataset_id) "
-                        "DO UPDATE SET "
-                        "failures = excluded.failures, "
-                        "last_failure_at = "
-                        "excluded.last_failure_at",
-                        (dataset_id, failures, now))
             conn.commit()
         finally:
             conn.close()
