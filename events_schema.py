@@ -12,6 +12,17 @@ moved into events_buckets, which reads the BUCKETS and ENUMS tables
 here through this module at call time; this module re-exports the
 helpers by import binding, so patch events_buckets for their bodies
 and patch the tables here to govern them.
+
+Track VJ: slug and the sanitize body moved into events_sanitize,
+which reads the SCHEMA and ENUMS tables and the slug validator here
+through this module at call time. slug is re-exported by import
+binding; sanitize keeps a thin wrapper under its original name
+because a track VG pin holds its module home here, and the wrapper
+delegates to the leaf body through the leaf module object. Callers
+that bound sanitize here (events, events_record) therefore hold the
+wrapper, not the leaf function; it delegates on every call, so their
+behavior is unchanged. Patch events_sanitize for the sanitize body;
+patching sanitize here replaces only the wrapper.
 """
 
 import hashlib
@@ -125,55 +136,12 @@ from events_buckets import (  # noqa: F401  (re-exported)
     violations_bucket,
 )
 
-
-def slug(value):
-    # Only product-defined slugs are accepted, never arbitrary client strings.
-    import checker
-
-    return (
-        value
-        if value in checker.TEMPLATES
-        or value in checker.EXAMPLES
-        or value in ("inferred", "unknown")
-        else None
-    )
+import events_sanitize as _events_sanitize_module
+from events_sanitize import slug  # noqa: F401  (re-exported)
 
 
 def sanitize(event_type, properties):
-    if event_type not in SCHEMA:
-        raise ValueError("Unknown measurement event")
-    clean = {}
-    for key, value in properties.items():
-        if key not in SCHEMA[event_type]:
-            continue
-        if value is None:
-            clean[key] = None
-        elif key == "is_first_contract" and type(value) is bool:
-            clean[key] = value
-        elif key == "template_slug" and isinstance(value, str) and slug(value):
-            clean[key] = value
-        elif (
-            key == "utm_source"
-            and isinstance(value, str)
-            and value
-            in (
-                "google",
-                "bing",
-                "duckduckgo",
-                "linkedin",
-                "facebook",
-                "twitter",
-                "x",
-                "reddit",
-                "newsletter",
-                "pilot",
-                "organic",
-            )
-        ):
-            clean[key] = value
-        elif key in ENUMS and type(value) is str and value in ENUMS[key]:
-            clean[key] = value
-    return clean
+    return _events_sanitize_module.sanitize(event_type, properties)
 
 
 def anon_hash(value):

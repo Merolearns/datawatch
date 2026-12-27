@@ -12,6 +12,16 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the measurement "
+            "property cleaning steps (accepting "
+            "only the product-defined template "
+            "and example slugs, and filtering "
+            "each recorded event's values down "
+            "to the keys its definition allows, "
+            "keeping a value only when it "
+            "matches the rule for its key) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
+            "Internal maintenance: the measurement "
             "bucket steps (grouping counts of "
             "rows, violations, scores, deliveries, "
             "columns, amounts, and days into "
