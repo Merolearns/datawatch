@@ -147,6 +147,7 @@ APP_MODULES = [
     "support_admin_draft_restore.py",
     "support_admin_thread.py",
     "support_admin_list.py",
+    "support_admin_list_query.py",
     "support_admin_list_drafts.py",
     "support_admin_list_rows.py",
     "datasets.py", "ack_core.py", "ack_growth.py", "ack_cadence.py", "ack_deviation.py",
