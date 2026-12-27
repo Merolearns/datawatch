@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the contract "
+            "versions list steps (reading the "
+            "stored contract versions for one "
+            "dataset in the account export, "
+            "oldest first, with the page cap "
+            "and the running total) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement matcher finalize "
             "setup steps (building the "

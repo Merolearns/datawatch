@@ -10,7 +10,9 @@ which stays canonical for patching. The acknowledgement lists
 account_export_dataset_acks and are re-exported here; patch
 them there. The runs list lives in
 account_export_dataset_runs and is re-exported here; patch
-it there.
+it there. The contract versions list lives in
+account_export_dataset_versions and is re-exported here;
+patch it there.
 """
 
 import json
@@ -24,6 +26,9 @@ from account_export_dataset_acks import (  # noqa: F401  (re-exported)
 from account_export_dataset_runs import (  # noqa: F401  (re-exported)
     _export_runs,
 )
+from account_export_dataset_versions import (  # noqa: F401  (re-exported)
+    _export_versions,
+)
 
 
 def _export_dataset(conn, d, ranged, page_of, offset_of,
@@ -31,34 +36,8 @@ def _export_dataset(conn, d, ranged, page_of, offset_of,
     """One dataset entry with its dated lists; returns the entry
     and the remaining runs and versions budgets."""
     dataset_id = d["id"]
-    v_clause, v_params = ranged("created_at")
-    versions_total = conn.execute(
-        "SELECT COUNT(*) FROM contract_versions"
-        " WHERE dataset_id = ?" + v_clause,
-        (dataset_id, *v_params),
-    ).fetchone()[0]
-    versions = [
-        {
-            "version_no": v["version_no"],
-            "created_at": v["created_at"],
-            "change_summary": v["change_summary"],
-            "contract": json.loads(v["contract_json"]),
-        }
-        for v in conn.execute(
-            "SELECT version_no, created_at, change_summary, contract_json"
-            " FROM contract_versions WHERE dataset_id = ?"
-            + v_clause
-            + " ORDER BY version_no DESC, id DESC"
-            " LIMIT ? OFFSET ?",
-            (
-                dataset_id, *v_params,
-                min(export_caps.EXPORT_MAX_VERSIONS_PER_DATASET,
-                    versions_budget),
-                offset_of("contract_versions"),
-            ),
-        )
-    ][::-1]
-    versions_budget -= len(versions)
+    versions, versions_total, versions_budget = _export_versions(
+        conn, dataset_id, ranged, offset_of, versions_budget)
     schedule = conn.execute(
         "SELECT interval_minutes, enabled, last_run_at, next_run_at"
         " FROM schedules WHERE dataset_id = ?",
