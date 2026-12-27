@@ -128,6 +128,17 @@ from ack_matcher_backfill import (  # noqa: E402,F401
 from ack_matcher_finalize_setup import _make_finalize  # noqa: E402,F401
 
 
+# Track UQ: the matcher excess delegate setup lives in
+# ack_matcher_excess_setup; bound here identically. The
+# factory resolves it through this module at call time,
+# so patch _make_excess here to intercept delegate setup
+# for factory matchers, or in ack_matcher_excess_setup
+# for direct leaf callers. The delegate it builds still
+# resolves _tally_excess through this module at call
+# time, exactly as the nested original did.
+from ack_matcher_excess_setup import _make_excess  # noqa: E402,F401
+
+
 # Track QF: the matcher factory lives in
 # ack_matcher_factory; re-exported here identically.
 # Patch it in ack_matcher_factory, except finalize_matcher,
