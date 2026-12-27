@@ -13,7 +13,9 @@ pilot stage section lives in events_report_stages (track QK)
 and is re-exported here; report calls it through that binding.
 The headline section lives in events_report_headlines (track
 RV) and is re-exported here; report calls it through that
-binding.
+binding. The snapshot save lives in events_report_snapshot
+(track US) and is re-exported here; report calls it through
+that binding and passes its own now binding in.
 """
 
 import json
@@ -23,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
+from events_report_snapshot import save_weekly_snapshot  # noqa: F401  (re-exported)
 from events_report_stages import stage_lines  # noqa: F401  (re-exported)
 from events_report_window import (  # noqa: F401  (re-exported)
     FUNNEL,
@@ -192,13 +195,5 @@ def report(conn, week=None, save_snapshot=False):
     ).fetchone()
     lines.append("Decision: " + (decision[0] if decision else "No decision recorded."))
     if save_snapshot:
-        conn.execute(
-            "DELETE FROM measurement_weekly_aggregates WHERE week_start=?",
-            (str(start),),
-        )
-        for (source, metric), value in metrics.items():
-            conn.execute(
-                "INSERT OR REPLACE INTO measurement_weekly_aggregates VALUES (?,?,?,?,?)",
-                (str(start), source, metric, value, now()),
-            )
+        save_weekly_snapshot(conn, start, metrics, now)
     return "\n".join(lines)
