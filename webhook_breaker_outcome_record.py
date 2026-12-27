@@ -15,7 +15,13 @@ mirror state, the guard lock, the logger, and the time
 module through this module at call time, so patching a
 name here governs the failure body exactly as before;
 patch webhook_breaker_failure for the failure body
-itself. The breaker constants, the
+itself. The success half of the body (the
+stale-generation refusal and the row clear) now lives
+in webhook_breaker_success (track VL) and is bound
+below; that leaf reads no module collaborator, so no
+patch surface here governs it; patch
+webhook_breaker_success for the success body itself.
+The breaker constants, the
 in-process mirror state, and the mirror outcome helpers
 are bound here from webhook_breaker_mirror, their
 canonical home (track PV), as the same objects
@@ -70,6 +76,16 @@ from webhook_breaker_failure import (  # noqa: F401
     _record_webhook_failure)
 
 
+# Track VL webhook breaker split: the success half of
+# the outcome body (the stale-generation refusal and
+# the row clear) lives in a leaf module; bound here so
+# the call site is unchanged. The leaf reads no module
+# collaborator, so nothing here governs it; patch
+# webhook_breaker_success for the success body itself.
+from webhook_breaker_success import (  # noqa: F401
+    _record_webhook_success)
+
+
 def _note_webhook_outcome(db_path, dataset_id, result,
                           probe_claim=None, bypass=False):
     if not isinstance(result, dict):
@@ -100,17 +116,9 @@ def _note_webhook_outcome(db_path, dataset_id, result,
                     or (probe_claim[0] == "mirror"
                         and not row[3])))
             if result.get("ok"):
-                stale = bool(
-                    row and not bypass
-                    and not claim_matches
-                    and (row[2] > now
-                         or (row[2] > 0 and row[3] > now)))
-                if not stale:
-                    conn.execute(
-                        "DELETE FROM webhook_circuit "
-                        "WHERE dataset_id = ?", (dataset_id,))
-                else:
-                    conn.commit()
+                if _record_webhook_success(
+                        conn, dataset_id, now, row,
+                        claim_matches, bypass):
                     return
             else:
                 handled, opened, failures = (

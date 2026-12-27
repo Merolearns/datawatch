@@ -12,6 +12,16 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the webhook "
+            "circuit breaker success steps "
+            "(refusing a success that arrives "
+            "from an older probe round while a "
+            "newer pause or probe claim stands, "
+            "and clearing the recorded failures "
+            "when a current success closes the "
+            "breaker) moved into their own "
+            "focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the webhook "
             "circuit breaker failure steps "
             "(refusing a failure that arrives "
             "while the pause is already running "
