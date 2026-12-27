@@ -11,6 +11,14 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the support "
+            "route registration steps (adding "
+            "the user support routes, handing "
+            "off to the admin inbox routes, "
+            "and resolving the shared support "
+            "names on first use) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement recording steps "
             "(saving the finished "

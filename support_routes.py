@@ -26,7 +26,9 @@ after the remaining pilot rules instead of interleaved; no support
 pattern overlaps a remaining pilot pattern (distinct literals and
 int converters), so matching precedence is unchanged. The route
 access guards moved to support_route_guards.py (track QP) and
-are re-exported here identically.
+are re-exported here identically. The register() table and the
+lazy re-export surface moved to support_routes_register.py
+(track VC) and are re-exported here identically.
 """
 
 import support_drafts
@@ -137,69 +139,25 @@ RESET_HISTORY_PAGE_SIZE = (
     support_notes.RESET_HISTORY_PAGE_SIZE)
 
 
-def register(app):
-    """Add the support routes with their original pilot.* names."""
-    import support_user_routes
-
-    app.add_url_rule("/support", "pilot.support",
-                     support_user_routes.support,
-                     methods=["GET", "POST"])
-    app.add_url_rule("/support/<int:message_id>/follow-up",
-                     "pilot.support_follow_up",
-                     support_user_routes.support_follow_up,
-                     methods=["POST"])
-    import support_inbox
-
-    support_inbox.register_admin(app)
-
-
-# Track FG inbox split: admin inbox routes and their helpers live
-# in support_inbox.py. Re-exported lazily (module __getattr__) so
-# existing callers are unchanged and either module can be
-# imported first: support_inbox imports shared helpers from here,
-# so a top-level import of it here would be a cycle.
-_INBOX_NAMES = frozenset({
-    "_cursor_arg",
-    "_parse_cursor",
-    "_parse_snapshot",
-    "_make_snapshot",
-    "_snapshot_arg",
-    "_insert_final_reply",
-    "_record_event",
-    "_thread_version",
-    "_stale_warning",
-    "_carry_clear_salt",
-    "_admin_back",
-    "admin_support",
-    "admin_support_reply",
-    "admin_support_note",
-    "admin_support_note_corrects",
-    "admin_support_stale_back",
-    "admin_support_draft_discard",
-    "admin_support_draft_undiscard",
-    "admin_support_draft_restore",
-    "admin_support_reopen",
-    "admin_support_handled",
-    "admin_support_source_fallback_reset",
-    "admin_support_source_fallback_resets",
-})
-
-
-_USER_NAMES = frozenset({"support", "support_follow_up"})
+# Track VC register split: the register() table, the lazy
+# inbox/user name sets, and the resolver behind the module
+# __getattr__ live in support_routes_register.py; re-exported
+# here so every existing caller is unchanged. Patch
+# support_routes_register for the moved bodies and name sets.
+# Module __getattr__ and __dir__ only take effect on the module
+# that defines them, so the two thin definitions below stay
+# here and delegate to the leaf.
+import support_routes_register as _register_module
+from support_routes_register import (  # noqa: F401
+    _INBOX_NAMES,
+    _USER_NAMES,
+    register,
+)
 
 
 def __getattr__(name):
-    if name in _USER_NAMES:
-        import support_user_routes
-
-        return getattr(support_user_routes, name)
-    if name in _INBOX_NAMES:
-        import support_inbox
-
-        return getattr(support_inbox, name)
-    raise AttributeError(
-        f"module {__name__!r} has no attribute {name!r}")
+    return _register_module.lazy_attr(name, __name__)
 
 
 def __dir__():
-    return sorted(set(globals()) | _INBOX_NAMES | _USER_NAMES)
+    return _register_module.lazy_dir(globals())
