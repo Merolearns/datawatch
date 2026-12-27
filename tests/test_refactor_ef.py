@@ -221,6 +221,7 @@ APP_MODULES = [
     "dataset_action_routes.py",
     "dataset_run_routes.py",
     "dataset_crud.py",
+    "dataset_create.py",
     "dataset_last_csv.py",
     "dataset_pattern.py",
     "dataset_read.py",
