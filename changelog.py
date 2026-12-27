@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement recording steps "
+            "(saving the finished "
+            "acknowledgement row with its "
+            "measured counts, limits, and "
+            "drift bounds in their stored "
+            "text forms, and writing the "
+            "audit entry that records it) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the weekly "
             "report actor stitching steps "
             "(matching anonymous activity to "

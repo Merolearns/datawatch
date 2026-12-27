@@ -39,6 +39,13 @@ resolves the three helpers through this module at
 call time, so patching _observed_ack_volume,
 _ack_deviation_bounds, or _ack_overlap_error here
 governs the phase exactly as before.
+Track VA: the row insert and audit entry phase moved
+into ack_create_insert.py as _insert_acknowledgement,
+bound below; the leaf resolves the stored-text
+converters and the audit writer (_decimal_text,
+_deviation_bounds_by_group_text, _audit) through this
+module at call time, so patching any of them here
+governs the phase exactly as before.
 """
 
 import json
@@ -102,6 +109,19 @@ _measure_ack_observations = (
 )
 
 
+# Track VA: the row insert and audit entry phase lives
+# in ack_create_insert.py; bound here from the canonical
+# home. The leaf resolves the stored-text converters
+# and the audit writer through this module at call
+# time, so the bindings above stay the patch surface
+# for the phase. Patch the phase itself in
+# ack_create_insert.
+import ack_create_insert as _ack_create_insert_module
+_insert_acknowledgement = (
+    _ack_create_insert_module._insert_acknowledgement
+)
+
+
 def create_warning_acknowledgement(
     db_path, dataset_id, user_id, column_name, rule, value=None,
     note=None, scope="until_contract_change", run_id=None, now=None,
@@ -152,65 +172,11 @@ def create_warning_acknowledgement(
         )
         if error is not None:
             return None, error
-        ack_id = conn.execute(
-            "INSERT INTO warning_acknowledgements"
-            " (dataset_id, contract_version_id, column_name, rule,"
-            "  value, note, scope, expires_at, created_by_user_id,"
-            "  created_at, observed_count, ceiling, group_value,"
-            "  rule_fingerprint, observed_deviation, deviation_bound,"
-            "  deviation_bounds_by_group, materiality_percent)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-            " ?, ?)",
-            (
-                dataset_id,
-                row["current_contract_version_id"],
-                column_name,
-                rule,
-                value,
-                note,
-                scope,
-                expires_at,
-                user_id,
-                now_iso,
-                observed_count,
-                ceiling,
-                group,
-                rule_fingerprint,
-                (
-                    _decimal_text(observed_deviation)
-                    if observed_deviation is not None else None
-                ),
-                (
-                    _decimal_text(deviation_bound)
-                    if deviation_bound is not None else None
-                ),
-                (
-                    _deviation_bounds_by_group_text(
-                        deviation_bounds_by_group
-                    )
-                    if deviation_bounds_by_group else None
-                ),
-                (
-                    _decimal_text(materiality)
-                    if materiality is not None else None
-                ),
-            ),
-        ).lastrowid
-        _audit(
-            conn,
-            "warning_acknowledged",
-            "Warning group acknowledged",
-            user_id,
-            row["workspace_id"],
-            dataset_id,
-            acknowledgement_id=ack_id,
-            scope=scope,
-            value_specific=value is not None,
-            group_specific=group is not None,
-            has_note=note is not None,
-            observed_count=observed_count,
-            ceiling=ceiling,
-            deviation_bounded=deviation_bound is not None,
-            materiality_set=materiality is not None,
+        ack_id = _insert_acknowledgement(
+            conn, dataset_id, user_id, row, column_name,
+            rule, value, note, scope, expires_at, now_iso,
+            observed_count, ceiling, group, rule_fingerprint,
+            observed_deviation, deviation_bound,
+            deviation_bounds_by_group, materiality,
         )
         return ack_id, None
