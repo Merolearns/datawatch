@@ -11,6 +11,16 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the warning "
+            "acknowledgement measuring steps "
+            "(counting the warnings on the "
+            "latest delivery, working out the "
+            "allowed drift from the matched "
+            "values, and refusing a request "
+            "that an active acknowledgement "
+            "already covers) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the dataset "
             "creation steps (the shared insert "
             "that saves the dataset, its first "

@@ -31,6 +31,14 @@ ack_create_sections, ack_create_validate,
 ack_deviation_bounds, ack_core, audit, timeutil, and
 the standard library only; never imports ack_create,
 acks, or store.
+Track UV: the observation measure phase (observed
+volume, deviation bounds, and the overlap refusal)
+moved into ack_create_measure.py as
+_measure_ack_observations, bound above; the leaf
+resolves the three helpers through this module at
+call time, so patching _observed_ack_volume,
+_ack_deviation_bounds, or _ack_overlap_error here
+governs the phase exactly as before.
 """
 
 import json
@@ -81,6 +89,19 @@ _ack_deviation_bounds = (
 )
 
 
+# Track UV: the observation measure phase (observed
+# volume, deviation bounds, overlap refusal) lives in
+# ack_create_measure.py; bound here from the canonical
+# home. The leaf resolves the three helpers through
+# this module at call time, so the helper bindings
+# above stay the patch surface for the phase. Patch
+# the phase itself in ack_create_measure.
+import ack_create_measure as _ack_create_measure_module
+_measure_ack_observations = (
+    _ack_create_measure_module._measure_ack_observations
+)
+
+
 def create_warning_acknowledgement(
     db_path, dataset_id, user_id, column_name, rule, value=None,
     note=None, scope="until_contract_change", run_id=None, now=None,
@@ -120,25 +141,14 @@ def create_warning_acknowledgement(
         )
         if error is not None:
             return None, error
-        latest_id, observed_count, ceiling, error = (
-            _observed_ack_volume(
-                conn, dataset_id, run_id, column_name, rule,
-                value, group, rule_fingerprint,
-            )
-        )
-        if error is not None:
-            return None, error
         (
-            observed_deviation, deviation_bound,
-            deviation_bounds_by_group,
-        ) = _ack_deviation_bounds(
-            conn, latest_id, column_name, rule, group,
-            rule_fingerprint,
-        )
-        error = _ack_overlap_error(
-            conn, dataset_id,
+            observed_count, ceiling, observed_deviation,
+            deviation_bound, deviation_bounds_by_group,
+            error,
+        ) = _measure_ack_observations(
+            conn, dataset_id, run_id, column_name, rule,
+            value, group, rule_fingerprint,
             row["current_contract_version_id"], now_iso,
-            column_name, rule, value, group, rule_fingerprint,
         )
         if error is not None:
             return None, error
