@@ -19,12 +19,16 @@ that binding and passes its own now binding in. The
 eligibility predicate lives in events_report_eligible (track
 UU) and is re-exported here; report passes it to the headline
 section and calls it in the funnel pass through that binding.
+The actor stitching lives in events_report_actors (track UW)
+and is re-exported here; report builds its actor through those
+bindings.
 """
 
 import json
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
+from events_report_actors import load_links, make_actor  # noqa: F401  (re-exported)
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
 from events_report_eligible import eligible  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
@@ -77,33 +81,7 @@ def report(conn, week=None, save_snapshot=False):
     ]
     current = [e for e in window if start <= e["day"] < end]
     prior = [e for e in window if previous <= e["day"] < start]
-    # Stitch anonymous history to signup across weeks, using stored
-    # account linkage. The first link in time order wins.
-    links = {}
-    for anon_id_hash, user_id in conn.execute(
-        "SELECT anon_id_hash, user_id FROM ("
-        " SELECT anon_id_hash, user_id,"
-        " ROW_NUMBER() OVER (PARTITION BY anon_id_hash"
-        " ORDER BY occurred_at,id) AS rn"
-        " FROM measurement_events"
-        " WHERE anon_id_hash IS NOT NULL AND user_id IS NOT NULL"
-        " AND occurred_at < ?"
-        ") WHERE rn = 1",
-        (end.isoformat(),),
-    ):
-        links[anon_id_hash] = user_id
-
-    def actor(e):
-        uid = e["user_id"] or links.get(e["anon_id_hash"])
-        return (
-            ("user", uid)
-            if uid
-            else (
-                ("anon", e["anon_id_hash"])
-                if e["anon_id_hash"]
-                else (("pilot", e["pilot_id"]) if e["pilot_id"] else None)
-            )
-        )
+    actor = make_actor(load_links(conn, end))
 
     lines = [
         f"DataWatch weekly measurement: {start} to {end} (UTC, end exclusive)",

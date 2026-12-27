@@ -11,6 +11,17 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the weekly "
+            "report actor stitching steps "
+            "(matching anonymous activity to "
+            "the account it later signed up "
+            "as, where the first stored link "
+            "for an anonymous visitor wins, "
+            "and naming each event's actor "
+            "as its account, its anonymous "
+            "id, or its pilot) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the dataset "
             "creation steps (the shared insert "
             "that saves the dataset, its first "
