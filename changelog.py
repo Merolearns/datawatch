@@ -11,6 +11,20 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the admin "
+            "support fallback reset history "
+            "page steps (listing every counter "
+            "reset newest first by audit id, "
+            "with only the time, the operator "
+            "name, and the count each reset "
+            "cleared; and clamping paging "
+            "links that are not valid, point "
+            "past either end, or name two "
+            "directions at once to the "
+            "nearest real page with a plain "
+            "notice) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
             "Internal maintenance: the webhook "
             "circuit breaker failure steps "
             "(refusing a failure that arrives "
