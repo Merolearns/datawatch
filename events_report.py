@@ -15,7 +15,10 @@ The headline section lives in events_report_headlines (track
 RV) and is re-exported here; report calls it through that
 binding. The snapshot save lives in events_report_snapshot
 (track US) and is re-exported here; report calls it through
-that binding and passes its own now binding in.
+that binding and passes its own now binding in. The
+eligibility predicate lives in events_report_eligible (track
+UU) and is re-exported here; report passes it to the headline
+section and calls it in the funnel pass through that binding.
 """
 
 import json
@@ -23,6 +26,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from events_report_archive import archived_week_report  # noqa: F401  (re-exported)
+from events_report_eligible import eligible  # noqa: F401  (re-exported)
 from events_report_headlines import headline_lines  # noqa: F401  (re-exported)
 from events_report_pilots import pilot_lines  # noqa: F401  (re-exported)
 from events_report_snapshot import save_weekly_snapshot  # noqa: F401  (re-exported)
@@ -98,19 +102,6 @@ def report(conn, week=None, save_snapshot=False):
                 ("anon", e["anon_id_hash"])
                 if e["anon_id_hash"]
                 else (("pilot", e["pilot_id"]) if e["pilot_id"] else None)
-            )
-        )
-
-    def eligible(e, types):
-        return (
-            e["event_type"] in types
-            and (
-                e["event_type"] != "contract_saved"
-                or e["props"].get("is_first_contract")
-            )
-            and (
-                e["event_type"] != "price_stated"
-                or e["props"].get("response") == "stated"
             )
         )
 

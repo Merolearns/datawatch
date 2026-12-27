@@ -12,6 +12,15 @@ ENTRIES = [
         "title": "Tidier under the hood",
         "items": [
             "Internal maintenance: the weekly "
+            "report eligibility steps (deciding "
+            "which events count toward a step, "
+            "where a saved contract counts only "
+            "when it is the first one and a "
+            "price answer counts only when a "
+            "price was stated) moved into their "
+            "own focused module, with behavior "
+            "unchanged.",
+            "Internal maintenance: the weekly "
             "report snapshot saving steps "
             "(replacing the saved weekly "
             "totals for one week with the "
