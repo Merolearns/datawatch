@@ -11,6 +11,21 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the admin "
+            "support list page loading steps "
+            "(pinning the snapshot that holds "
+            "the page boundaries steady, "
+            "counting the threads in total, "
+            "the unhandled ones, and the "
+            "newer activity, walking the "
+            "pinned ordering by cursor, and "
+            "loading each listed thread with "
+            "its replies, notes, events, and "
+            "versions, plus the operator "
+            "drafts, the discarded drafts, "
+            "and the source fallback stats) "
+            "moved into their own focused "
+            "module, with behavior unchanged.",
             "Internal maintenance: the weekly "
             "report decision reading steps "
             "(looking up the decision "

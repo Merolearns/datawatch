@@ -14,10 +14,12 @@ assembly lives in support_admin_list_drafts (track RY);
 patch that module for the grouping body. The per-row
 assembly between the page query and the template render
 lives in support_admin_list_rows (track VE); patch that
-module for the assembly body. This module keeps its
-_organize_drafts, _annotate_notes, and _cursor_arg
-bindings because the leaf reads them through this
-module's namespace at call time.
+module for the assembly body. The snapshot-pinned page
+query lives in support_admin_list_query (track VH); patch
+that module for the query body. This module keeps its
+query and assembly collaborator bindings because the
+leaves read them through this module's namespace at call
+time.
 """
 
 import datetime
@@ -25,33 +27,34 @@ import datetime
 from flask import render_template, request, session
 
 from support_admin_list_drafts import _organize_drafts  # noqa: F401
+from support_admin_list_query import _load_page
 from support_admin_list_rows import _assemble_rows
 from support_inbox_core import (
     _carry_clear_salt,
     _cursor_arg,  # noqa: F401
-    _make_snapshot,
-    _parse_cursor,
-    _parse_snapshot,
+    _make_snapshot,  # noqa: F401
+    _parse_cursor,  # noqa: F401
+    _parse_snapshot,  # noqa: F401
     _snapshot_arg,
-    _thread_version,
+    _thread_version,  # noqa: F401
 )
 from support_routes import (
-    ADMIN_PAGE_SIZE,
+    ADMIN_PAGE_SIZE,  # noqa: F401
     DRAFT_UNDO_MINUTES,
     DRAFT_VERSION_CAP,
     MAX_THREAD_NOTES,
     MAX_THREAD_REPLIES,
     _admin_required,
-    _admin_timezone,
+    _admin_timezone,  # noqa: F401
     _annotate_notes,  # noqa: F401
-    _connect,
-    _db,
-    _discarded_drafts,
-    _events,
-    _notes,
-    _operator_drafts,
-    _source_fallback_stats,
-    _threads,
+    _connect,  # noqa: F401
+    _db,  # noqa: F401
+    _discarded_drafts,  # noqa: F401
+    _events,  # noqa: F401
+    _notes,  # noqa: F401
+    _operator_drafts,  # noqa: F401
+    _source_fallback_stats,  # noqa: F401
+    _threads,  # noqa: F401
 )
 
 
@@ -63,83 +66,16 @@ def admin_support():
     # cannot move a thread across a page boundary while the
     # operator pages. Thread contents shown are current; only
     # the ordering and membership are pinned. Refresh starts
-    # a new snapshot.
-    cursor = _parse_cursor(request.args.get("cursor", ""))
-    snap = _parse_snapshot(request.args.get("snap", ""))
-    snap_invalid = bool(request.args.get("snap")) and snap is None
-    with _connect(_db()) as conn:
-        if snap is None:
-            snap = _make_snapshot(conn)
-            cursor = None
-        epoch, max_msg, max_reply = snap
-        snap_iso = datetime.datetime.fromtimestamp(
-            epoch / 1000, datetime.timezone.utc).isoformat()
-        handled_expr = (
-            "(s.handled_at IS NOT NULL AND s.handled_at <= ?)")
-        activity_expr = (
-            "COALESCE((SELECT MAX(r.id) FROM support_replies r"
-            " WHERE r.message_id = s.id AND r.id <= ?), 0)")
-        total = conn.execute(
-            "SELECT COUNT(*) FROM support_messages WHERE id <= ?",
-            (max_msg,),
-        ).fetchone()[0]
-        unhandled = conn.execute(
-            "SELECT COUNT(*) FROM support_messages"
-            " WHERE id <= ?"
-            " AND (handled_at IS NULL OR handled_at > ?)",
-            (max_msg, snap_iso),
-        ).fetchone()[0]
-        newer = conn.execute(
-            "SELECT (SELECT COUNT(*) FROM support_messages"
-            " WHERE id > ?)"
-            " + (SELECT COUNT(DISTINCT message_id)"
-            " FROM support_replies WHERE id > ?)",
-            (max_msg, max_reply),
-        ).fetchone()[0]
-        where = " WHERE s.id <= ?"
-        params = [max_msg]
-        if cursor is not None:
-            handled, activity, mid = cursor
-            where += (
-                " AND (" + handled_expr + " > ?"
-                " OR (" + handled_expr + " = ?"
-                " AND " + activity_expr + " < ?)"
-                " OR (" + handled_expr + " = ?"
-                " AND " + activity_expr + " = ?"
-                " AND s.id < ?))"
-            )
-            params += [snap_iso, handled,
-                       snap_iso, handled, max_reply, activity,
-                       snap_iso, handled, max_reply, activity, mid]
-        rows = [dict(r) for r in conn.execute(
-            "SELECT s.id, s.subject, s.body, s.created_at,"
-            " s.handled_at, s.closed_at, u.username,"
-            " " + handled_expr + " AS handled_flag,"
-            " " + activity_expr + " AS activity"
-            " FROM support_messages s"
-            " JOIN users u ON u.id = s.user_id"
-            + where +
-            " ORDER BY handled_flag, activity DESC, s.id DESC"
-            " LIMIT ?",
-            (snap_iso, max_reply, *params, ADMIN_PAGE_SIZE + 1),
-        )]
-        has_next = len(rows) > ADMIN_PAGE_SIZE
-        rows = rows[:ADMIN_PAGE_SIZE]
-        replies = _threads(conn, [m["id"] for m in rows])
-        notes = _notes(conn, [m["id"] for m in rows])
-        events = _events(conn, [m["id"] for m in rows])
-        versions = {m["id"]: _thread_version(conn, m["id"])
-                    for m in rows}
-        drafts = _operator_drafts(conn, session.get("user_id"))
-        discarded_drafts = _discarded_drafts(
-            conn, session.get("user_id"))
-        (source_fallback_total, source_fallback_last,
-         source_fallback_reset_at,
-         source_fallback_reset_total,
-         source_fallback_history) = \
-            _source_fallback_stats(
-                conn, _admin_timezone(conn))
-        conn.commit()
+    # a new snapshot. The query itself lives in
+    # support_admin_list_query (track VH).
+    (cursor, snap, snap_invalid, epoch, total, unhandled,
+     newer, rows, has_next, replies, notes, events, versions,
+     drafts, discarded_drafts, source_fallback_total,
+     source_fallback_last, source_fallback_reset_at,
+     source_fallback_reset_total,
+     source_fallback_history) = _load_page(
+        request.args.get("cursor", ""),
+        request.args.get("snap", ""), session.get("user_id"))
     (next_cursor, discarded_groups, restore_focus,
      orphan_drafts) = _assemble_rows(
         rows, replies, notes, events, versions, drafts,
