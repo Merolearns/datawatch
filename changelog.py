@@ -20,6 +20,15 @@ ENTRIES = [
             "their own focused module, with "
             "behavior unchanged.",
             "Internal maintenance: the warning "
+            "acknowledgement excess tally "
+            "delegate steps (building the "
+            "helper that tallies each refused "
+            "warning under the guard that "
+            "fired, for the guard decision "
+            "and the credit steps) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
+            "Internal maintenance: the warning "
             "acknowledgement matcher finalize "
             "setup steps (building the "
             "per-delivery state the finalize "

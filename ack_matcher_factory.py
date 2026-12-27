@@ -118,6 +118,24 @@ FinalizeState class are passed from the call site as
 explicit arguments, so this code tree's global set is
 unchanged by the move and the factory still loads
 FinalizeState here exactly as before.
+
+Track UQ: the excess tally delegate setup of the
+factory (building the nested _excess helper the matches
+closure hands to the guard decision and the credit
+step) lives in ack_matcher_excess_setup as
+_make_excess; the factory resolves it through the
+ack_matcher module object at call time, the same seam
+shape as the delegates above, so patching
+ack_matcher._make_excess intercepts delegate setup and
+patching the leaf name does not. The delegate is built
+after the matches closure exists so it can close over
+the matcher itself, and it still resolves the tally
+through the ack_matcher module object at call time, so
+patching ack_matcher._tally_excess keeps intercepting
+tallying exactly as before. The matcher, the aggregate
+excess key map, and the module object are passed from
+the call site as explicit arguments, so this code
+tree's global set is unchanged by the move.
 """
 
 from decimal import Decimal
@@ -201,17 +219,6 @@ def warning_acknowledgement_matcher(
     # deviation cap finalize pass.
     deviation_by_key = {}
 
-    def _excess(entry, reason, key=None, also=()):
-        # Patch seam: this delegate resolves the tally
-        # through the ack_matcher module object at call
-        # time, so patching ack_matcher._tally_excess
-        # intercepts tallying; patching the leaf name in
-        # ack_matcher_excess does not.
-        return _ack_matcher_module._tally_excess(
-            matches, aggregate_excess_keys, entry, reason,
-            key, also,
-        )
-
     def matches(
         column, rule, value, group=None, group_by=None,
         rule_fingerprint=None, deviation=None, row=None,
@@ -275,6 +282,22 @@ def warning_acknowledgement_matcher(
                 deviation_by_key, credited_keys, _excess,
             )
         return False
+
+    # Patch seam: the excess delegate setup resolves
+    # through the ack_matcher module object at call
+    # time, so patching ack_matcher._make_excess
+    # intercepts delegate setup; patching the leaf name
+    # in ack_matcher_excess_setup does not. The delegate
+    # is built here, after matches exists, so it can
+    # close over the matcher itself; it still resolves
+    # the tally through the ack_matcher module object
+    # at call time, so patching
+    # ack_matcher._tally_excess keeps intercepting
+    # tallying exactly as before.
+    _excess = _ack_matcher_module._make_excess(
+        matches, aggregate_excess_keys,
+        _ack_matcher_module,
+    )
 
     # Patch seam: the finalize setup resolves through the
     # ack_matcher module object at call time, so patching
