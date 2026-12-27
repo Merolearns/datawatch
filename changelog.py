@@ -11,6 +11,18 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the weekly "
+            "report funnel, template "
+            "leaderboard, and checker failure "
+            "steps (counting each funnel "
+            "step's actors by source with "
+            "their conversion rates, listing "
+            "each template's page views, "
+            "runs, downloads, and signups, "
+            "and tallying checker failures "
+            "by kind and source) moved into "
+            "their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the warning "
             "acknowledgement recording steps "
             "(saving the finished "
