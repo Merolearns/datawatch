@@ -20,6 +20,16 @@ ENTRIES = [
             "was recorded) moved into their "
             "own focused module, with "
             "behavior unchanged.",
+            "Internal maintenance: the admin "
+            "support list row assembly steps "
+            "(annotating the internal notes, "
+            "grouping the operator drafts by "
+            "conversation, attaching replies, "
+            "notes, events, and thread versions "
+            "to each listed thread, and working "
+            "out the next page position) moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the support "
             "route registration steps (adding "
             "the user support routes, handing "

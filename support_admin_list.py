@@ -11,17 +11,24 @@ view and its helpers. Internal support notes stay
 admin-only: this page renders only for admins and notes are
 never shown or exported to users. The draft grouping
 assembly lives in support_admin_list_drafts (track RY);
-patch that module for the grouping body.
+patch that module for the grouping body. The per-row
+assembly between the page query and the template render
+lives in support_admin_list_rows (track VE); patch that
+module for the assembly body. This module keeps its
+_organize_drafts, _annotate_notes, and _cursor_arg
+bindings because the leaf reads them through this
+module's namespace at call time.
 """
 
 import datetime
 
 from flask import render_template, request, session
 
-from support_admin_list_drafts import _organize_drafts
+from support_admin_list_drafts import _organize_drafts  # noqa: F401
+from support_admin_list_rows import _assemble_rows
 from support_inbox_core import (
     _carry_clear_salt,
-    _cursor_arg,
+    _cursor_arg,  # noqa: F401
     _make_snapshot,
     _parse_cursor,
     _parse_snapshot,
@@ -36,7 +43,7 @@ from support_routes import (
     MAX_THREAD_REPLIES,
     _admin_required,
     _admin_timezone,
-    _annotate_notes,
+    _annotate_notes,  # noqa: F401
     _connect,
     _db,
     _discarded_drafts,
@@ -133,36 +140,11 @@ def admin_support():
             _source_fallback_stats(
                 conn, _admin_timezone(conn))
         conn.commit()
-    for note_list in notes.values():
-        _annotate_notes(note_list)
-    shown_ids = {m["id"] for m in rows}
-    (drafts_by_message, older_by_message, discarded_groups,
-     restore_focus, orphan_drafts) = _organize_drafts(
-        drafts, discarded_drafts,
-        request.args.get("focus_nonce", ""), shown_ids)
-    for m in rows:
-        m["replies"] = replies[m["id"]]
-        m["notes"] = notes[m["id"]]
-        # Superseded notes collapse behind a disclosure
-        # (track BL); current and standalone notes stay
-        # visible. Chain summaries stay visible either way.
-        m["visible_notes"] = [n for n in m["notes"]
-                              if not n["is_superseded"]]
-        m["superseded_notes"] = [n for n in m["notes"]
-                                 if n["is_superseded"]]
-        m["chains"] = [n for n in m["notes"]
-                       if n["id"] == n["chain_root"]
-                       and len(n["chain_ids"]) > 1]
-        m["events"] = events[m["id"]]
-        m["drafts"] = drafts_by_message.get(m["id"], {})
-        m["draft_older"] = older_by_message.get(m["id"], {})
-        m["thread_version"] = versions[m["id"]]
-        m["thread_full"] = len(m["replies"]) >= MAX_THREAD_REPLIES
-    next_cursor = None
-    if has_next and rows:
-        last = rows[-1]
-        next_cursor = _cursor_arg((
-            last["handled_flag"], last["activity"], last["id"]))
+    (next_cursor, discarded_groups, restore_focus,
+     orphan_drafts) = _assemble_rows(
+        rows, replies, notes, events, versions, drafts,
+        discarded_drafts, request.args.get("focus_nonce", ""),
+        has_next)
     return render_template(
         "admin_support.html", messages=rows,
         total=total, unhandled=unhandled, newer=newer,
