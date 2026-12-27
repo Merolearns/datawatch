@@ -11,6 +11,13 @@ ENTRIES = [
         "date": "2026-12-17",
         "title": "Tidier under the hood",
         "items": [
+            "Internal maintenance: the measurement "
+            "bucket steps (grouping counts of "
+            "rows, violations, scores, deliveries, "
+            "columns, amounts, and days into "
+            "their fixed label ranges) moved "
+            "into their own focused module, with "
+            "behavior unchanged.",
             "Internal maintenance: the weekly "
             "report decision reading steps "
             "(looking up the decision "

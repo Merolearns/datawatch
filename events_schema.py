@@ -6,6 +6,12 @@ values and sanitize properties before recording. events re-exports
 every name here so existing callers are unchanged. This module is
 canonical for patching the moved names; it never imports events.
 No client data belongs in this module.
+
+Track VG: the bucket helpers (bucket and its seven named wrappers)
+moved into events_buckets, which reads the BUCKETS and ENUMS tables
+here through this module at call time; this module re-exports the
+helpers by import binding, so patch events_buckets for their bodies
+and patch the tables here to govern them.
 """
 
 import hashlib
@@ -108,46 +114,16 @@ SCHEMA = {
 
 
 
-def bucket(value, bounds, labels):
-    for bound, label in zip(bounds, labels):
-        if value <= bound:
-            return label
-    return labels[-1]
-
-
-def rows_bucket(n):
-    return bucket(n, [0, 1, 10, 100, 1000, 10000], BUCKETS["row_bucket"])
-
-
-def violations_bucket(n):
-    return bucket(n, [0, 1, 10, 100, 1000], BUCKETS["violation_bucket"])
-
-
-def score_bucket(n):
-    for edge, label in zip((50, 80, 90, 95, 100), BUCKETS["score_bucket"]):
-        if n < edge:
-            return label
-    return "100"
-
-
-def delivery_bucket(n):
-    return bucket(n, [0, 1, 2, 3, 5, 10], BUCKETS["delivery_index_bucket"])
-
-
-def columns_bucket(n):
-    return bucket(
-        n,
-        [1, 5, 10, 25, 50],
-        ENUMS["column_count_bucket"],
-    )
-
-
-def amount_bucket(cents):
-    return bucket(cents, [0, 999, 4999, 9999, 24999], BUCKETS["amount_bucket"])
-
-
-def days_bucket(n):
-    return bucket(n, [0, 1, 7, 30, 90], BUCKETS["days_from_first_bucket"])
+from events_buckets import (  # noqa: F401  (re-exported)
+    amount_bucket,
+    bucket,
+    columns_bucket,
+    days_bucket,
+    delivery_bucket,
+    rows_bucket,
+    score_bucket,
+    violations_bucket,
+)
 
 
 def slug(value):

@@ -247,6 +247,7 @@ APP_MODULES = [
     "events_report_pilots.py",
     "events_report_stages.py",
     "events_report_window.py",
+    "events_buckets.py",
     "guard_metadata.py",
     "signing_purge.py",
     "signing_purge_meta.py",
